@@ -2,13 +2,17 @@ package service
 
 import "testing"
 
-func TestD1CatalogKeepsPaidAndLegacyFreePricingSeparate(t *testing.T) {
+func TestD1CatalogKeepsCurrentAndLegacyPricingSeparate(t *testing.T) {
 	catalog, err := LoadD1Catalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if catalog.DefaultModel != "d1" {
-		t.Errorf("DefaultModel = %q, want d1", catalog.DefaultModel)
+	if catalog.DefaultModel != "d1.2" {
+		t.Errorf("DefaultModel = %q, want d1.2", catalog.DefaultModel)
+	}
+	current, ok := catalog.ResolvePricing("d1.2", "d1.2")
+	if !ok || current.ID != "d1.2" || current.InputPerMTokUSD != 0.02 || current.OutputPerMTokUSD != 0 || current.PricingSource != "liquid_d1_official_2026_11_16" {
+		t.Errorf("current pricing = %#v, %v", current, ok)
 	}
 	paid, ok := catalog.ResolvePricing("d1", "d1")
 	if !ok || paid.ID != "d1" || paid.InputPerMTokUSD != 0.02 || paid.OutputPerMTokUSD != 0 || paid.PricingSource != "liquid_d1_official_2026_10_17" {
@@ -58,7 +62,7 @@ func TestLoadJevCatalogIncludesReplaceablePricingAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if catalog.DefaultModel != "jev-latest" {
+	if catalog.DefaultModel != "jev-1.14.0" {
 		t.Fatalf("DefaultModel = %q", catalog.DefaultModel)
 	}
 	if catalog.GatePolicy.Version != "jev-quality-gate-v5" {
@@ -67,8 +71,8 @@ func TestLoadJevCatalogIncludesReplaceablePricingAndPolicy(t *testing.T) {
 	if catalog.GatePolicy.MinimumConfidence != 0.5 || catalog.GatePolicy.ConfidenceScoreMargin != 0.1 || catalog.GatePolicy.MinPassingProbability != 0.85 || catalog.GatePolicy.SignalThresholds["has_contradiction"] != 0.5 {
 		t.Fatalf("policy = %#v", catalog.GatePolicy)
 	}
-	pricing, ok := catalog.ResolvePricing("jev-latest", "jev-latest")
-	if !ok || pricing.InputPerMTokUSD != 0.042 || pricing.OutputPerMTokUSD != 0 {
+	pricing, ok := catalog.ResolvePricing("jev-1.14.0", "jev-latest")
+	if !ok || pricing.ID != "jev-1.14.0" || pricing.InputPerMTokUSD != 0.042 || pricing.OutputPerMTokUSD != 0 {
 		t.Fatalf("pricing = %#v, %v", pricing, ok)
 	}
 }

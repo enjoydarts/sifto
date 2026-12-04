@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 import sentry_sdk
+from sentry_sdk.consts import VERSION as _SENTRY_SDK_VERSION
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from app.routers import ai_navigator_brief, ask, ask_navigator, audio_briefing_script, audio_briefing_tts, briefing_navigator, digest, extract, facts, facts_check, feed_seed_suggestions, feed_suggestions, item_navigator, source_navigator, summary_audio_player, summarize, summary_faithfulness, translate_title, tts_markup_preprocess
 from app.services.langfuse_client import flush as langfuse_flush, log_runtime_status as langfuse_log_runtime_status, span as langfuse_span, update_current as langfuse_update_current
@@ -38,20 +39,59 @@ def _scrub_sentry_event(event, hint):
     return event
 
 
+def _scrub_sentry_span(span, hint):
+    attributes = span.get("attributes", {})
+    safe_attributes = {
+        key: attributes[key]
+        for key in ("sentry.op", "sentry.origin", "sentry.segment.id", "http.response.status_code")
+        if key in attributes
+    }
+    # Sentry's FastAPI integration sets this from the registered route template.
+    route = attributes.get("http.route") if attributes.get("sentry.segment.name.source") == "route" else None
+    if route:
+        safe_attributes["http.route"] = route
+        safe_attributes["sentry.segment.name.source"] = "route"
+    return {**span, "name": route or "[Filtered]", "attributes": safe_attributes}
+
+
 def _configure_sentry():
     if not _SENTRY_DSN:
         return
+    if _SENTRY_SDK_VERSION.startswith("2."):
+        privacy_options = {
+            "include_local_variables": False,
+            "send_default_pii": False,
+            "before_send_transaction": _scrub_sentry_event,
+        }
+    else:
+        privacy_options = {
+            "data_collection": {
+                "user_info": False,
+                "http_bodies": [],
+                "http_headers": {"request": {"mode": "off"}},
+                "cookies": {"mode": "off"},
+                "url_query_params": {"mode": "off"},
+                "gen_ai": {"inputs": False, "outputs": False},
+                "graphql": {"document": False, "variables": False},
+                "mcp": {"inputs": False, "outputs": False},
+                "database_query_data": False,
+                "queues": False,
+                "stack_frame_variables": False,
+                "frame_context_lines": 0,
+            },
+            "before_send_span": _scrub_sentry_span,
+            # Standalone logs do not pass through the error-event scrubber.
+            "before_send_log": lambda log, hint: None,
+        }
     sentry_sdk.init(
         dsn=_SENTRY_DSN,
         environment=os.getenv("SENTRY_ENVIRONMENT", "").strip() or None,
         release=os.getenv("APP_COMMIT_SHA", "").strip() or None,
         integrations=[FastApiIntegration()],
-        include_local_variables=False,
-        send_default_pii=False,
         max_request_body_size="never",
         before_send=_scrub_sentry_event,
-        before_send_transaction=_scrub_sentry_event,
         traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0")),
+        **privacy_options,
     )
 
 

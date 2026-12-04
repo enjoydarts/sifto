@@ -55,11 +55,11 @@ func TestD1ClientUsesDecisionEndpointAndCurrentCatalogPricing(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
 		}
-		if payload.Model != "d1" || len(payload.Questions) != 7 {
-			t.Errorf("payload=%#v", payload)
+		if payload.Model != "d1.2" || len(payload.Questions) != 7 {
+			t.Errorf("model = %q, questions = %d, want d1.2 with 7 questions", payload.Model, len(payload.Questions))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"model":"d1","answers":{"source_support":{"type":"score","score":4,"confidence":1},"contradiction_free":{"type":"score","score":4,"confidence":1},"coverage":{"type":"score","score":4,"confidence":1},"inference_control":{"type":"score","score":4,"confidence":1},"specificity":{"type":"score","score":4,"confidence":1},"has_unsupported_fact":{"type":"noul","noul":0},"has_contradiction":{"type":"noul","noul":0}},"usage":{"input_tokens":1000000,"output_tokens":0}}`))
+		_, _ = w.Write([]byte(`{"model":"d1.2","answers":{"source_support":{"type":"score","score":4,"confidence":1},"contradiction_free":{"type":"score","score":4,"confidence":1},"coverage":{"type":"score","score":4,"confidence":1},"inference_control":{"type":"score","score":4,"confidence":1},"specificity":{"type":"score","score":4,"confidence":1},"has_unsupported_fact":{"type":"noul","noul":0},"has_contradiction":{"type":"noul","noul":0}},"usage":{"input_tokens":1000000,"output_tokens":0}}`))
 	}))
 	defer server.Close()
 	catalog, err := LoadD1Catalog()
@@ -75,7 +75,7 @@ func TestD1ClientUsesDecisionEndpointAndCurrentCatalogPricing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if evaluation.RequestedModel != "d1" || evaluation.Model != "d1" || evaluation.Usage.InputTokens != 1_000_000 || evaluation.Usage.EstimatedCostUSD != 0.02 || evaluation.Usage.PricingSource != "liquid_d1_official_2026_10_17" {
+	if evaluation.RequestedModel != "d1.2" || evaluation.Model != "d1.2" || evaluation.Usage.InputTokens != 1_000_000 || evaluation.Usage.EstimatedCostUSD != 0.02 || evaluation.Usage.PricingSource != "liquid_d1_official_2026_11_16" {
 		t.Fatalf("evaluation=%#v", evaluation)
 	}
 }
@@ -189,7 +189,7 @@ func TestEvaluateJevGateUsesDeterministicCriticalSignalPriority(t *testing.T) {
 	}
 }
 
-func TestJevClientSendsScoresAndUsesConcreteModelPricing(t *testing.T) {
+func TestJevClientSendsScoresAndUsesCurrentCatalogPricing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer secret" {
 			t.Fatalf("Authorization = %q", got)
@@ -201,21 +201,25 @@ func TestJevClientSendsScoresAndUsesConcreteModelPricing(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		if body.Model != "jev-latest" || len(body.Questions) != 7 {
-			t.Fatalf("body = %#v", body)
+		if body.Model != "jev-1.14.0" || len(body.Questions) != 7 {
+			t.Errorf("model = %q, questions = %d, want jev-1.14.0 with 7 questions", body.Model, len(body.Questions))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"model":"jev-20260915","answers":{"source_support":{"type":"score","score":3.8,"confidence":0.96,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"contradiction_free":{"type":"score","score":3.8,"confidence":0.96,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"coverage":{"type":"score","score":3.6,"confidence":0.95,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"inference_control":{"type":"score","score":3.6,"confidence":0.94,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"specificity":{"type":"score","score":3.6,"confidence":0.93,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"has_unsupported_fact":{"type":"noul","noul":0.03},"has_contradiction":{"type":"noul","noul":0.01}},"usage":{"input_tokens":1000000,"output_tokens":5}}`))
+		_, _ = w.Write([]byte(`{"model":"jev-1.14.0","answers":{"source_support":{"type":"score","score":3.8,"confidence":0.96,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"contradiction_free":{"type":"score","score":3.8,"confidence":0.96,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"coverage":{"type":"score","score":3.6,"confidence":0.95,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"inference_control":{"type":"score","score":3.6,"confidence":0.94,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"specificity":{"type":"score","score":3.6,"confidence":0.93,"legend":{"0":"bad","4":"good"},"probabilities":{"4":0.9}},"has_unsupported_fact":{"type":"noul","noul":0.03},"has_contradiction":{"type":"noul","noul":0.01}},"usage":{"input_tokens":1000000,"output_tokens":5}}`))
 	}))
 	defer server.Close()
 
-	catalog := JevCatalog{DefaultModel: "jev-latest", Models: []JevModelConfig{{ID: "jev-latest", MatchExact: []string{"jev-latest"}, MatchPrefix: []string{"jev-"}, InputPerMTokUSD: 0.042, PricingSource: "typesafe_jev_2026_09"}}}
-	client := NewJevClient(server.URL, server.Client(), catalog)
+	catalog, err := LoadJevCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewJevClientFromCatalog(catalog)
+	client.baseURL = server.URL
 	got, err := client.EvaluateFacts(context.Background(), "secret", "title", "body", []string{"fact"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Model != "jev-20260915" || got.Usage.EstimatedCostUSD != 0.042 || got.Usage.PricingSource != "typesafe_jev_2026_09" {
+	if got.RequestedModel != "jev-1.14.0" || got.Model != "jev-1.14.0" || got.Usage.EstimatedCostUSD != 0.042 || got.Usage.PricingSource != "typesafe_jev_1_14_2026_10_14" {
 		t.Fatalf("result = %#v", got)
 	}
 	if got.Signals["has_unsupported_fact"].Probability != 0.03 || got.Signals["has_contradiction"].Probability != 0.01 {

@@ -1,7 +1,15 @@
 {
   "schema_version": 1,
-  "default_model": "jev-latest",
+  "default_model": "jev-1.14.0",
   "models": [
+    {
+      "id": "jev-1.14.0",
+      "match_exact": ["jev-1.14.0"],
+      "match_prefix": [],
+      "pricing_source": "typesafe_jev_1_14_2026_10_14",
+      "input_per_mtok_usd": 0.042,
+      "output_per_mtok_usd": 0.0
+    },
     {
       "id": "jev-latest",
       "match_exact": ["jev-latest"],

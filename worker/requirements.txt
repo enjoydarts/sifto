@@ -413,9 +413,7 @@ docstring-parser==0.18.0 \
 fastapi==0.165.0 \
     --hash=sha256:896f48462042bb4f162147eb8fac7e858753dc1f486765709baf105d70e4fc5b \
     --hash=sha256:dd94d4128319c1e1d50535ab023ab698f850a4d2822f0e181747b46f4ff3c0ab
-    # via
-    #   -r requirements.in
-    #   sentry-sdk
+    # via -r requirements.in
 google-auth==2.63.1 \
     --hash=sha256:3c977ca57114a302c2589f3a24be7ca1b6862d30da7619f4230a78809f58a0e9 \
     --hash=sha256:f69f387dba9abe536fec87483a749485f2ef0c81bfa79f609d9873e57054a1a5
@@ -1374,9 +1372,9 @@ s3transfer==0.19.3 \
     --hash=sha256:24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553 \
     --hash=sha256:8326acc3d056d7f7b8a37110c7d2aea41f67e83f6ae79cd3b5fbcca34c726406
     # via boto3
-sentry-sdk==2.77.0 \
-    --hash=sha256:23ae3aa73b440ad45f335a7e10218df73dce1a951d6e2743da7a03ad1f173870 \
-    --hash=sha256:994e09dc433129323511c424c31f6f1a3c7ae2950c7b224d3cdea85d7b20d11e
+sentry-sdk==3.0.1 \
+    --hash=sha256:f70e3b7e789e2bfbb8d5614615037ab73303647aa7f782cc442452c6289696d7 \
+    --hash=sha256:feb0c131d2e497842e968f13363ef5f065f61d2517be005328766bc00e28e4b8
     # via -r requirements.in
 six==1.17.0 \
     --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274 \

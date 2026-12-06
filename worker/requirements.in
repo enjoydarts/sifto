@@ -9,7 +9,7 @@ httpcore==1.0.9
 certifi==2026.11.20
 pydantic==2.14.4
 redis==8.2.0
-sentry-sdk[fastapi]==2.77.0
+sentry-sdk[fastapi]==3.0.1
 langfuse==5.2.0
 json-repair==0.64.9
 # Plain PDF extraction must fit the isolated parser's 512 MiB address-space limit.

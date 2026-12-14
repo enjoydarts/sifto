@@ -598,6 +598,7 @@ func recordAINavigatorBriefLLMUsage(ctx context.Context, repo *repository.LLMUsa
 		CacheCreationInputTokens: usage.CacheCreationInputTokens,
 		CacheReadInputTokens:     usage.CacheReadInputTokens,
 		EstimatedCostUSD:         usage.EstimatedCostUSD,
+		RequestCount:             max(usage.Calls, 0),
 	}); err == nil {
 		_ = BumpUserLLMUsageCacheVersion(ctx, cache, *userID)
 	} else {

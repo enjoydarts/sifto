@@ -36,6 +36,8 @@ type LLMExecutionEventInput struct {
 	EmptyResponse         bool
 	ErrorKind             *string
 	ErrorMessage          *string
+	WorkerElapsedMS       *int
+	UsedFallback          *bool
 }
 
 type LLMExecutionCurrentMonthSummary struct {
@@ -62,8 +64,8 @@ func (r *LLMExecutionEventRepo) Insert(ctx context.Context, in LLMExecutionEvent
 			prompt_key, prompt_source, prompt_version_id, prompt_version_number, prompt_experiment_id, prompt_experiment_arm_id,
 			trigger_id, trigger_reason,
 			provider, model, purpose, status, attempt_index,
-			empty_response, error_kind, error_message
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+			empty_response, error_kind, error_message, worker_elapsed_ms, used_fallback
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
 		ON CONFLICT DO NOTHING
 	`,
 		in.IdempotencyKey,
@@ -72,6 +74,7 @@ func (r *LLMExecutionEventRepo) Insert(ctx context.Context, in LLMExecutionEvent
 		in.TriggerID, in.TriggerReason,
 		in.Provider, in.Model, in.Purpose, in.Status, in.AttemptIndex,
 		in.EmptyResponse, in.ErrorKind, in.ErrorMessage,
+		in.WorkerElapsedMS, in.UsedFallback,
 	)
 	return err
 }

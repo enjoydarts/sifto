@@ -63,6 +63,9 @@ func main() {
 	useCommonMiddleware(r)
 
 	registerHealthEndpoint(r, dependencyHealthChecks(deps))
+	if closeMCP := registerMCPRoutes(ctx, r, deps, rateLimiter); closeMCP != nil {
+		defer closeMCP()
+	}
 
 	for _, m := range modules {
 		if m.registerPublic != nil {

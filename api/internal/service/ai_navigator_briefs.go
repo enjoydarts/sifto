@@ -275,7 +275,7 @@ func (s *AINavigatorBriefService) RunQueuedBrief(ctx context.Context, userID, br
 	if len(modelNames) == 0 {
 		return nil, fmt.Errorf("ai navigator brief model not configured")
 	}
-	xiaomiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetXiaomiMiMoTokenPlanAPIKeyEncrypted, s.cipher, userID, "")
+	xiaomiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetXiaomiMiMoAPIKeyEncrypted, s.cipher, userID, "")
 	workerCandidates := make([]BriefingNavigatorCandidate, 0, len(candidates))
 	candidateByID := make(map[string]model.BriefingNavigatorCandidate, len(candidates))
 	for _, candidate := range candidates {
@@ -449,7 +449,7 @@ func (s *AINavigatorBriefService) GenerateBriefForSlot(ctx context.Context, user
 	deepinfraKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetDeepInfraAPIKeyEncrypted, s.cipher, userID, "")
 	cerebrasKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetCerebrasAPIKeyEncrypted, s.cipher, userID, "")
 	openAIKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetOpenAIAPIKeyEncrypted, s.cipher, userID, "")
-	xiaomiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetXiaomiMiMoTokenPlanAPIKeyEncrypted, s.cipher, userID, "")
+	xiaomiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetXiaomiMiMoAPIKeyEncrypted, s.cipher, userID, "")
 	workerCandidates := make([]BriefingNavigatorCandidate, 0, len(candidates))
 	candidateByID := make(map[string]model.BriefingNavigatorCandidate, len(candidates))
 	for _, candidate := range candidates {
@@ -941,8 +941,8 @@ func hasAINavigatorBriefProviderKey(settings *model.UserSettings, provider strin
 		return settings.HasMoonshotAPIKey
 	case "minimax":
 		return settings.HasMiniMaxAPIKey
-	case "xiaomi_mimo_token_plan":
-		return settings.HasXiaomiMiMoTokenPlanAPIKey
+	case "xiaomi_mimo":
+		return settings.HasXiaomiMiMoAPIKey
 	case "xai":
 		return settings.HasXAIAPIKey
 	case "zai":

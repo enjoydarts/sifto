@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import httpx
 
-from app.services.xiaomi_mimo_token_plan_service import _p
+from app.services.xiaomi_mimo_service import _p
 
 
 SYNC_CLIENT = httpx.Client
@@ -27,13 +27,13 @@ class MiMoSummaryTruncationTests(unittest.TestCase):
         self.requests = []
 
         def respond(request):
-            self.requests.append(json.loads(request.content))
+            self.requests.append((request, json.loads(request.content)))
             payload = responses[min(len(self.requests) - 1, len(responses) - 1)]
             return httpx.Response(200, json=payload)
 
         transport = httpx.MockTransport(respond)
         with ExitStack() as stack:
-            stack.enter_context(patch.dict("os.environ", {"XIAOMI_MIMO_TOKEN_PLAN_RETRY_ATTEMPTS": str(attempts)}))
+            stack.enter_context(patch.dict("os.environ", {"XIAOMI_MIMO_RETRY_ATTEMPTS": str(attempts)}))
             stack.enter_context(patch("app.services.openai_compat_transport.httpx.Client", side_effect=lambda **kwargs: SYNC_CLIENT(transport=transport, **kwargs)))
             stack.enter_context(patch("app.services.openai_compat_transport.httpx.AsyncClient", side_effect=lambda **kwargs: ASYNC_CLIENT(transport=transport, **kwargs)))
             stack.enter_context(patch("app.services.openai_compat_transport.time.sleep"))
@@ -60,9 +60,12 @@ class MiMoSummaryTruncationTests(unittest.TestCase):
             with self.subTest(asynchronous=asynchronous):
                 result = self._summarize([self._response(json.dumps(COMPLETE_SUMMARY), "stop")], asynchronous=asynchronous)
                 self.assertEqual(result["summary"], COMPLETE_SUMMARY["summary"])
-                self.assertEqual(self.requests[0].get("thinking"), {"type": "disabled"})
-                self.assertEqual(self.requests[0].get("max_completion_tokens"), 1400)
-                self.assertNotIn("max_tokens", self.requests[0])
+                request, body = self.requests[0]
+                self.assertEqual(str(request.url), "https://api.xiaomimimo.com/v1/chat/completions")
+                self.assertEqual(request.headers.get("api-key"), "test-key")
+                self.assertEqual(body.get("thinking"), {"type": "disabled"})
+                self.assertEqual(body.get("max_completion_tokens"), 1400)
+                self.assertNotIn("max_tokens", body)
 
     def test_truncated_summary_retries_with_more_tokens_in_sync_and_async(self):
         for asynchronous in (False, True):
@@ -72,7 +75,7 @@ class MiMoSummaryTruncationTests(unittest.TestCase):
                     self._response(json.dumps(COMPLETE_SUMMARY), "stop"),
                 ], asynchronous=asynchronous)
                 self.assertEqual(result["summary"], COMPLETE_SUMMARY["summary"])
-                self.assertEqual([request["max_completion_tokens"] for request in self.requests], [1400, 2800])
+                self.assertEqual([body["max_completion_tokens"] for _, body in self.requests], [1400, 2800])
                 self.assertIn("finish_reason=length", result["llm"]["execution_failures"][0]["reason"])
 
     def test_repeated_truncation_raises_instead_of_returning_partial_summary(self):
@@ -80,7 +83,7 @@ class MiMoSummaryTruncationTests(unittest.TestCase):
             with self.subTest(asynchronous=asynchronous):
                 with self.assertRaisesRegex(RuntimeError, "finish_reason=length"):
                     self._summarize([self._response('{"summary":"途中で切れた本文', "length", 1400)], asynchronous=asynchronous, attempts=3)
-                self.assertEqual([request["max_completion_tokens"] for request in self.requests], [1400, 2800, 5600])
+                self.assertEqual([body["max_completion_tokens"] for _, body in self.requests], [1400, 2800, 5600])
 
     def test_length_response_is_rejected_even_if_json_is_valid(self):
         for asynchronous in (False, True):
@@ -102,7 +105,7 @@ class MiMoSummaryTruncationTests(unittest.TestCase):
                     self._response(json.dumps(COMPLETE_SUMMARY), "stop"),
                 ], asynchronous=asynchronous)
                 self.assertEqual(result["summary"], COMPLETE_SUMMARY["summary"])
-                self.assertEqual([request["max_completion_tokens"] for request in self.requests], [1400, 2800])
+                self.assertEqual([body["max_completion_tokens"] for _, body in self.requests], [1400, 2800])
 
     def test_complete_summary_is_salvaged_when_later_metadata_is_malformed(self):
         for asynchronous in (False, True):
@@ -115,5 +118,5 @@ class MiMoSummaryTruncationTests(unittest.TestCase):
             with self.subTest(asynchronous=asynchronous):
                 result = self._summarize([self._response('{"facts":["日本語の事実です。"]}', "stop")], asynchronous=asynchronous, facts_task=True)
                 self.assertEqual(result["facts"], ["日本語の事実です。"])
-                self.assertNotIn("thinking", self.requests[0])
-                self.assertEqual(self.requests[0]["max_tokens"], 3000)
+                self.assertNotIn("thinking", self.requests[0][1])
+                self.assertEqual(self.requests[0][1]["max_tokens"], 3000)

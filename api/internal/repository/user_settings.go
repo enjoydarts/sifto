@@ -75,7 +75,7 @@ func (r *UserSettingsRepo) GetByUserID(ctx context.Context, userID string) (*mod
 	var cerebrasAPIKeyEnc *string
 	var miniMaxAPIKeyEnc *string
 	var pLaMoAPIKeyEnc *string
-	var xiaomiMiMoTokenPlanAPIKeyEnc *string
+	var xiaomiMiMoAPIKeyEnc *string
 	var deepinfraAPIKeyEnc *string
 	var featherlessAPIKeyEnc *string
 	var googleAPIKeyEnc *string
@@ -111,8 +111,8 @@ func (r *UserSettingsRepo) GetByUserID(ctx context.Context, userID string) (*mod
 		       minimax_api_key_last4,
 		       plamo_api_key_enc,
 		       plamo_api_key_last4,
-		       xiaomi_mimo_token_plan_api_key_enc,
-		       xiaomi_mimo_token_plan_api_key_last4,
+		       xiaomi_mimo_api_key_enc,
+		       xiaomi_mimo_api_key_last4,
 		       deepinfra_api_key_enc,
 		       deepinfra_api_key_last4,
 		       featherless_api_key_enc,
@@ -227,8 +227,8 @@ func (r *UserSettingsRepo) GetByUserID(ctx context.Context, userID string) (*mod
 		&v.MiniMaxAPIKeyLast4,
 		&pLaMoAPIKeyEnc,
 		&v.PLaMoAPIKeyLast4,
-		&xiaomiMiMoTokenPlanAPIKeyEnc,
-		&v.XiaomiMiMoTokenPlanAPIKeyLast4,
+		&xiaomiMiMoAPIKeyEnc,
+		&v.XiaomiMiMoAPIKeyLast4,
 		&deepinfraAPIKeyEnc,
 		&v.DeepInfraAPIKeyLast4,
 		&featherlessAPIKeyEnc,
@@ -337,7 +337,7 @@ func (r *UserSettingsRepo) GetByUserID(ctx context.Context, userID string) (*mod
 	v.HasCerebrasAPIKey = cerebrasAPIKeyEnc != nil && *cerebrasAPIKeyEnc != ""
 	v.HasMiniMaxAPIKey = miniMaxAPIKeyEnc != nil && *miniMaxAPIKeyEnc != ""
 	v.HasPLaMoAPIKey = pLaMoAPIKeyEnc != nil && *pLaMoAPIKeyEnc != ""
-	v.HasXiaomiMiMoTokenPlanAPIKey = xiaomiMiMoTokenPlanAPIKeyEnc != nil && *xiaomiMiMoTokenPlanAPIKeyEnc != ""
+	v.HasXiaomiMiMoAPIKey = xiaomiMiMoAPIKeyEnc != nil && *xiaomiMiMoAPIKeyEnc != ""
 	v.HasDeepInfraAPIKey = deepinfraAPIKeyEnc != nil && *deepinfraAPIKeyEnc != ""
 	v.HasFeatherlessAPIKey = featherlessAPIKeyEnc != nil && *featherlessAPIKeyEnc != ""
 	v.HasGoogleAPIKey = googleAPIKeyEnc != nil && *googleAPIKeyEnc != ""
@@ -758,10 +758,10 @@ func (r *UserSettingsRepo) GetPLaMoAPIKeyEncrypted(ctx context.Context, userID s
 	return v, nil
 }
 
-func (r *UserSettingsRepo) GetXiaomiMiMoTokenPlanAPIKeyEncrypted(ctx context.Context, userID string) (*string, error) {
+func (r *UserSettingsRepo) GetXiaomiMiMoAPIKeyEncrypted(ctx context.Context, userID string) (*string, error) {
 	var v *string
 	err := r.db.QueryRow(ctx, `
-		SELECT xiaomi_mimo_token_plan_api_key_enc
+		SELECT xiaomi_mimo_api_key_enc
 		FROM user_settings
 		WHERE user_id = $1`,
 		userID,
@@ -1390,13 +1390,13 @@ func (r *UserSettingsRepo) SetPLaMoAPIKey(ctx context.Context, userID, encrypted
 	return r.GetByUserID(ctx, userID)
 }
 
-func (r *UserSettingsRepo) SetXiaomiMiMoTokenPlanAPIKey(ctx context.Context, userID, encryptedKey, last4 string) (*model.UserSettings, error) {
+func (r *UserSettingsRepo) SetXiaomiMiMoAPIKey(ctx context.Context, userID, encryptedKey, last4 string) (*model.UserSettings, error) {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO user_settings (user_id, xiaomi_mimo_token_plan_api_key_enc, xiaomi_mimo_token_plan_api_key_last4)
+		INSERT INTO user_settings (user_id, xiaomi_mimo_api_key_enc, xiaomi_mimo_api_key_last4)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (user_id) DO UPDATE
-		SET xiaomi_mimo_token_plan_api_key_enc = EXCLUDED.xiaomi_mimo_token_plan_api_key_enc,
-		    xiaomi_mimo_token_plan_api_key_last4 = EXCLUDED.xiaomi_mimo_token_plan_api_key_last4,
+		SET xiaomi_mimo_api_key_enc = $2,
+		    xiaomi_mimo_api_key_last4 = $3,
 		    updated_at = NOW()`,
 		userID, encryptedKey, last4,
 	)
@@ -1860,13 +1860,13 @@ func (r *UserSettingsRepo) ClearPLaMoAPIKey(ctx context.Context, userID string) 
 	return r.GetByUserID(ctx, userID)
 }
 
-func (r *UserSettingsRepo) ClearXiaomiMiMoTokenPlanAPIKey(ctx context.Context, userID string) (*model.UserSettings, error) {
+func (r *UserSettingsRepo) ClearXiaomiMiMoAPIKey(ctx context.Context, userID string) (*model.UserSettings, error) {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO user_settings (user_id, xiaomi_mimo_token_plan_api_key_enc, xiaomi_mimo_token_plan_api_key_last4)
+		INSERT INTO user_settings (user_id, xiaomi_mimo_api_key_enc, xiaomi_mimo_api_key_last4)
 		VALUES ($1, NULL, NULL)
 		ON CONFLICT (user_id) DO UPDATE
-		SET xiaomi_mimo_token_plan_api_key_enc = NULL,
-		    xiaomi_mimo_token_plan_api_key_last4 = NULL,
+		SET xiaomi_mimo_api_key_enc = NULL,
+		    xiaomi_mimo_api_key_last4 = NULL,
 		    updated_at = NOW()`,
 		userID,
 	)

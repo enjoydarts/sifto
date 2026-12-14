@@ -1525,7 +1525,7 @@ func setOpenAICompatibleAPIKeyHeader(headers map[string]string, model *string, o
 	}
 }
 
-func selectOpenAICompatibleKey(model *string, togetherAPIKey *string, moonshotAPIKey *string, openRouterAPIKey *string, poeAPIKey *string, siliconFlowAPIKey *string, minimaxAPIKey *string, xiaomiMiMoTokenPlanAPIKey *string, featherlessAPIKey *string, deepinfraAPIKey *string, cerebrasAPIKey *string, openAIAPIKey *string) *string {
+func selectOpenAICompatibleKey(model *string, togetherAPIKey *string, moonshotAPIKey *string, openRouterAPIKey *string, poeAPIKey *string, siliconFlowAPIKey *string, minimaxAPIKey *string, xiaomiMiMoAPIKey *string, featherlessAPIKey *string, deepinfraAPIKey *string, cerebrasAPIKey *string, openAIAPIKey *string) *string {
 	switch LLMProviderForModel(model) {
 	case "together":
 		if togetherAPIKey != nil && strings.TrimSpace(*togetherAPIKey) != "" {
@@ -1551,9 +1551,9 @@ func selectOpenAICompatibleKey(model *string, togetherAPIKey *string, moonshotAP
 		if minimaxAPIKey != nil && strings.TrimSpace(*minimaxAPIKey) != "" {
 			return minimaxAPIKey
 		}
-	case "xiaomi_mimo_token_plan":
-		if xiaomiMiMoTokenPlanAPIKey != nil && strings.TrimSpace(*xiaomiMiMoTokenPlanAPIKey) != "" {
-			return xiaomiMiMoTokenPlanAPIKey
+	case "xiaomi_mimo":
+		if xiaomiMiMoAPIKey != nil && strings.TrimSpace(*xiaomiMiMoAPIKey) != "" {
+			return xiaomiMiMoAPIKey
 		}
 	case "featherless":
 		if featherlessAPIKey != nil && strings.TrimSpace(*featherlessAPIKey) != "" {

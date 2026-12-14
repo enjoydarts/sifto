@@ -56,7 +56,7 @@ type audioBriefingTurnBatchResult struct {
 
 func selectAudioBriefingOpenAICompatibleKey(
 	provider string,
-	openAIKey, openRouterKey, togetherKey, moonshotKey, minimaxKey, xiaomiMiMoTokenPlanKey, poeKey, siliconFlowKey, featherlessKey, deepinfraKey, cerebrasKey *string,
+	openAIKey, openRouterKey, togetherKey, moonshotKey, minimaxKey, xiaomiMiMoKey, poeKey, siliconFlowKey, featherlessKey, deepinfraKey, cerebrasKey *string,
 ) *string {
 	switch provider {
 	case "openrouter":
@@ -67,8 +67,8 @@ func selectAudioBriefingOpenAICompatibleKey(
 		return moonshotKey
 	case "minimax":
 		return minimaxKey
-	case "xiaomi_mimo_token_plan":
-		return xiaomiMiMoTokenPlanKey
+	case "xiaomi_mimo":
+		return xiaomiMiMoKey
 	case "poe":
 		return poeKey
 	case "siliconflow":
@@ -497,7 +497,7 @@ func (o *AudioBriefingOrchestrator) buildSingleDraft(
 	togetherKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetTogetherAPIKeyEncrypted, o.cipher, userID, "")
 	moonshotKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetMoonshotAPIKeyEncrypted, o.cipher, userID, "")
 	minimaxKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetMiniMaxAPIKeyEncrypted, o.cipher, userID, "")
-	xiaomiMiMoTokenPlanKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXiaomiMiMoTokenPlanAPIKeyEncrypted, o.cipher, userID, "")
+	xiaomiMiMoKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXiaomiMiMoAPIKeyEncrypted, o.cipher, userID, "")
 	xaiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXAIAPIKeyEncrypted, o.cipher, userID, "")
 	zaiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetZAIAPIKeyEncrypted, o.cipher, userID, "")
 	openRouterKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOpenRouterAPIKeyEncrypted, o.cipher, userID, "")
@@ -551,7 +551,7 @@ func (o *AudioBriefingOrchestrator) buildSingleDraft(
 					togetherKey,
 					moonshotKey,
 					minimaxKey,
-					xiaomiMiMoTokenPlanKey,
+					xiaomiMiMoKey,
 					poeKey,
 					siliconFlowKey,
 					featherlessKey,
@@ -736,7 +736,7 @@ func (o *AudioBriefingOrchestrator) buildDuoDraft(
 	togetherKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetTogetherAPIKeyEncrypted, o.cipher, job.UserID, "")
 	moonshotKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetMoonshotAPIKeyEncrypted, o.cipher, job.UserID, "")
 	minimaxKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetMiniMaxAPIKeyEncrypted, o.cipher, job.UserID, "")
-	xiaomiMiMoTokenPlanKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXiaomiMiMoTokenPlanAPIKeyEncrypted, o.cipher, job.UserID, "")
+	xiaomiMiMoKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXiaomiMiMoAPIKeyEncrypted, o.cipher, job.UserID, "")
 	xaiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXAIAPIKeyEncrypted, o.cipher, job.UserID, "")
 	zaiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetZAIAPIKeyEncrypted, o.cipher, job.UserID, "")
 	openRouterKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOpenRouterAPIKeyEncrypted, o.cipher, job.UserID, "")
@@ -784,7 +784,7 @@ func (o *AudioBriefingOrchestrator) buildDuoDraft(
 				togetherKey,
 				moonshotKey,
 				minimaxKey,
-				xiaomiMiMoTokenPlanKey,
+				xiaomiMiMoKey,
 				poeKey,
 				siliconFlowKey,
 				featherlessKey,
@@ -1737,8 +1737,8 @@ func audioBriefingProviderLabel(provider string) string {
 		return "Moonshot"
 	case "minimax":
 		return "MiniMax"
-	case "xiaomi_mimo_token_plan":
-		return "Xiaomi MiMo (TokenPlan)"
+	case "xiaomi_mimo":
+		return "Xiaomi MiMo (Standard API)"
 	case "together":
 		return "Together AI"
 	case "xai":
@@ -2071,8 +2071,8 @@ func hasAudioBriefingProviderKey(settings *model.UserSettings, provider string) 
 		return settings.HasMoonshotAPIKey
 	case "minimax":
 		return settings.HasMiniMaxAPIKey
-	case "xiaomi_mimo_token_plan":
-		return settings.HasXiaomiMiMoTokenPlanAPIKey
+	case "xiaomi_mimo":
+		return settings.HasXiaomiMiMoAPIKey
 	case "xai":
 		return settings.HasXAIAPIKey
 	case "zai":

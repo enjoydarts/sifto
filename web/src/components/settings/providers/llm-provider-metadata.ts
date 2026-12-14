@@ -52,7 +52,7 @@ export function inferProviderLabelFromModelID(modelID: string, t: Translate): st
     return t("settings.modelGuide.provider.minimax", "MiniMax");
   }
   if (modelID.startsWith("mimo-v2-") || modelID.startsWith("mimo-v2.")) {
-    return t("settings.modelGuide.provider.xiaomi_mimo_token_plan", "Xiaomi MiMo (TokenPlan)");
+    return t("settings.modelGuide.provider.xiaomi_mimo", "Xiaomi MiMo");
   }
   if (modelID.startsWith("together::")) {
     return t("settings.modelGuide.provider.together", "Together AI");

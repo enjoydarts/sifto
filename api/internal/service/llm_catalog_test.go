@@ -265,23 +265,14 @@ func TestLLMCatalogIncludesExpectedModels(t *testing.T) {
 	if got := findModelCatalog("gemma-4-31b"); got == nil {
 		t.Fatal("gemma-4-31b not found in catalog")
 	}
-	if got := findModelCatalog("mimo-v2-pro"); got == nil {
-		t.Fatal("mimo-v2-pro not found in catalog")
-	}
-	if got := findModelCatalog("mimo-v2.5"); got == nil {
-		t.Fatal("mimo-v2.5 not found in catalog")
-	}
-	if got := findModelCatalog("mimo-v2.5-pro"); got == nil {
-		t.Fatal("mimo-v2.5-pro not found in catalog")
-	}
 	if got := findModelCatalog("mimo-v2.6-pro"); got == nil {
 		t.Fatal("mimo-v2.6-pro not found in catalog")
 	}
 	if got := findModelCatalog("mimo-v2.6-flash"); got == nil {
 		t.Fatal("mimo-v2.6-flash not found in catalog")
 	}
-	if got := findModelCatalog("mimo-v2-omni"); got == nil {
-		t.Fatal("mimo-v2-omni not found in catalog")
+	if got := findModelCatalog("mimo-v2.6-pro-ultraspeed"); got == nil {
+		t.Fatal("mimo-v2.6-pro-ultraspeed not found in catalog")
 	}
 	if got := findModelCatalog("gemma-4-31b-it"); got == nil {
 		t.Fatal("gemma-4-31b-it not found in catalog")
@@ -405,12 +396,9 @@ func TestCatalogProviderAndDefaults(t *testing.T) {
 		{model: "MiniMax-M2.5", provider: "minimax"},
 		{model: "MiniMax-M2.7", provider: "minimax"},
 		{model: "plamo-3.0-prime", provider: "plamo"},
-		{model: "mimo-v2-pro", provider: "xiaomi_mimo_token_plan"},
-		{model: "mimo-v2.5", provider: "xiaomi_mimo_token_plan"},
-		{model: "mimo-v2.5-pro", provider: "xiaomi_mimo_token_plan"},
-		{model: "mimo-v2.6-pro", provider: "xiaomi_mimo_token_plan"},
-		{model: "mimo-v2.6-flash", provider: "xiaomi_mimo_token_plan"},
-		{model: "mimo-v2-omni", provider: "xiaomi_mimo_token_plan"},
+		{model: "mimo-v2.6-pro", provider: "xiaomi_mimo"},
+		{model: "mimo-v2.6-flash", provider: "xiaomi_mimo"},
+		{model: "mimo-v2.6-pro-ultraspeed", provider: "xiaomi_mimo"},
 		{model: TogetherAliasModelID("google/gemma-4-31B-it"), provider: "together"},
 		{model: TogetherAliasModelID("moonshotai/Kimi-K2.6"), provider: "together"},
 		{model: TogetherAliasModelID("moonshotai/Kimi-K2.5"), provider: "together"},
@@ -491,9 +479,9 @@ func TestCatalogProviderAndDefaults(t *testing.T) {
 		{provider: "plamo", purpose: "summary", want: "plamo-3.0-prime"},
 		{provider: "plamo", purpose: "digest", want: "plamo-3.0-prime"},
 		{provider: "plamo", purpose: "ask", want: "plamo-3.0-prime"},
-		{provider: "xiaomi_mimo_token_plan", purpose: "facts", want: "mimo-v2-pro"},
-		{provider: "xiaomi_mimo_token_plan", purpose: "digest", want: "mimo-v2-omni"},
-		{provider: "xiaomi_mimo_token_plan", purpose: "ask", want: "mimo-v2-pro"},
+		{provider: "xiaomi_mimo", purpose: "facts", want: "mimo-v2.6-flash"},
+		{provider: "xiaomi_mimo", purpose: "digest", want: "mimo-v2.6-pro"},
+		{provider: "xiaomi_mimo", purpose: "ask", want: "mimo-v2.6-pro"},
 		{provider: "xai", purpose: "facts", want: "grok-4-fast-non-reasoning"},
 		{provider: "zai", purpose: "ask", want: "glm-5-turbo"},
 		{provider: "fireworks", purpose: "ask", want: "fireworks/kimi-k2-instruct-0905"},

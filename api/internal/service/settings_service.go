@@ -87,52 +87,52 @@ type SettingsGetPayload struct {
 	// Existing frontend code (system-access-cards, voice resources, TTS readiness etc.)
 	// still reads these directly. llm_api_keys map is the catalog-driven primary source (AC2).
 	// Do not remove these flats until all consumers are migrated.
-	HasAnthropicAPIKey             bool    `json:"has_anthropic_api_key"`
-	AnthropicAPIKeyLast4           *string `json:"anthropic_api_key_last4,omitempty"`
-	HasOpenAIAPIKey                bool    `json:"has_openai_api_key"`
-	OpenAIAPIKeyLast4              *string `json:"openai_api_key_last4,omitempty"`
-	HasGoogleAPIKey                bool    `json:"has_google_api_key"`
-	GoogleAPIKeyLast4              *string `json:"google_api_key_last4,omitempty"`
-	HasGroqAPIKey                  bool    `json:"has_groq_api_key"`
-	GroqAPIKeyLast4                *string `json:"groq_api_key_last4,omitempty"`
-	HasDeepSeekAPIKey              bool    `json:"has_deepseek_api_key"`
-	DeepSeekAPIKeyLast4            *string `json:"deepseek_api_key_last4,omitempty"`
-	HasAlibabaAPIKey               bool    `json:"has_alibaba_api_key"`
-	AlibabaAPIKeyLast4             *string `json:"alibaba_api_key_last4,omitempty"`
-	HasMistralAPIKey               bool    `json:"has_mistral_api_key"`
-	MistralAPIKeyLast4             *string `json:"mistral_api_key_last4,omitempty"`
-	HasCerebrasAPIKey              bool    `json:"has_cerebras_api_key"`
-	CerebrasAPIKeyLast4            *string `json:"cerebras_api_key_last4,omitempty"`
-	HasMoonshotAPIKey              bool    `json:"has_moonshot_api_key"`
-	MoonshotAPIKeyLast4            *string `json:"moonshot_api_key_last4,omitempty"`
-	HasMiniMaxAPIKey               bool    `json:"has_minimax_api_key"`
-	MiniMaxAPIKeyLast4             *string `json:"minimax_api_key_last4,omitempty"`
-	HasPLaMoAPIKey                 bool    `json:"has_plamo_api_key"`
-	PLaMoAPIKeyLast4               *string `json:"plamo_api_key_last4,omitempty"`
-	HasXiaomiMiMoTokenPlanAPIKey   bool    `json:"has_xiaomi_mimo_token_plan_api_key"`
-	XiaomiMiMoTokenPlanAPIKeyLast4 *string `json:"xiaomi_mimo_token_plan_api_key_last4,omitempty"`
-	HasXAIAPIKey                   bool    `json:"has_xai_api_key"`
-	XAIAPIKeyLast4                 *string `json:"xai_api_key_last4,omitempty"`
-	HasZAIAPIKey                   bool    `json:"has_zai_api_key"`
-	ZAIAPIKeyLast4                 *string `json:"zai_api_key_last4,omitempty"`
-	HasFireworksAPIKey             bool    `json:"has_fireworks_api_key"`
-	FireworksAPIKeyLast4           *string `json:"fireworks_api_key_last4,omitempty"`
-	HasTogetherAPIKey              bool    `json:"has_together_api_key"`
-	TogetherAPIKeyLast4            *string `json:"together_api_key_last4,omitempty"`
-	HasPoeAPIKey                   bool    `json:"has_poe_api_key"`
-	PoeAPIKeyLast4                 *string `json:"poe_api_key_last4,omitempty"`
-	HasSiliconFlowAPIKey           bool    `json:"has_siliconflow_api_key"`
-	SiliconFlowAPIKeyLast4         *string `json:"siliconflow_api_key_last4,omitempty"`
-	HasOpenRouterAPIKey            bool    `json:"has_openrouter_api_key"`
-	OpenRouterAPIKeyLast4          *string `json:"openrouter_api_key_last4,omitempty"`
-	HasDeepInfraAPIKey             bool    `json:"has_deepinfra_api_key"`
-	DeepInfraAPIKeyLast4           *string `json:"deepinfra_api_key_last4,omitempty"`
-	HasFeatherlessAPIKey           bool    `json:"has_featherless_api_key"`
-	FeatherlessAPIKeyLast4         *string `json:"featherless_api_key_last4,omitempty"`
-	HasJevAPIKey                   bool    `json:"has_jev_api_key"`
-	JevAPIKeyLast4                 *string `json:"jev_api_key_last4,omitempty"`
-	HasD1APIKey                    bool    `json:"has_d1_api_key"`
-	D1APIKeyLast4                  *string `json:"d1_api_key_last4,omitempty"`
+	HasAnthropicAPIKey     bool    `json:"has_anthropic_api_key"`
+	AnthropicAPIKeyLast4   *string `json:"anthropic_api_key_last4,omitempty"`
+	HasOpenAIAPIKey        bool    `json:"has_openai_api_key"`
+	OpenAIAPIKeyLast4      *string `json:"openai_api_key_last4,omitempty"`
+	HasGoogleAPIKey        bool    `json:"has_google_api_key"`
+	GoogleAPIKeyLast4      *string `json:"google_api_key_last4,omitempty"`
+	HasGroqAPIKey          bool    `json:"has_groq_api_key"`
+	GroqAPIKeyLast4        *string `json:"groq_api_key_last4,omitempty"`
+	HasDeepSeekAPIKey      bool    `json:"has_deepseek_api_key"`
+	DeepSeekAPIKeyLast4    *string `json:"deepseek_api_key_last4,omitempty"`
+	HasAlibabaAPIKey       bool    `json:"has_alibaba_api_key"`
+	AlibabaAPIKeyLast4     *string `json:"alibaba_api_key_last4,omitempty"`
+	HasMistralAPIKey       bool    `json:"has_mistral_api_key"`
+	MistralAPIKeyLast4     *string `json:"mistral_api_key_last4,omitempty"`
+	HasCerebrasAPIKey      bool    `json:"has_cerebras_api_key"`
+	CerebrasAPIKeyLast4    *string `json:"cerebras_api_key_last4,omitempty"`
+	HasMoonshotAPIKey      bool    `json:"has_moonshot_api_key"`
+	MoonshotAPIKeyLast4    *string `json:"moonshot_api_key_last4,omitempty"`
+	HasMiniMaxAPIKey       bool    `json:"has_minimax_api_key"`
+	MiniMaxAPIKeyLast4     *string `json:"minimax_api_key_last4,omitempty"`
+	HasPLaMoAPIKey         bool    `json:"has_plamo_api_key"`
+	PLaMoAPIKeyLast4       *string `json:"plamo_api_key_last4,omitempty"`
+	HasXiaomiMiMoAPIKey    bool    `json:"has_xiaomi_mimo_api_key"`
+	XiaomiMiMoAPIKeyLast4  *string `json:"xiaomi_mimo_api_key_last4,omitempty"`
+	HasXAIAPIKey           bool    `json:"has_xai_api_key"`
+	XAIAPIKeyLast4         *string `json:"xai_api_key_last4,omitempty"`
+	HasZAIAPIKey           bool    `json:"has_zai_api_key"`
+	ZAIAPIKeyLast4         *string `json:"zai_api_key_last4,omitempty"`
+	HasFireworksAPIKey     bool    `json:"has_fireworks_api_key"`
+	FireworksAPIKeyLast4   *string `json:"fireworks_api_key_last4,omitempty"`
+	HasTogetherAPIKey      bool    `json:"has_together_api_key"`
+	TogetherAPIKeyLast4    *string `json:"together_api_key_last4,omitempty"`
+	HasPoeAPIKey           bool    `json:"has_poe_api_key"`
+	PoeAPIKeyLast4         *string `json:"poe_api_key_last4,omitempty"`
+	HasSiliconFlowAPIKey   bool    `json:"has_siliconflow_api_key"`
+	SiliconFlowAPIKeyLast4 *string `json:"siliconflow_api_key_last4,omitempty"`
+	HasOpenRouterAPIKey    bool    `json:"has_openrouter_api_key"`
+	OpenRouterAPIKeyLast4  *string `json:"openrouter_api_key_last4,omitempty"`
+	HasDeepInfraAPIKey     bool    `json:"has_deepinfra_api_key"`
+	DeepInfraAPIKeyLast4   *string `json:"deepinfra_api_key_last4,omitempty"`
+	HasFeatherlessAPIKey   bool    `json:"has_featherless_api_key"`
+	FeatherlessAPIKeyLast4 *string `json:"featherless_api_key_last4,omitempty"`
+	HasJevAPIKey           bool    `json:"has_jev_api_key"`
+	JevAPIKeyLast4         *string `json:"jev_api_key_last4,omitempty"`
+	HasD1APIKey            bool    `json:"has_d1_api_key"`
+	D1APIKeyLast4          *string `json:"d1_api_key_last4,omitempty"`
 
 	// TTS and other non-LLM keys
 	HasAzureSpeechAPIKey    bool    `json:"has_azure_speech_api_key"`
@@ -1395,8 +1395,8 @@ func (s *SettingsService) SetAPIKey(ctx context.Context, userID, provider, apiKe
 		return s.repo.SetMiniMaxAPIKey(ctx, userID, enc, last4)
 	case "plamo":
 		return s.repo.SetPLaMoAPIKey(ctx, userID, enc, last4)
-	case "xiaomi_mimo_token_plan":
-		return s.repo.SetXiaomiMiMoTokenPlanAPIKey(ctx, userID, enc, last4)
+	case "xiaomi_mimo":
+		return s.repo.SetXiaomiMiMoAPIKey(ctx, userID, enc, last4)
 	case "deepinfra":
 		return s.repo.SetDeepInfraAPIKey(ctx, userID, enc, last4)
 	case "featherless":
@@ -1458,8 +1458,8 @@ func (s *SettingsService) DeleteAPIKey(ctx context.Context, userID, provider str
 		return s.repo.ClearMiniMaxAPIKey(ctx, userID)
 	case "plamo":
 		return s.repo.ClearPLaMoAPIKey(ctx, userID)
-	case "xiaomi_mimo_token_plan":
-		return s.repo.ClearXiaomiMiMoTokenPlanAPIKey(ctx, userID)
+	case "xiaomi_mimo":
+		return s.repo.ClearXiaomiMiMoAPIKey(ctx, userID)
 	case "deepinfra":
 		return s.repo.ClearDeepInfraAPIKey(ctx, userID)
 	case "featherless":

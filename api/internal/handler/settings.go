@@ -860,6 +860,10 @@ func (h *SettingsHandler) setAPIKey(w http.ResponseWriter, r *http.Request, prov
 		http.Error(w, "api_key is required", http.StatusBadRequest)
 		return
 	}
+	if provider == "xiaomi_mimo" && (!strings.HasPrefix(key, "sk-") || len(key) == len("sk-")) {
+		http.Error(w, "a Xiaomi MiMo pay-as-you-go API key starting with sk- is required", http.StatusBadRequest)
+		return
+	}
 	settings, err := h.settings.SetAPIKey(r.Context(), userID, provider, key)
 	if err != nil {
 		if errors.Is(err, service.ErrSecretEncryptionNotConfigured) {
@@ -1128,17 +1132,17 @@ func (h *SettingsHandler) DeletePLaMoAPIKey(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-func (h *SettingsHandler) SetXiaomiMiMoTokenPlanAPIKey(w http.ResponseWriter, r *http.Request) {
-	h.setAPIKey(w, r, "xiaomi_mimo_token_plan", map[string]func(*model.UserSettings) any{
-		"has_xiaomi_mimo_token_plan_api_key":   func(s *model.UserSettings) any { return s.HasXiaomiMiMoTokenPlanAPIKey },
-		"xiaomi_mimo_token_plan_api_key_last4": func(s *model.UserSettings) any { return s.XiaomiMiMoTokenPlanAPIKeyLast4 },
+func (h *SettingsHandler) SetXiaomiMiMoAPIKey(w http.ResponseWriter, r *http.Request) {
+	h.setAPIKey(w, r, "xiaomi_mimo", map[string]func(*model.UserSettings) any{
+		"has_xiaomi_mimo_api_key":   func(s *model.UserSettings) any { return s.HasXiaomiMiMoAPIKey },
+		"xiaomi_mimo_api_key_last4": func(s *model.UserSettings) any { return s.XiaomiMiMoAPIKeyLast4 },
 	})
 }
 
-func (h *SettingsHandler) DeleteXiaomiMiMoTokenPlanAPIKey(w http.ResponseWriter, r *http.Request) {
-	h.deleteAPIKey(w, r, "xiaomi_mimo_token_plan", map[string]func(*model.UserSettings) any{
-		"has_xiaomi_mimo_token_plan_api_key":   func(s *model.UserSettings) any { return s.HasXiaomiMiMoTokenPlanAPIKey },
-		"xiaomi_mimo_token_plan_api_key_last4": func(s *model.UserSettings) any { return s.XiaomiMiMoTokenPlanAPIKeyLast4 },
+func (h *SettingsHandler) DeleteXiaomiMiMoAPIKey(w http.ResponseWriter, r *http.Request) {
+	h.deleteAPIKey(w, r, "xiaomi_mimo", map[string]func(*model.UserSettings) any{
+		"has_xiaomi_mimo_api_key":   func(s *model.UserSettings) any { return s.HasXiaomiMiMoAPIKey },
+		"xiaomi_mimo_api_key_last4": func(s *model.UserSettings) any { return s.XiaomiMiMoAPIKeyLast4 },
 	})
 }
 

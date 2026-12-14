@@ -59,15 +59,17 @@ type processItemDeps struct {
 }
 
 type processFactsAttemptResult struct {
-	Facts          *service.ExtractFactsResponse
-	Runtime        *llmRuntime
-	PrimaryFailure *llmPrimaryFailure
+	Facts           *service.ExtractFactsResponse
+	Runtime         *llmRuntime
+	PrimaryFailure  *llmPrimaryFailure
+	WorkerElapsedMS *int
 }
 
 type processSummaryAttemptResult struct {
-	Summary        *service.SummarizeResponse
-	Runtime        *llmRuntime
-	PrimaryFailure *llmPrimaryFailure
+	Summary         *service.SummarizeResponse
+	Runtime         *llmRuntime
+	PrimaryFailure  *llmPrimaryFailure
+	WorkerElapsedMS *int
 }
 
 type processFactsStageResult struct {
@@ -476,6 +478,7 @@ func extractAndPersistFacts(
 			}
 			currentRuntime = runtime
 			workerCtx := service.WithWorkerTraceMetadata(ctx, "facts", userIDPtr, &data.SourceID, &itemID, nil)
+			started := time.Now()
 			resp, err := deps.worker.ExtractFactsWithModel(
 				workerCtx,
 				titleForLLM,
@@ -504,6 +507,7 @@ func extractAndPersistFacts(
 					return nil, fallbackErr
 				}
 				currentRuntime = fallbackRuntime
+				started = time.Now()
 				resp, fallbackErr = deps.worker.ExtractFactsWithModel(
 					workerCtx,
 					titleForLLM,
@@ -524,11 +528,12 @@ func extractAndPersistFacts(
 				if fallbackErr != nil {
 					return nil, fallbackErr
 				}
-				return &processFactsAttemptResult{Facts: resp, Runtime: fallbackRuntime, PrimaryFailure: primaryFailure}, nil
+				return &processFactsAttemptResult{Facts: resp, Runtime: fallbackRuntime, PrimaryFailure: primaryFailure, WorkerElapsedMS: workerRoundTripMS(started)}, nil
 			}
 			return &processFactsAttemptResult{
-				Facts:   resp,
-				Runtime: runtime,
+				Facts:           resp,
+				Runtime:         runtime,
+				WorkerElapsedMS: workerRoundTripMS(started),
 			}, nil
 		})
 		if err != nil {
@@ -563,7 +568,11 @@ func extractAndPersistFacts(
 			}
 			return nil, markProcessItemFailed(ctx, deps.itemRepo, deps.cache, itemID, "extract facts", err)
 		}
-		recordLLMExecutionSuccess(ctx, deps.llmExecutionRepo, "facts", factsResp.LLM, attempt, userIDPtr, &data.SourceID, &itemID, nil, factsPromptResolution)
+		observation := workerExecutionObservation(factsAttempt.WorkerElapsedMS, usingFallback, factsResp.LLM)
+		if factsResp.FactsLocalizationLLM != nil {
+			observation.WorkerElapsedMS = nil
+		}
+		recordLLMExecutionSuccess(ctx, deps.llmExecutionRepo, "facts", factsResp.LLM, attempt, userIDPtr, &data.SourceID, &itemID, nil, factsPromptResolution, observation)
 		recordLLMExecutionSuccess(ctx, deps.llmExecutionRepo, "facts_localization", factsResp.FactsLocalizationLLM, attempt, userIDPtr, &data.SourceID, &itemID, nil, nil)
 		service.RecordSplitPrimaryModelUsage(ctx, deps.cache, ptrStringValue(userIDPtr), "facts", factsPrimaryModel, factsSecondaryModel, factsSecondaryRatePercent, executionFailedModel(factsAttempt.Runtime, currentModelOverride))
 		log.Printf("process-item extract-facts done item_id=%s facts=%d attempt=%d", itemID, len(factsResp.Facts), attempt+1)
@@ -739,6 +748,7 @@ func summarizeAndPersistItem(
 			primaryRuntime = runtime
 			sourceChars := len(sourceContent)
 			workerCtx := service.WithWorkerTraceMetadata(ctx, "summary", userIDPtr, &data.SourceID, &itemID, nil)
+			started := time.Now()
 			resp, err := deps.worker.SummarizeWithModel(workerCtx, titleForLLM, facts, &sourceChars, runtime.AnthropicKey, runtime.GoogleKey, runtime.GroqKey, runtime.DeepSeekKey, runtime.AlibabaKey, runtime.MistralKey, runtime.XAIKey, runtime.ZAIKey, runtime.FireworksKey, runtime.OpenAIKey, runtime.Model, summaryPromptConfig)
 			if err != nil {
 				if !canUseLLMFallback(runtime.Model, fallbackModelOverride, err) {
@@ -751,15 +761,17 @@ func summarizeAndPersistItem(
 					return nil, fallbackErr
 				}
 				primaryRuntime = fallbackRuntime
+				started = time.Now()
 				resp, fallbackErr = deps.worker.SummarizeWithModel(workerCtx, titleForLLM, facts, &sourceChars, fallbackRuntime.AnthropicKey, fallbackRuntime.GoogleKey, fallbackRuntime.GroqKey, fallbackRuntime.DeepSeekKey, fallbackRuntime.AlibabaKey, fallbackRuntime.MistralKey, fallbackRuntime.XAIKey, fallbackRuntime.ZAIKey, fallbackRuntime.FireworksKey, fallbackRuntime.OpenAIKey, fallbackRuntime.Model, summaryPromptConfig)
 				if fallbackErr != nil {
 					return nil, fallbackErr
 				}
-				return &processSummaryAttemptResult{Summary: resp, Runtime: fallbackRuntime, PrimaryFailure: primaryFailure}, nil
+				return &processSummaryAttemptResult{Summary: resp, Runtime: fallbackRuntime, PrimaryFailure: primaryFailure, WorkerElapsedMS: workerRoundTripMS(started)}, nil
 			}
 			return &processSummaryAttemptResult{
-				Summary: resp,
-				Runtime: runtime,
+				Summary:         resp,
+				Runtime:         runtime,
+				WorkerElapsedMS: workerRoundTripMS(started),
 			}, nil
 		})
 		if err != nil {
@@ -783,7 +795,8 @@ func summarizeAndPersistItem(
 			recordLLMExecutionFailure(ctx, deps.llmExecutionRepo, "summary", summaryAttempt.Runtime.Model, attempt, userIDPtr, &data.SourceID, &itemID, nil, summaryPromptResolution, err)
 			return nil, markProcessItemFailed(ctx, deps.itemRepo, deps.cache, itemID, "summarize", err)
 		}
-		recordLLMExecutionSuccess(ctx, deps.llmExecutionRepo, "summary", summary.LLM, attempt, userIDPtr, &data.SourceID, &itemID, nil, summaryPromptResolution)
+		recordLLMExecutionSuccess(ctx, deps.llmExecutionRepo, "summary", summary.LLM, attempt, userIDPtr, &data.SourceID, &itemID, nil, summaryPromptResolution,
+			workerExecutionObservation(summaryAttempt.WorkerElapsedMS, summaryAttempt.PrimaryFailure != nil, summary.LLM))
 		service.RecordSplitPrimaryModelUsage(ctx, deps.cache, ptrStringValue(userIDPtr), "summary", summaryPrimaryModel, summarySecondaryModel, summarySecondaryRatePercent, executionFailedModel(summaryAttempt.Runtime, primaryModelOverride))
 
 		var faithfulnessModel *string

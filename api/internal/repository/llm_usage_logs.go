@@ -39,6 +39,7 @@ type LLMUsageLogInput struct {
 	CacheCreationInputTokens int
 	CacheReadInputTokens     int
 	EstimatedCostUSD         float64
+	RequestCount             int
 }
 
 type LLMUsageLog struct {
@@ -160,8 +161,8 @@ func (r *LLMUsageLogRepo) Insert(ctx context.Context, in LLMUsageLogInput) error
 			provider, model, requested_model, resolved_model, pricing_model_family, pricing_source, openrouter_cost_usd, openrouter_generation_id, purpose,
 			input_tokens, output_tokens,
 			cache_creation_input_tokens, cache_read_input_tokens,
-			estimated_cost_usd
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+			estimated_cost_usd, request_count
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,NULLIF($26::integer, 0))
 		ON CONFLICT (idempotency_key) DO NOTHING
 	`,
 		in.IdempotencyKey, in.UserID, in.SourceID, in.ItemID, in.DigestID,
@@ -169,7 +170,7 @@ func (r *LLMUsageLogRepo) Insert(ctx context.Context, in LLMUsageLogInput) error
 		in.Provider, in.Model, nullIfEmpty(in.RequestedModel), nullIfEmpty(in.ResolvedModel), in.PricingModelFamily, in.PricingSource, in.OpenRouterCostUSD, nullIfEmpty(in.OpenRouterGenerationID), in.Purpose,
 		in.InputTokens, in.OutputTokens,
 		in.CacheCreationInputTokens, in.CacheReadInputTokens,
-		in.EstimatedCostUSD,
+		in.EstimatedCostUSD, in.RequestCount,
 	)
 	return err
 }

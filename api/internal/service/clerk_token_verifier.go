@@ -22,6 +22,13 @@ type ClerkClaims struct {
 	Email   string
 }
 
+type ClerkOAuthClaims struct {
+	Subject   string
+	Audience  any
+	Scope     string
+	TokenType string
+}
+
 type ClerkTokenVerifier struct {
 	jwksURL  string
 	issuer   string
@@ -65,13 +72,66 @@ func NewClerkTokenVerifierFromEnv() *ClerkTokenVerifier {
 	}
 }
 
+// NewClerkOAuthTokenVerifier creates a verifier dedicated to resource-bound
+// Clerk OAuth access tokens. It intentionally ignores CLERK_JWT_AUDIENCE.
+func NewClerkOAuthTokenVerifier(issuer string) *ClerkTokenVerifier {
+	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
+	if issuer == "" {
+		return nil
+	}
+	jwksURL := strings.TrimSpace(os.Getenv("CLERK_JWKS_URL"))
+	if jwksURL == "" {
+		jwksURL = issuer + "/.well-known/jwks.json"
+	}
+	return &ClerkTokenVerifier{
+		jwksURL: jwksURL,
+		issuer:  issuer,
+		client:  &http.Client{Timeout: 10 * time.Second},
+		keys:    map[string]*rsa.PublicKey{},
+	}
+}
+
 func (v *ClerkTokenVerifier) Enabled() bool {
 	return v != nil && v.jwksURL != ""
 }
 
 func (v *ClerkTokenVerifier) Verify(ctx context.Context, token string) (*ClerkClaims, error) {
+	claims, _, err := v.verifyClaims(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	subject, _ := claims["sub"].(string)
+	if strings.TrimSpace(subject) == "" {
+		return nil, errors.New("clerk token missing sub")
+	}
+	email, _ := claims["email"].(string)
+	return &ClerkClaims{Subject: subject, Email: email}, nil
+}
+
+func (v *ClerkTokenVerifier) VerifyOAuthToken(ctx context.Context, token, resourceURL string) (*ClerkOAuthClaims, error) {
+	claims, tokenType, err := v.verifyClaims(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if tokenType != "at+jwt" {
+		return nil, errors.New("unexpected clerk oauth token type")
+	}
+	if !claimsHasAudience(claims["aud"], resourceURL) {
+		return nil, errors.New("unexpected clerk oauth audience")
+	}
+	subject, _ := claims["sub"].(string)
+	if strings.TrimSpace(subject) == "" {
+		return nil, errors.New("clerk oauth token missing sub")
+	}
+	scope, _ := claims["scope"].(string)
+	return &ClerkOAuthClaims{
+		Subject: subject, Audience: claims["aud"], Scope: scope, TokenType: "at+jwt",
+	}, nil
+}
+
+func (v *ClerkTokenVerifier) verifyClaims(ctx context.Context, token string) (jwt.MapClaims, string, error) {
 	if !v.Enabled() {
-		return nil, errors.New("clerk verifier disabled")
+		return nil, "", errors.New("clerk verifier disabled")
 	}
 
 	claims := jwt.MapClaims{}
@@ -92,28 +152,25 @@ func (v *ClerkTokenVerifier) Verify(ctx context.Context, token string) (*ClerkCl
 		if err == nil {
 			err = errors.New("invalid clerk token")
 		}
-		return nil, err
+		return nil, "", err
 	}
 
 	subject, _ := claims["sub"].(string)
 	if strings.TrimSpace(subject) == "" {
-		return nil, errors.New("clerk token missing sub")
+		return nil, "", errors.New("clerk token missing sub")
 	}
 	if v.issuer != "" {
 		issuer, _ := claims["iss"].(string)
 		if issuer != v.issuer {
-			return nil, fmt.Errorf("unexpected clerk issuer: %s", issuer)
+			return nil, "", fmt.Errorf("unexpected clerk issuer: %s", issuer)
 		}
 	}
 	if v.audience != "" && !claimsHasAudience(claims["aud"], v.audience) {
-		return nil, errors.New("unexpected clerk audience")
+		return nil, "", errors.New("unexpected clerk audience")
 	}
 
-	email, _ := claims["email"].(string)
-	return &ClerkClaims{
-		Subject: subject,
-		Email:   email,
-	}, nil
+	tokenType, _ := parsed.Header["typ"].(string)
+	return claims, tokenType, nil
 }
 
 func (v *ClerkTokenVerifier) getKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {

@@ -22,6 +22,7 @@ var (
 	TierLLM   = RateLimitTier{Name: "llm", Limit: 10, Window: time.Minute}
 	TierWrite = RateLimitTier{Name: "write", Limit: 30, Window: time.Minute}
 	TierRead  = RateLimitTier{Name: "read", Limit: 120, Window: time.Minute}
+	TierMCP   = RateLimitTier{Name: "mcp", Limit: 30, Window: time.Minute}
 )
 
 type RateLimiter struct {
@@ -84,6 +85,9 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 func rateLimitTierForRequest(r *http.Request) *RateLimitTier {
 	if r == nil {
 		return nil
+	}
+	if r.URL != nil && r.URL.Path == "/mcp" {
+		return &TierMCP
 	}
 	if r.Method == http.MethodPost && r.URL != nil && r.URL.Path == "/api/ask" {
 		return &TierLLM

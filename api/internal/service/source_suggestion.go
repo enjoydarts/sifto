@@ -1068,6 +1068,7 @@ func (s *SourceSuggestionService) recordSourceSuggestionLLMUsage(ctx context.Con
 		CacheCreationInputTokens: llm.CacheCreationInputTokens,
 		CacheReadInputTokens:     llm.CacheReadInputTokens,
 		EstimatedCostUSD:         llm.EstimatedCostUSD,
+		RequestCount:             max(llm.Calls, 0),
 	}); err != nil {
 		return
 	}

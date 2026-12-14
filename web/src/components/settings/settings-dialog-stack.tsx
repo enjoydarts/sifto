@@ -22,6 +22,7 @@ import FishVoicePickerModal from "@/components/settings/fish-voice-picker-modal"
 import GeminiTTSVoicePickerModal from "@/components/settings/gemini-tts-voice-picker-modal";
 import ModelGuideModal from "@/components/settings/model-guide-modal";
 import OpenAITTSVoicePickerModal from "@/components/settings/openai-tts-voice-picker-modal";
+import { getTTSProviderDefaultModel } from "@/components/settings/providers/tts-provider-metadata";
 import UIFontPickerModal from "@/components/settings/ui-font-picker-modal";
 import XAIVoicePickerModal from "@/components/settings/xai-voice-picker-modal";
 import { type UIFontCatalogEntry } from "@/lib/ui-fonts";
@@ -132,6 +133,7 @@ export function AudioBriefingVoicePickerStack({ pickerState, catalogs, actions }
         error={catalogs.openAITTSVoicesError}
         voices={catalogs.openAITTSVoices}
         currentVoiceID={pickerState.activeOpenAITTSVoice?.voice_model ?? ""}
+        currentTTSModel={pickerState.activeOpenAITTSVoice?.tts_model || getTTSProviderDefaultModel("openai")}
         onClose={actions.onCloseOpenAI}
         onSync={actions.onSyncOpenAI}
         onSelect={actions.onSelectOpenAI}
@@ -184,6 +186,7 @@ type SummaryAudioVoicePickerStackProps = {
     summaryAudioAzureSpeechPickerOpen: boolean;
     summaryAudioCartesiaPickerOpen: boolean;
     summaryAudioVoiceModel: string;
+    summaryAudioTTSModel: string;
     summaryAudioVoiceStyle: string;
   };
   catalogs: {
@@ -292,6 +295,7 @@ export function SummaryAudioVoicePickerStack({ pickerState, catalogs, actions }:
         error={catalogs.openAITTSVoicesError}
         voices={catalogs.openAITTSVoices}
         currentVoiceID={pickerState.summaryAudioVoiceModel}
+        currentTTSModel={pickerState.summaryAudioTTSModel || getTTSProviderDefaultModel("openai")}
         onClose={actions.onCloseOpenAI}
         onSync={actions.onSyncOpenAI}
         onSelect={actions.onSelectOpenAI}

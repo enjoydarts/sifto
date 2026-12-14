@@ -5,6 +5,12 @@ import type { CartesiaTTSModelCatalogEntry } from "@/lib/api";
 
 const OPENAI_TTS_MODEL_OPTIONS: ModelOption[] = [
   {
+    value: "gpt-realtime-2.1-mini",
+    label: "gpt-realtime-2.1-mini",
+    selectedLabel: "OpenAI TTS / gpt-realtime-2.1-mini",
+    provider: "OpenAI TTS",
+  },
+  {
     value: "tts-1",
     label: "tts-1",
     selectedLabel: "OpenAI TTS / tts-1",
@@ -22,7 +28,7 @@ const OPENAI_TTS_MODEL_OPTIONS: ModelOption[] = [
     value: "gpt-4o-mini-tts",
     label: "gpt-4o-mini-tts",
     selectedLabel: "OpenAI TTS / gpt-4o-mini-tts",
-    note: "Latest OpenAI TTS model",
+    note: "Legacy OpenAI TTS model",
     provider: "OpenAI TTS",
   },
 ];

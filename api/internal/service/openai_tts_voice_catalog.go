@@ -43,15 +43,15 @@ func (s *OpenAITTSVoiceCatalogService) FetchVoices(ctx context.Context) ([]repos
 	fetchedAt := time.Now().UTC()
 	out := make([]repository.OpenAITTSVoiceSnapshot, 0, len(openAIBuiltinVoices))
 	for _, voice := range openAIBuiltinVoices {
+		supportedModels := []string{"tts-1", "tts-1-hd", "gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15"}
+		switch voice.VoiceID {
+		case "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar":
+			supportedModels = append(supportedModels, "gpt-realtime-2.1-mini")
+		}
 		metadata, _ := json.Marshal(map[string]any{
-			"catalog_source": "openai-docs",
-			"voice_kind":     "builtin",
-			"supported_models": []string{
-				"tts-1",
-				"tts-1-hd",
-				"gpt-4o-mini-tts",
-				"gpt-4o-mini-tts-2025-12-15",
-			},
+			"catalog_source":   "openai-docs",
+			"voice_kind":       "builtin",
+			"supported_models": supportedModels,
 		})
 		out = append(out, repository.OpenAITTSVoiceSnapshot{
 			VoiceID:      strings.TrimSpace(voice.VoiceID),

@@ -413,6 +413,7 @@ export default function SettingsPage() {
           summaryAudioAzureSpeechPickerOpen: summaryAudioPickers.summaryAudioAzureSpeechPickerOpen,
           summaryAudioCartesiaPickerOpen: summaryAudioPickers.summaryAudioCartesiaPickerOpen,
           summaryAudioVoiceModel,
+          summaryAudioTTSModel: summaryAudioState.ttsModel,
           summaryAudioVoiceStyle,
         }}
         catalogs={{

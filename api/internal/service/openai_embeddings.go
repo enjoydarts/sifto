@@ -139,7 +139,7 @@ func OpenRouterDescriptionTranslationModel() string {
 	if v := os.Getenv("OPENROUTER_DESCRIPTION_TRANSLATION_MODEL"); v != "" {
 		return v
 	}
-	return "gpt-5-nano"
+	return "gpt-6-luna"
 }
 
 func (c *OpenAIClient) TranslateTextsToJA(ctx context.Context, apiKey, model string, inputs map[string]string) (map[string]string, error) {
@@ -298,7 +298,7 @@ func (c *OpenAIClient) translateTextsToJAResponses(ctx context.Context, apiKey, 
 			},
 		},
 	}
-	if isGPT62Model(model) {
+	if usesResponsesRoleMessages(model) {
 		reqBody["input"] = []map[string]string{
 			{"role": "developer", "content": instructions},
 			{"role": "user", "content": string(promptJSON)},
@@ -383,12 +383,13 @@ func (c *OpenAIClient) translateTextsToJAResponses(ctx context.Context, apiKey, 
 }
 
 func shouldUseResponsesAPI(model string) bool {
-	return isGPT62Model(model) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "gpt-5")
+	family := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(family, "gpt-6") || strings.HasPrefix(family, "gpt-5")
 }
 
-func isGPT62Model(model string) bool {
+func usesResponsesRoleMessages(model string) bool {
 	switch strings.ToLower(strings.TrimSpace(model)) {
-	case "gpt-6.2-astra", "gpt-6.2-sol":
+	case "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol":
 		return true
 	default:
 		return false
@@ -396,10 +397,13 @@ func isGPT62Model(model string) bool {
 }
 
 func responsesReasoning(model string) map[string]any {
-	if isGPT62Model(model) {
+	if usesResponsesRoleMessages(model) {
 		return map[string]any{"effort": "low"}
 	}
 	family := strings.ToLower(strings.TrimSpace(model))
+	if family == "gpt-6-luna" {
+		return map[string]any{"effort": "none"}
+	}
 	if !strings.HasPrefix(family, "gpt-5") {
 		return nil
 	}

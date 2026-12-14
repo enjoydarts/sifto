@@ -1111,7 +1111,7 @@ export function useSettingsPageData() {
     setSummaryAudioVoiceStyle("");
     setSummaryAudioProviderVoiceLabel("");
     setSummaryAudioProviderVoiceDescription("");
-    setSummaryAudioTTSModel(normalized === "openai" ? "tts-1" : getTTSProviderDefaultModel(normalized));
+    setSummaryAudioTTSModel(getTTSProviderDefaultModel(normalized));
     if (!capabilities.requiresVoiceStyle) {
       setSummaryAudioVoiceStyle("");
     }

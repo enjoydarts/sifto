@@ -24,6 +24,15 @@ function getOpenAITTSSupportedModels(voice: OpenAITTSVoiceSnapshot): string[] {
   return supportedModels.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
 }
 
+function isVoiceCompatibleWithModel(voice: OpenAITTSVoiceSnapshot, model: string): boolean {
+  const normalizedModel = model.trim();
+  if (normalizedModel === "gpt-realtime-2.1-mini") {
+    return ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"].includes(voice.voice_id);
+  }
+  const supportedModels = getOpenAITTSSupportedModels(voice);
+  return supportedModels.length === 0 || supportedModels.includes(normalizedModel);
+}
+
 type OpenAITTSVoicePickerModalProps = {
   open: boolean;
   loading: boolean;
@@ -31,6 +40,7 @@ type OpenAITTSVoicePickerModalProps = {
   error: string | null;
   voices: OpenAITTSVoiceSnapshot[];
   currentVoiceID: string;
+  currentTTSModel: string;
   onClose: () => void;
   onSync: () => Promise<void> | void;
   onSelect: (selection: { voice_id: string }) => void;
@@ -43,6 +53,7 @@ export default function OpenAITTSVoicePickerModal({
   error,
   voices,
   currentVoiceID,
+  currentTTSModel,
   onClose,
   onSync,
   onSelect,
@@ -53,23 +64,23 @@ export default function OpenAITTSVoicePickerModal({
 
   const filteredVoices = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return voices;
-    return voices.filter((voice) =>
+    const compatibleVoices = voices.filter((voice) => isVoiceCompatibleWithModel(voice, currentTTSModel));
+    if (!q) return compatibleVoices;
+    return compatibleVoices.filter((voice) =>
       [voice.voice_id, voice.name, voice.description, voice.language, getOpenAITTSSupportedModels(voice).join(" ")]
         .join(" ")
         .toLowerCase()
         .includes(q),
     );
-  }, [query, voices]);
+  }, [currentTTSModel, query, voices]);
 
   const selectedVoice = useMemo(() => {
     const activeVoiceID = selectedVoiceID ?? currentVoiceID;
     return (
       filteredVoices.find((voice) => voice.voice_id === activeVoiceID) ??
-      voices.find((voice) => voice.voice_id === activeVoiceID) ??
       null
     );
-  }, [currentVoiceID, filteredVoices, selectedVoiceID, voices]);
+  }, [currentVoiceID, filteredVoices, selectedVoiceID]);
 
   if (!open) return null;
 

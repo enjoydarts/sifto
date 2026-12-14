@@ -139,6 +139,7 @@ export default function ModelSelect({
           <span className="min-w-0">
             <span className={`block truncate font-medium ${selected ? "text-zinc-900" : "text-zinc-500"}`}>
               {selected?.selectedLabel ?? selected?.label ?? labels.defaultOption}
+              {selected?.badge ? <span className="ml-2 rounded-full border border-zinc-300 bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-600">{selected.badge}</span> : null}
             </span>
             {showMeta ? (
               <span className="mt-0.5 block truncate text-xs text-zinc-500">
@@ -298,6 +299,7 @@ export default function ModelSelect({
         <span className="min-w-0">
           <span className={`block truncate font-medium ${selected ? "text-zinc-900" : "text-zinc-500"}`}>
             {selected?.selectedLabel ?? selected?.label ?? labels.defaultOption}
+            {selected?.badge ? <span className="ml-2 rounded-full border border-zinc-300 bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-600">{selected.badge}</span> : null}
           </span>
           {showMeta ? (
             <span className="mt-0.5 block truncate text-xs text-zinc-500">

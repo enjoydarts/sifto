@@ -9,6 +9,53 @@ from app.services.openai_service import _p
 
 
 class OpenAIServiceModelBehaviorTests(unittest.TestCase):
+    def test_defaults_use_active_openai_models(self):
+        self.assertEqual(_p.config.default_model, "gpt-6.2-sol")
+        self.assertEqual(_p.config.default_translate_model, "gpt-6-luna")
+
+    def test_gpt_6_3_astra_strict_responses_default_reasoning(self):
+        model = "gpt-6.3-astra"
+        schema = {
+            "type": "object",
+            "properties": {"summary": {"type": "string"}},
+            "required": ["summary"],
+            "additionalProperties": False,
+        }
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                response = httpx.Response(200, json={
+                    "output_text": '{"summary":"ok"}',
+                    "usage": {"input_tokens": 42, "output_tokens": 7},
+                })
+                client = httpx.AsyncClient if asynchronous else httpx.Client
+                with patch.object(client, "post", return_value=response) as post:
+                    kwargs = {
+                        "system_instruction": "Summarize the article.",
+                        "response_schema": schema,
+                        "temperature": 0.2,
+                        "top_p": 0.9,
+                    }
+                    if asynchronous:
+                        result, _ = asyncio.run(_p._chat_json_async("Article", model, "api-key", **kwargs))
+                    else:
+                        result, _ = _p._chat_json("Article", model, "api-key", **kwargs)
+
+                self.assertEqual(json.loads(result), {"summary": "ok"})
+                post.assert_called_once()
+                self.assertEqual(post.call_args.args[0], "https://api.openai.com/v1/responses")
+                body = post.call_args.kwargs["json"]
+                self.assertEqual(body["model"], model)
+                self.assertEqual(body["reasoning"], {"effort": "low"})
+                self.assertEqual(body["input"], [
+                    {"role": "developer", "content": "Summarize the article."},
+                    {"role": "user", "content": "Article"},
+                ])
+                for key in ("instructions", "temperature", "top_p"):
+                    self.assertNotIn(key, body)
+                self.assertEqual(body["text"]["format"], {
+                    "type": "json_schema", "name": "response", "schema": schema, "strict": True,
+                })
+
     def test_gpt_6_2_strict_responses_and_usage(self):
         schema = {
             "type": "object",

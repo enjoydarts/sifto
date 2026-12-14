@@ -787,8 +787,8 @@ func (h *InternalHandler) DebugBackfillTranslatedTitles(w http.ResponseWriter, r
 				openAIKey, err = h.loadMoonshotAPIKey(r.Context(), t.UserID)
 			case "together":
 				openAIKey, err = h.loadTogetherAPIKey(r.Context(), t.UserID)
-			case "xiaomi_mimo_token_plan":
-				openAIKey, err = h.loadXiaomiMiMoTokenPlanAPIKey(r.Context(), t.UserID)
+			case "xiaomi_mimo":
+				openAIKey, err = h.loadXiaomiMiMoAPIKey(r.Context(), t.UserID)
 			case "xai":
 				xaiKey, err = h.loadXAIAPIKey(r.Context(), t.UserID)
 			case "zai":
@@ -1041,13 +1041,13 @@ func (h *InternalHandler) loadTogetherAPIKey(ctx context.Context, userID string)
 	return &plain, nil
 }
 
-func (h *InternalHandler) loadXiaomiMiMoTokenPlanAPIKey(ctx context.Context, userID string) (*string, error) {
-	enc, err := h.settings.GetXiaomiMiMoTokenPlanAPIKeyEncrypted(ctx, userID)
+func (h *InternalHandler) loadXiaomiMiMoAPIKey(ctx context.Context, userID string) (*string, error) {
+	enc, err := h.settings.GetXiaomiMiMoAPIKeyEncrypted(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 	if enc == nil || *enc == "" {
-		return nil, fmt.Errorf("xiaomi mimo token plan api key is not set")
+		return nil, fmt.Errorf("xiaomi mimo standard API api key is not set")
 	}
 	if !h.cipher.Enabled() {
 		return nil, fmt.Errorf("secret cipher is not configured")

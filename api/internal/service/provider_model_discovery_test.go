@@ -82,12 +82,12 @@ func TestProviderModelDiscoveryFetchListAPIProviders(t *testing.T) {
 			wantPath: "/v1/models",
 		},
 		{
-			name: "xiaomi_mimo_token_plan",
+			name: "xiaomi_mimo",
 			fetchFunc: func(ctx context.Context, svc *ProviderModelDiscoveryService) ([]string, error) {
-				return svc.fetchXiaomiMiMoTokenPlanModels(ctx)
+				return svc.fetchXiaomiMiMoModels(ctx)
 			},
 			apiKey:   "test-mimo-key",
-			baseKey:  "XIAOMI_MIMO_TOKEN_PLAN_API_BASE_URL",
+			baseKey:  "XIAOMI_MIMO_API_BASE_URL",
 			baseURL:  "/v1",
 			wantPath: "/v1/models",
 		},
@@ -133,11 +133,7 @@ func TestProviderModelDiscoveryFetchListAPIProviders(t *testing.T) {
 				if r.URL.Path != c.wantPath {
 					t.Fatalf("path = %s, want %s", r.URL.Path, c.wantPath)
 				}
-				if c.name == "xiaomi_mimo_token_plan" {
-					if got := r.Header.Get("api-key"); got != c.apiKey {
-						t.Fatalf("api-key = %q, want %q", got, c.apiKey)
-					}
-				} else if c.name != "minimax" {
+				if c.name != "minimax" {
 					if got := r.Header.Get("Authorization"); got != "Bearer "+c.apiKey {
 						t.Fatalf("authorization = %q, want %q", got, "Bearer "+c.apiKey)
 					}
@@ -448,14 +444,14 @@ func TestProviderModelDiscoveryDiscoverAllSkipsMissingKeysAndReturnsConfiguredPr
 			}{{ID: "alibaba-model-1"}}})
 		case "/v1/models":
 			switch {
-			case r.Header.Get("api-key") == xiaomiKey:
+			case r.Header.Get("Authorization") == "Bearer "+xiaomiKey:
 				_ = json.NewEncoder(w).Encode(struct {
 					Data []struct {
 						ID string `json:"id"`
 					} `json:"data"`
 				}{Data: []struct {
 					ID string `json:"id"`
-				}{{ID: "xiaomi_mimo_token_plan-model-1"}}})
+				}{{ID: "xiaomi_mimo-model-1"}}})
 			case r.Header.Get("Authorization") == "Bearer "+moonshotKey:
 				_ = json.NewEncoder(w).Encode(struct {
 					Data []struct {
@@ -529,8 +525,8 @@ func TestProviderModelDiscoveryDiscoverAllSkipsMissingKeysAndReturnsConfiguredPr
 	t.Setenv("MOONSHOT_API_BASE_URL", server.URL+"/v1/chat/completions")
 	t.Setenv("SILICONFLOW_API_KEY", siliconFlowKey)
 	t.Setenv("SILICONFLOW_API_BASE_URL", server.URL+"/v1/chat/completions")
-	t.Setenv("XIAOMI_MIMO_TOKEN_PLAN_API_KEY", "test-mimo-key")
-	t.Setenv("XIAOMI_MIMO_TOKEN_PLAN_API_BASE_URL", server.URL+"/v1")
+	t.Setenv("XIAOMI_MIMO_API_KEY", "test-mimo-key")
+	t.Setenv("XIAOMI_MIMO_API_BASE_URL", server.URL+"/v1")
 	t.Setenv("ZAI_API_KEY", "test-zai-key")
 	t.Setenv("ZAI_API_BASE_URL", server.URL+"/api/paas/v4/chat/completions")
 	t.Setenv("FEATHERLESS_API_KEY", featherlessKey)
@@ -575,9 +571,9 @@ func TestProviderModelDiscoveryDiscoverAllSkipsMissingKeysAndReturnsConfiguredPr
 				t.Fatalf("siliconflow model = %q, want %q", item.Models[0], "siliconflow-model-1")
 			}
 		}
-		if item.Provider == "xiaomi_mimo_token_plan" {
-			if item.Models[0] != "xiaomi_mimo_token_plan-model-1" {
-				t.Fatalf("xiaomi_mimo_token_plan model = %q, want %q", item.Models[0], "xiaomi_mimo_token_plan-model-1")
+		if item.Provider == "xiaomi_mimo" {
+			if item.Models[0] != "xiaomi_mimo-model-1" {
+				t.Fatalf("xiaomi_mimo model = %q, want %q", item.Models[0], "xiaomi_mimo-model-1")
 			}
 		}
 		if item.Provider == "featherless" {
@@ -591,7 +587,7 @@ func TestProviderModelDiscoveryDiscoverAllSkipsMissingKeysAndReturnsConfiguredPr
 			}
 		}
 	}
-	want := []string{"alibaba", "featherless", "minimax", "moonshot", "poe", "siliconflow", "xiaomi_mimo_token_plan", "zai"}
+	want := []string{"alibaba", "featherless", "minimax", "moonshot", "poe", "siliconflow", "xiaomi_mimo", "zai"}
 	slices.Sort(got)
 	slices.Sort(want)
 	for i := range want {

@@ -33,8 +33,8 @@ type UserSettings struct {
 	HasMiniMaxAPIKey                 bool       `json:"has_minimax_api_key"`
 	PLaMoAPIKeyLast4                 *string    `json:"plamo_api_key_last4,omitempty"`
 	HasPLaMoAPIKey                   bool       `json:"has_plamo_api_key"`
-	XiaomiMiMoTokenPlanAPIKeyLast4   *string    `json:"xiaomi_mimo_token_plan_api_key_last4,omitempty"`
-	HasXiaomiMiMoTokenPlanAPIKey     bool       `json:"has_xiaomi_mimo_token_plan_api_key"`
+	XiaomiMiMoAPIKeyLast4            *string    `json:"xiaomi_mimo_api_key_last4,omitempty"`
+	HasXiaomiMiMoAPIKey              bool       `json:"has_xiaomi_mimo_api_key"`
 	DeepInfraAPIKeyLast4             *string    `json:"deepinfra_api_key_last4,omitempty"`
 	HasDeepInfraAPIKey               bool       `json:"has_deepinfra_api_key"`
 	FeatherlessAPIKeyLast4           *string    `json:"featherless_api_key_last4,omitempty"`

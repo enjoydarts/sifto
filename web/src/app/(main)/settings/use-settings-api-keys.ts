@@ -70,8 +70,8 @@ export function useSettingsApiKeys({
     alibaba: { afterDelete: () => setAlibabaWorkspaceInput("") },
   };
 
-  // Convert catalog id (e.g. xiaomi_mimo_token_plan) to the camelCase used in i18n dictionaries
-  // (e.g. xiaomiMimoTokenPlan). Simple ids pass through unchanged.
+  // Convert catalog id (e.g. xiaomi_mimo) to the camelCase used in i18n dictionaries
+  // (e.g. xiaomiMimo). Simple ids pass through unchanged.
   const toI18nProviderBase = (id: string): string =>
     id.split('_').map((part, i) => (i === 0 ? part : part.charAt(0).toUpperCase() + part.slice(1))).join('');
 

@@ -177,7 +177,7 @@ func (a llmAnalytics) simulateCost(ctx context.Context, userID string, now time.
 	}
 	result.TargetModel, result.TargetProvider = entry.ID, entry.Provider
 	result.Pricing = simulationPricing(entry.Pricing, now)
-	if entry.Provider == "xiaomi_mimo_token_plan" || strings.Contains(entry.Pricing.PricingSource, "subscription") {
+	if strings.Contains(entry.Pricing.PricingSource, "subscription") {
 		result.Limitations = append(result.Limitations, "The target is a subscription model. A per-token usage charge cannot be verified from these catalog rates.")
 		return result, nil
 	}

@@ -126,7 +126,7 @@ def _apply_openai_compat_request_overrides(provider_name: str, normalized_model:
         # Keep the small structured-output budget available for the JSON answer.
         body["reasoning_effort"] = "none"
         return
-    if provider_name == "xiaomi_mimo_token_plan" and schema_name == "summary":
+    if provider_name == "xiaomi_mimo" and schema_name == "summary":
         # MiMo defaults to thinking, which shares the small summary output
         # budget with the JSON answer. Reserve that budget for the summary.
         body["thinking"] = {"type": "disabled"}

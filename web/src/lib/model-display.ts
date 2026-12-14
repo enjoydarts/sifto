@@ -6,6 +6,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   deepseek: "DeepSeek",
   alibaba: "Alibaba",
   minimax: "MiniMax",
+  xiaomi_mimo: "Xiaomi MiMo",
   xiaomi_mimo_token_plan: "Xiaomi MiMo (TokenPlan)",
   mistral: "Mistral",
   together: "Together AI",

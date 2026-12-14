@@ -84,8 +84,8 @@ export interface UserSettings {
   minimax_api_key_last4: string | null;
   has_plamo_api_key?: boolean;
   plamo_api_key_last4?: string | null;
-  has_xiaomi_mimo_token_plan_api_key: boolean;
-  xiaomi_mimo_token_plan_api_key_last4: string | null;
+  has_xiaomi_mimo_api_key: boolean;
+  xiaomi_mimo_api_key_last4: string | null;
   has_xai_api_key: boolean;
   xai_api_key_last4: string | null;
   has_zai_api_key: boolean;

@@ -14,7 +14,8 @@ test("formatModelDisplayName formats Xiaomi MiMo models with branded casing", ()
   assert.equal(formatModelDisplayName("mimo-v2.6-flash"), "MiMo-V2.6-Flash");
 });
 
-test("providerLabel formats Xiaomi MiMo TokenPlan provider label consistently", () => {
+test("providerLabel formats Xiaomi MiMo provider labels consistently", () => {
+  assert.equal(providerLabel("xiaomi_mimo"), "Xiaomi MiMo");
   assert.equal(providerLabel("xiaomi_mimo_token_plan"), "Xiaomi MiMo (TokenPlan)");
 });
 

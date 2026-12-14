@@ -1,34 +1,16 @@
-import os
-
 from .provider_base import ProviderConfig, OpenAICompatProvider
 
 
-def _chat_completions_url(raw_base_url: str) -> str:
-    base = (raw_base_url or "").strip().rstrip("/")
-    if not base:
-        return "https://token-plan-sgp.xiaomimimo.com/v1/chat/completions"
-    if base.endswith("/v1/chat/completions") or base.endswith("/chat/completions"):
-        return base
-    if base.endswith("/v1"):
-        return f"{base}/chat/completions"
-    return f"{base}/v1/chat/completions"
-
-
-class _XiaomiMiMoTokenPlanProvider(OpenAICompatProvider):
-    def _get_chat_url(self) -> str:
-        return _chat_completions_url(os.getenv(self.config.api_base_url_env, ""))
-
-
 _config = ProviderConfig(
-    provider_name="xiaomi_mimo_token_plan",
-    env_prefix="XIAOMI_MIMO_TOKEN_PLAN",
-    pricing_source_version="xiaomi_mimo_token_plan_subscription_2026_04",
-    api_base_url="https://token-plan-sgp.xiaomimimo.com/v1/chat/completions",
-    api_base_url_env="XIAOMI_MIMO_TOKEN_PLAN_API_BASE_URL",
+    provider_name="xiaomi_mimo",
+    env_prefix="XIAOMI_MIMO",
+    pricing_source_version="xiaomi_mimo_api",
+    api_base_url="https://api.xiaomimimo.com/v1/chat/completions",
+    api_base_url_env="XIAOMI_MIMO_API_BASE_URL",
     auth_header_name="api-key",
     auth_scheme="",
 )
-_p = _XiaomiMiMoTokenPlanProvider(_config)
+_p = OpenAICompatProvider(_config)
 
 extract_facts = _p.extract_facts
 summarize = _p.summarize

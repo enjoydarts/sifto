@@ -73,7 +73,7 @@ func TestSelectOpenAICompatibleKeyPrefersProviderSpecificKey(t *testing.T) {
 		{name: "siliconflow", model: workerTestStringPtr("siliconflow::Qwen/Qwen3-Next-80B-A3B-Instruct"), want: siliconFlowKey},
 		{name: "minimax", model: workerTestStringPtr("MiniMax-M2.5"), want: minimaxKey},
 		{name: "plamo", model: workerTestStringPtr("plamo-3.0-prime"), want: openAIKey},
-		{name: "xiaomi mimo token plan", model: workerTestStringPtr("mimo-v2-pro"), want: xiaomiKey},
+		{name: "xiaomi mimo", model: workerTestStringPtr("mimo-v2.6-pro"), want: xiaomiKey},
 		{name: "featherless", model: workerTestStringPtr("featherless::Qwen/Qwen3.5-9B"), want: featherlessKey},
 		{name: "deepinfra", model: workerTestStringPtr("deepinfra::meta-llama/Meta-Llama-3.3-70B-Instruct-Turbo"), want: deepinfraKey},
 		{name: "cerebras", model: workerTestStringPtr("cerebras::llama-4-scout-17b-16e-instruct"), want: cerebrasKey},

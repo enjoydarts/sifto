@@ -5,6 +5,7 @@ import Link from "next/link";
 import { RefreshCw, Search, X } from "lucide-react";
 import { useI18n } from "@/components/i18n-provider";
 import type { OpenAITTSVoiceSnapshot } from "@/lib/api";
+import { isOpenAITTSVoiceCompatible } from "@/components/settings/providers/tts-model-options";
 
 function parseOpenAITTSMetadata(metadataJSON?: string | null): Record<string, unknown> | null {
   if (!metadataJSON) return null;
@@ -22,15 +23,6 @@ function getOpenAITTSSupportedModels(voice: OpenAITTSVoiceSnapshot): string[] {
   const supportedModels = metadata?.supported_models;
   if (!Array.isArray(supportedModels)) return [];
   return supportedModels.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-}
-
-function isVoiceCompatibleWithModel(voice: OpenAITTSVoiceSnapshot, model: string): boolean {
-  const normalizedModel = model.trim();
-  if (normalizedModel === "gpt-realtime-2.1-mini") {
-    return ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"].includes(voice.voice_id);
-  }
-  const supportedModels = getOpenAITTSSupportedModels(voice);
-  return supportedModels.length === 0 || supportedModels.includes(normalizedModel);
 }
 
 type OpenAITTSVoicePickerModalProps = {
@@ -64,7 +56,7 @@ export default function OpenAITTSVoicePickerModal({
 
   const filteredVoices = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const compatibleVoices = voices.filter((voice) => isVoiceCompatibleWithModel(voice, currentTTSModel));
+    const compatibleVoices = voices.filter((voice) => isOpenAITTSVoiceCompatible(voice, currentTTSModel));
     if (!q) return compatibleVoices;
     return compatibleVoices.filter((voice) =>
       [voice.voice_id, voice.name, voice.description, voice.language, getOpenAITTSSupportedModels(voice).join(" ")]

@@ -1,7 +1,25 @@
 "use client";
 
 import type { ModelOption } from "@/components/settings/model-select";
-import type { CartesiaTTSModelCatalogEntry } from "@/lib/api";
+import type { CartesiaTTSModelCatalogEntry, OpenAITTSVoiceSnapshot } from "@/lib/api";
+
+export function isOpenAITTSVoiceCompatible(voice: Pick<OpenAITTSVoiceSnapshot, "voice_id" | "metadata_json">, model: string): boolean {
+  const normalizedModel = model.trim();
+  if (normalizedModel === "gpt-realtime-2.1-mini") {
+    return ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"].includes(voice.voice_id);
+  }
+  const knownModels = new Set(["tts-1", "tts-1-hd", "gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15"]);
+  if (!knownModels.has(normalizedModel)) return true;
+  if (!voice.metadata_json) return true;
+  try {
+    const metadata = JSON.parse(voice.metadata_json) as { supported_models?: unknown };
+    if (!Array.isArray(metadata.supported_models)) return true;
+    if (metadata.supported_models.length === 0) return true;
+    return metadata.supported_models.includes(normalizedModel);
+  } catch {
+    return true;
+  }
+}
 
 const OPENAI_TTS_MODEL_OPTIONS: ModelOption[] = [
   {
@@ -28,7 +46,6 @@ const OPENAI_TTS_MODEL_OPTIONS: ModelOption[] = [
     value: "gpt-4o-mini-tts",
     label: "gpt-4o-mini-tts",
     selectedLabel: "OpenAI TTS / gpt-4o-mini-tts",
-    note: "Legacy OpenAI TTS model",
     provider: "OpenAI TTS",
   },
 ];

@@ -87,6 +87,7 @@ import {
   getAudioBriefingTTSProviderDefaultModel,
   getTTSProviderDefaultModel,
 } from "@/components/settings/providers/tts-provider-metadata";
+import { isOpenAITTSVoiceCompatible } from "@/components/settings/providers/tts-model-options";
 import { resolveTTSVoiceDisplay } from "@/components/settings/providers/tts-voice-display";
 import {
   getAudioBriefingProviderCapabilities,
@@ -1117,6 +1118,19 @@ export function useSettingsPageData() {
     }
   }
 
+  function updateSummaryAudioTTSModel(nextModel: string) {
+    const currentVoice = openAITTSVoicesData?.voices.find((voice) => voice.voice_id === summaryAudioVoiceModel) ?? {
+      voice_id: summaryAudioVoiceModel,
+      metadata_json: null,
+    };
+    if (summaryAudioProvider === "openai" && summaryAudioVoiceModel && !isOpenAITTSVoiceCompatible(currentVoice, nextModel)) {
+      setSummaryAudioVoiceModel("");
+      setSummaryAudioProviderVoiceLabel("");
+      setSummaryAudioProviderVoiceDescription("");
+    }
+    setSummaryAudioTTSModel(nextModel);
+  }
+
   function updateSummaryAudioVoiceNumberInput(
     field: SummaryAudioNumericInputField,
     raw: string,
@@ -1730,7 +1744,7 @@ export function useSettingsPageData() {
 
   const summaryAudioActions = {
     onChangeProvider: updateSummaryAudioProvider,
-    onChangeTTSModel: setSummaryAudioTTSModel,
+    onChangeTTSModel: updateSummaryAudioTTSModel,
     onChangeVoiceModel: setSummaryAudioVoiceModel,
     onOpenVoicePicker: buildSummaryAudioPickerOpenAction({
       provider: summaryAudioProvider,

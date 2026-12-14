@@ -38,6 +38,10 @@ func TestLLMUsageLogRepoMCPUsageAggregatesCostsAndTokens(t *testing.T) {
 			cost: -1,
 		},
 		{
+			key: "unmeasured-attempt", provider: "openai", model: "mcp-test-model", purpose: "summary",
+			pricingSource: "catalog", itemID: itemID, at: time.Date(2026, 1, 2, 16, 0, 0, 0, time.UTC),
+		},
+		{
 			key: "reported-attempt", provider: "openrouter", model: "mcp-test-model", purpose: "summary",
 			pricingSource: "openrouter_reported", at: time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC),
 			input: 40, output: 3, cost: 0.00000001, reportedCost: 0.00000005,
@@ -92,13 +96,13 @@ func TestLLMUsageLogRepoMCPUsageAggregatesCostsAndTokens(t *testing.T) {
 			}
 		}
 	}
-	if openAI == nil || openAI.Calls != 2 || openAI.ItemCount != 1 || openAI.ItemLinkedCalls != 2 {
+	if openAI == nil || openAI.Calls != 3 || openAI.ItemCount != 1 || openAI.ItemLinkedCalls != 3 {
 		t.Fatalf("retry calls and distinct item count = %#v", openAI)
 	}
 	if openAI.EstimatedCostNanoUSD != 123456790 {
 		t.Fatalf("estimated nanodollars = %d, want 123456790", openAI.EstimatedCostNanoUSD)
 	}
-	if openAI.NormalizedTokenCalls != 2 || openAI.PromptTokens != 150 || openAI.UncachedInputTokens != 110 {
+	if openAI.TokenCountedCalls != 2 || openAI.NormalizedTokenCalls != 2 || openAI.PromptTokens != 150 || openAI.UncachedInputTokens != 110 {
 		t.Fatalf("normalized tokens = %#v", openAI)
 	}
 	if openRouter == nil || openRouter.OpenRouterPricedCalls != 1 || openRouter.OpenRouterCostNanoUSD != 50 {
@@ -111,14 +115,14 @@ func TestLLMUsageLogRepoMCPUsageAggregatesCostsAndTokens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryMCPUsageTokenTiers() error = %v", err)
 	}
-	if tiers.WithinThreshold.Calls != 3 || tiers.WithinThreshold.Bucket != "within_threshold" {
+	if tiers.WithinThreshold.Calls != 2 || tiers.WithinThreshold.Bucket != "within_threshold" {
 		t.Fatalf("within-threshold requests = %#v", tiers.WithinThreshold)
 	}
 	if tiers.AboveThreshold.Calls != 1 || tiers.AboveThreshold.KnownRequestCount != 1 || tiers.AboveThreshold.RequestCountedRows != 1 {
 		t.Fatalf("known above-threshold request = %#v", tiers.AboveThreshold)
 	}
-	if tiers.Unknown.Calls != 1 || tiers.Unknown.KnownRequestCount != 0 {
-		t.Fatalf("legacy above-threshold request should be unknown = %#v", tiers.Unknown)
+	if tiers.Unknown.Calls != 3 || tiers.Unknown.TokenCountedCalls != 1 || tiers.Unknown.KnownRequestCount != 0 {
+		t.Fatalf("legacy above-threshold and unmeasured rows should be unknown = %#v", tiers.Unknown)
 	}
 
 	overview, err := repo.QueryMCPUsageOverview(ctx, userID, query)

@@ -370,7 +370,7 @@ func mcpUsageSelect(bucket string, groupSelect []string) string {
 		COUNT(l.request_count)::bigint AS request_counted_rows,
 		COUNT(DISTINCT l.item_id)::bigint AS item_count,
 		COUNT(*) FILTER (WHERE l.item_id IS NOT NULL)::bigint AS item_linked_calls,
-		COUNT(*) FILTER (WHERE l.input_tokens <> 0 OR l.output_tokens <> 0 OR l.cache_creation_input_tokens <> 0 OR l.cache_read_input_tokens <> 0)::bigint AS token_counted_calls,
+		COUNT(*) FILTER (WHERE %s)::bigint AS token_counted_calls,
 		COUNT(*) FILTER (WHERE %s)::bigint AS normalized_token_calls,
 		COALESCE(SUM(l.input_tokens), 0)::bigint AS input_tokens,
 		COALESCE(SUM(CASE WHEN %s THEN %s ELSE 0 END), 0)::bigint AS prompt_tokens,
@@ -385,6 +385,7 @@ func mcpUsageSelect(bucket string, groupSelect []string) string {
 		COUNT(l.openrouter_cost_usd)::bigint AS openrouter_priced_calls,
 		COUNT(*) FILTER (WHERE l.estimated_cost_usd < 0)::bigint AS unpriced_calls`,
 		bucket, groupColumns,
+		mcpTokensMeasured(),
 		mcpTokenNormalizationSupported(),
 		mcpTokenNormalizationSupported(), mcpPromptTokenExpression(),
 		mcpTokenNormalizationSupported(), mcpUncachedInputTokenExpression(),
@@ -392,11 +393,15 @@ func mcpUsageSelect(bucket string, groupSelect []string) string {
 }
 
 func mcpTokenNormalizationSupported() string {
-	return `(
+	return fmt.Sprintf(`(%s AND (
 		(l.provider = 'anthropic' AND l.input_tokens >= 0)
 		OR (l.provider IN ('openai', 'moonshot') AND l.input_tokens >= l.cache_creation_input_tokens + l.cache_read_input_tokens)
 		OR (l.provider NOT IN ('anthropic', 'openai', 'moonshot') AND l.cache_creation_input_tokens = 0 AND l.input_tokens >= l.cache_read_input_tokens)
-	)`
+	))`, mcpTokensMeasured())
+}
+
+func mcpTokensMeasured() string {
+	return `(l.input_tokens <> 0 OR l.output_tokens <> 0 OR l.cache_creation_input_tokens <> 0 OR l.cache_read_input_tokens <> 0)`
 }
 
 func mcpPromptTokenExpression() string {

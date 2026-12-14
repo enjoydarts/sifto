@@ -77,6 +77,13 @@ func TestMCPOperationsQueriesUsePersistedUserScopedCohorts(t *testing.T) {
 			t.Fatalf("insert quality evaluation: %v", err)
 		}
 	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO item_quality_evaluations (
+			item_id, kind, attempt_index, provider, requested_model, model, aggregate_score, minimum_score, minimum_confidence,
+			quality_threshold, confidence_threshold, gate_policy_version, decision, latency_ms, created_at
+		) VALUES ($1, 'faithfulness', 0, 'jev', 'jev-test', 'jev-test', 0.9, 0.9, 0.9, 0.7, 0.8, 'test-v1', 'accepted', 150, $2)`, rssItemID, since.Add(time.Hour)); err != nil {
+		t.Fatalf("insert faithfulness quality evaluation: %v", err)
+	}
 
 	repo := NewLLMUsageLogRepo(pool)
 	query := MCPOperationsQuery{Since: since, Until: until, Timezone: "Asia/Tokyo", Granularity: "day"}
@@ -133,10 +140,25 @@ func TestMCPOperationsQueriesUsePersistedUserScopedCohorts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMCPQualityMetrics: %v", err)
 	}
-	if len(quality) != 1 || quality[0].Evaluations != 2 || quality[0].Articles != 2 || quality[0].AcceptedRatePct == nil || *quality[0].AcceptedRatePct != 50 {
+	if len(quality) != 2 || quality[0].Kind != "facts" || quality[0].Evaluations != 2 || quality[0].Articles != 2 || quality[0].AcceptedRatePct == nil || *quality[0].AcceptedRatePct != 50 {
 		t.Fatalf("unexpected quality metrics: %#v", quality)
 	}
 	if quality[0].P95LatencyMS == nil || math.Abs(*quality[0].P95LatencyMS-290) > 0.01 {
 		t.Fatalf("unexpected quality latency percentiles: %#v", quality[0])
+	}
+	for _, alias := range []struct{ purpose, kind string }{
+		{purpose: "facts_check_precheck", kind: "facts"},
+		{purpose: "faithfulness_check_precheck", kind: "faithfulness"},
+		{purpose: "summary", kind: "faithfulness"},
+	} {
+		filteredQuery := query
+		filteredQuery.Purpose = alias.purpose
+		filtered, err := repo.GetMCPQualityMetrics(ctx, userID, filteredQuery)
+		if err != nil {
+			t.Fatalf("GetMCPQualityMetrics(%q): %v", alias.purpose, err)
+		}
+		if len(filtered) != 1 || filtered[0].Kind != alias.kind {
+			t.Fatalf("quality purpose %q should select kind %q, got %#v", alias.purpose, alias.kind, filtered)
+		}
 	}
 }

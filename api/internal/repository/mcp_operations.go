@@ -439,7 +439,11 @@ func (r *LLMUsageLogRepo) GetMCPQualityMetrics(ctx context.Context, userID strin
 		JOIN sources s ON s.id = i.source_id
 		WHERE s.user_id = $1 AND i.deleted_at IS NULL AND q.created_at >= $2 AND q.created_at < $3
 		  AND ($4 = '' OR q.provider = $4) AND ($5 = '' OR q.model = $5)
-		  AND ($6 = '' OR q.kind = CASE $6 WHEN 'summary' THEN 'faithfulness' ELSE $6 END)
+		  AND ($6 = '' OR q.kind = CASE $6
+			WHEN 'summary' THEN 'faithfulness'
+			WHEN 'facts_check_precheck' THEN 'facts'
+			WHEN 'faithfulness_check_precheck' THEN 'faithfulness'
+			ELSE $6 END)
 		GROUP BY q.kind, q.provider, q.model
 		ORDER BY q.kind, q.provider, q.model`, userID, query.Since, query.Until, query.Provider, query.Model, query.Purpose)
 	if err != nil {

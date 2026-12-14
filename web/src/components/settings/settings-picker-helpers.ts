@@ -248,7 +248,7 @@ export function buildAudioBriefingPickerSelectActions(params: {
       if (!params.pickers.openAITTPickerPersona) return;
       params.updateAudioBriefingVoice(params.pickers.openAITTPickerPersona, {
         tts_provider: "openai",
-        tts_model: params.activeOpenAITTSVoice?.tts_model || "gpt-4o-mini-tts",
+        tts_model: params.activeOpenAITTSVoice?.tts_model || getAudioBriefingTTSProviderDefaultModel("openai", "single"),
         voice_model: selection.voice_id,
         voice_style: "",
       });
@@ -329,7 +329,7 @@ export function buildSummaryAudioPickerSelectActions(params: {
     },
     onSelectOpenAI: (selection: { voice_id: string }) => {
       params.setSummaryAudioProvider("openai");
-      params.setSummaryAudioTTSModel(params.summaryAudioTTSModel.trim() || "tts-1");
+      params.setSummaryAudioTTSModel(params.summaryAudioTTSModel.trim() || getAudioBriefingTTSProviderDefaultModel("openai", "single"));
       params.setSummaryAudioVoiceModel(selection.voice_id);
       params.setSummaryAudioVoiceStyle("");
       params.setSummaryAudioProviderVoiceLabel("");

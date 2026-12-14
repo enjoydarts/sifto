@@ -44,9 +44,11 @@ export function buildModelSelectLabels(t: (key: string, fallback?: string) => st
 export function toModelOption(item: LLMCatalogModel, t: (key: string, fallback?: string) => string): ModelOption {
   const providerLabel = formatProviderLabel(item.provider);
   const featherlessState = getFeatherlessModelState(item);
+  const removed = item.highlights?.includes("removed") || item.availability === "removed" || item.raw_availability === "removed" || item.reason === "removed";
   const unavailableOpenRouter = item.provider === "openrouter" && item.capabilities?.supports_structured_output === false;
-  const badge =
-    item.provider === "featherless"
+  const badge = removed
+    ? t("settings.modelOption.badge.removed", "Removed")
+    : item.provider === "featherless"
       ? featherlessState.kind === "gated"
         ? t("settings.modelOption.badge.gated", "Gated")
         : featherlessState.kind === "unavailable"
@@ -64,7 +66,7 @@ export function toModelOption(item: LLMCatalogModel, t: (key: string, fallback?:
     selectedLabel: formatProviderModelLabel(providerLabel, item.id),
     note: formatModelOptionNote(item, t),
     provider: providerLabel,
-    disabled: unavailableOpenRouter || (item.provider === "featherless" && !featherlessState.selectable),
+    disabled: Boolean(removed) || unavailableOpenRouter || (item.provider === "featherless" && !featherlessState.selectable),
     badge: badge ?? undefined,
   };
 }
@@ -96,8 +98,8 @@ export function buildOptionsForPurpose(
 ): ModelOption[] {
   const items = (catalog?.chat_models ?? [])
     .filter((item) => {
-      if (!(item.available_purposes ?? []).includes(purpose)) return false;
       if (item.id === currentValue) return true;
+      if (!(item.available_purposes ?? []).includes(purpose)) return false;
       if (item.provider === "featherless") return true;
       return !isUnavailableCatalogModel(item);
     })

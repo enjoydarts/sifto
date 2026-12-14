@@ -9,6 +9,7 @@ import {
   buildFishTTSModelOptions,
   buildGeminiTTSModelOptions,
   buildOpenAITTSModelOptions,
+  isOpenAITTSVoiceCompatible,
 } from "@/components/settings/providers/tts-model-options";
 import { formatTTSProviderLabel } from "@/components/settings/providers/tts-provider-metadata";
 import {
@@ -145,6 +146,17 @@ export default function AudioBriefingVoiceRow({
   const xaiResolved = isXAIProvider ? resolveXAIVoiceSelection(audioBriefingXAIVoices, voice) : null;
   const elevenLabsResolved = isElevenLabsProvider ? resolveElevenLabsVoiceSelection(audioBriefingElevenLabsVoices, voice) : null;
   const openAIResolved = isOpenAIProvider ? resolveOpenAITTSVoiceSelection(audioBriefingOpenAITTSVoices, voice) : null;
+  const updateOpenAITTSModel = (model: string) => {
+    const currentOpenAIVoice = audioBriefingOpenAITTSVoices.find((item) => item.voice_id === voice.voice_model) ?? {
+      voice_id: voice.voice_model,
+      metadata_json: null,
+    };
+    const clearVoice = Boolean(voice.voice_model && !isOpenAITTSVoiceCompatible(currentOpenAIVoice, model));
+    onUpdateVoice(voice.persona, {
+      tts_model: model,
+      ...(clearVoice ? { voice_model: "", provider_voice_label: "", provider_voice_description: "" } : {}),
+    });
+  };
   const geminiResolved = isGeminiProvider ? resolveGeminiTTSVoiceSelection(audioBriefingGeminiTTSVoices, voice) : null;
   const azureSpeechResolved = isAzureSpeechProvider ? resolveAzureSpeechVoiceSelection(audioBriefingAzureSpeechVoices, voice) : null;
   const selectedVoiceDisplay = resolveTTSVoiceDisplay({
@@ -337,7 +349,7 @@ export default function AudioBriefingVoiceRow({
             </div>
           ) : isOpenAIProvider ? (
             <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(220px,0.85fr)]">
-              <ModelSelect key={`audio-briefing-openai-tts-model-${voice.persona}-${voice.tts_provider}`} label={t("settings.audioBriefing.openAITTSModel")} value={voice.tts_model} onChange={(value) => onUpdateVoice(voice.persona, { tts_model: value })} options={buildOpenAITTSModelOptions(voice.tts_model)} labels={modelSelectLabels} variant="modal" />
+              <ModelSelect key={`audio-briefing-openai-tts-model-${voice.persona}-${voice.tts_provider}`} label={t("settings.audioBriefing.openAITTSModel")} value={voice.tts_model} onChange={updateOpenAITTSModel} options={buildOpenAITTSModelOptions(voice.tts_model)} labels={modelSelectLabels} variant="modal" />
               <ProviderVoiceSelectionCard
                 label={t("settings.audioBriefing.openAITTSVoice")}
                 selectedLabel={openAIResolved?.name || t("settings.audioBriefing.openAITTSVoiceEmpty")}

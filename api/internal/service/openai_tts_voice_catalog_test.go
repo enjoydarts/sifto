@@ -40,3 +40,28 @@ func TestOpenAITTSVoiceCatalogServiceFetchVoicesIncludesSupportedModelsMetadata(
 		t.Fatalf("metadata = %#v, want supported_models", metadata)
 	}
 }
+
+func TestOpenAITTSVoiceCatalogServiceRealtimeModelVoiceCompatibility(t *testing.T) {
+	rows, err := NewOpenAITTSVoiceCatalogService().FetchVoices(context.Background())
+	if err != nil {
+		t.Fatalf("FetchVoices() error = %v", err)
+	}
+	for _, row := range rows {
+		var metadata map[string]any
+		if err := json.Unmarshal(row.MetadataJSON, &metadata); err != nil {
+			t.Fatalf("json.Unmarshal(%s) error = %v", row.VoiceID, err)
+		}
+		models, _ := metadata["supported_models"].([]any)
+		supported := false
+		for _, model := range models {
+			if model == "gpt-realtime-2.1-mini" {
+				supported = true
+				break
+			}
+		}
+		want := row.VoiceID != "fable" && row.VoiceID != "nova" && row.VoiceID != "onyx"
+		if supported != want {
+			t.Errorf("voice %q realtime compatibility = %v, want %v", row.VoiceID, supported, want)
+		}
+	}
+}

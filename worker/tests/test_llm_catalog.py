@@ -53,6 +53,7 @@ REPRESENTATIVE_PROVIDER_MODELS = (
     ("siliconflow", "siliconflow::zai-org/GLM-5.3-Flash"),
     ("openai", "gpt-6.2-astra"),
     ("openai", "gpt-6.2-sol"),
+    ("openai", "gpt-6.3-astra"),
     ("openai", "gpt-6-astra"),
     ("openai", "gpt-6-sol"),
     ("openai", "gpt-6.1-sol"),

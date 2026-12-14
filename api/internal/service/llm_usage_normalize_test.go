@@ -2,16 +2,20 @@ package service
 
 import "testing"
 
-func TestGPT62CacheWritePricingAndLongContextBoundary(t *testing.T) {
+func TestOpenAICacheWritePricingAndLongContextBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		model string
 		input int
 		want  float64
 	}{
+		{"gpt-6.3-astra", 272_000, 1.856},
+		{"gpt-6.3-astra", 272_001, 3.512016},
 		{"gpt-6.2-astra", 272_000, 1.856},
 		{"gpt-6.2-astra", 272_001, 3.512016},
 		{"gpt-6.2-sol", 272_000, 0.464},
 		{"gpt-6.2-sol", 272_001, 0.878004},
+		{"gpt-6-luna", 272_000, 0.0237},
+		{"gpt-6-luna", 272_001, 0.0449002},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			got := NormalizeCatalogPricedUsage("summary", &LLMUsage{

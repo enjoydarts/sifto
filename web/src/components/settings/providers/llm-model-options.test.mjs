@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildOptionsForChatModel, buildOptionsForPurpose } from "./llm-model-options.ts";
+import { buildOptionsForChatModel, buildOptionsForPurpose, buildUnavailableSelectedModelWarnings } from "./llm-model-options.ts";
 
 const t = (key, fallback) => fallback ?? key;
 
@@ -208,6 +208,24 @@ test("buildOptionsForPurpose keeps selected unavailable OpenRouter model visible
   assert.equal(option.value, "openrouter::unavailable-model");
   assert.equal(option.disabled, true);
   assert.equal(option.badge, "Unavailable");
+});
+
+test("removed OpenAI models stay visible only when selected and show a reselect warning", () => {
+  const model = {
+    id: "gpt-5",
+    provider: "openai",
+    available_purposes: [],
+    highlights: ["removed"],
+    pricing: { input_per_mtok_usd: 1, output_per_mtok_usd: 2 },
+  };
+  const catalog = { chat_models: [model], embedding_models: [] };
+
+  assert.deepEqual(buildOptionsForPurpose(catalog, "summary", undefined, t), []);
+  const [selected] = buildOptionsForPurpose(catalog, "summary", "gpt-5", t);
+  assert.equal(selected.value, "gpt-5");
+  assert.equal(selected.disabled, true);
+  assert.equal(selected.badge, "Removed");
+  assert.equal(buildUnavailableSelectedModelWarnings(catalog, { summary: "gpt-5" }, t).length, 1);
 });
 
 test("buildOptionsForPurpose keeps missing selected DeepInfra model visible with provider fallback", () => {

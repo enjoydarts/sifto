@@ -1,6 +1,7 @@
 pip==26.3
 fastapi==0.165.2
 uvicorn[standard]==0.55.0
+websockets==17.4
 trafilatura==2.4.0
 anthropic==2.17.0
 httpx==0.29.0

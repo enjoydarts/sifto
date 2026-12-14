@@ -5,7 +5,7 @@ import time
 import httpx
 
 
-GPT_62_MODELS = ("gpt-6.2-astra", "gpt-6.2-sol")
+GPT_DEVELOPER_INPUT_MODELS = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra")
 
 
 def _env_timeout_seconds(name: str, default: float) -> float:
@@ -57,7 +57,7 @@ def extract_text_from_responses(data: dict) -> str:
 def _responses_input(model: str, prompt: str, system_instruction: str | None) -> dict:
     if not system_instruction:
         return {"input": prompt}
-    if model in GPT_62_MODELS:
+    if model in GPT_DEVELOPER_INPUT_MODELS:
         return {"input": [
             {"role": "developer", "content": system_instruction},
             {"role": "user", "content": prompt},

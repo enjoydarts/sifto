@@ -412,6 +412,7 @@ func TestCatalogProviderAndDefaults(t *testing.T) {
 		{model: TogetherAliasModelID("Qwen/Qwen3.6-Plus"), provider: "together"},
 		{model: TogetherAliasModelID("MiniMaxAI/MiniMax-M3"), provider: "together"},
 		{model: "gpt-5.4-mini", provider: "openai"},
+		{model: "gpt-6.3-astra", provider: "openai"},
 		{model: "gpt-6.2-astra", provider: "openai"},
 		{model: "gpt-6.2-sol", provider: "openai"},
 		{model: "gpt-6-astra", provider: "openai"},
@@ -632,6 +633,7 @@ func TestLLMCatalogNewModelPricing(t *testing.T) {
 		cacheWrite float64
 		cacheRead  float64
 	}{
+		{model: "gpt-6.3-astra", input: 8, output: 40, cacheWrite: 10, cacheRead: 0.4},
 		{model: "gpt-6.2-astra", input: 8, output: 40, cacheWrite: 10, cacheRead: 0.4},
 		{model: "gpt-6.2-sol", input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1},
 		{model: "gpt-6-sol", input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2},
@@ -664,8 +666,10 @@ func TestLLMCatalogGPT6CapabilitiesAndLongContext(t *testing.T) {
 		cacheRead  float64
 		cacheWrite float64
 	}{
+		{model: "gpt-6.3-astra", input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20},
 		{model: "gpt-6.2-astra", input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20},
 		{model: "gpt-6.2-sol", input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5},
+		{model: "gpt-6-luna", input: 0.2, output: 0.75, cacheRead: 0.02, cacheWrite: 0.25},
 		{model: "gpt-6.1-terra", input: 2, output: 7.5, cacheRead: 0.1, cacheWrite: 2.5},
 	}
 	for _, tt := range tests {
@@ -792,6 +796,10 @@ func TestCatalogModelSupportsPurpose(t *testing.T) {
 	}{
 		{model: "gpt-5.4-mini", purpose: "summary", want: true},
 		{model: "gpt-5.4-mini", purpose: "source_suggestion", want: true},
+		{model: "gpt-5", purpose: "summary", want: false},
+		{model: "gpt-5-mini", purpose: "summary", want: false},
+		{model: "gpt-5-nano", purpose: "summary", want: false},
+		{model: "gpt-5-pro", purpose: "summary", want: false},
 		{model: "text-embedding-3-small", purpose: "summary", want: false},
 		{model: "text-embedding-3-small", purpose: "embedding", want: true},
 		{model: "does-not-exist", purpose: "summary", want: false},

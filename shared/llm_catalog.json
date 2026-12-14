@@ -432,6 +432,7 @@
       "id": "openai",
       "api_key_header": "x-openai-api-key",
       "match_exact": [
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -5366,21 +5367,13 @@
     {
       "id": "gpt-5-nano",
       "provider": "openai",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
+      "available_purposes": [],
       "recommendation": "strong",
       "best_for": "facts",
       "highlights": [
-        "lowestCost",
-        "jsonStable"
+        "removed"
       ],
-      "comment": "OpenAI系の最安枠。軽い抽出や比較用途で試しやすいが、長文生成の主力には向かない。",
+      "comment": "2026年12月11日に提供終了。後継は GPT-6 Luna。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": true,
@@ -5399,21 +5392,13 @@
     {
       "id": "gpt-5-mini",
       "provider": "openai",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
+      "available_purposes": [],
       "recommendation": "recommended",
       "best_for": "facts",
       "highlights": [
-        "fast",
-        "jsonStable"
+        "removed"
       ],
-      "comment": "OpenAI系の実用最小構成。事実抽出や短めの要約でコストと安定性のバランスが良い。",
+      "comment": "2026年12月11日に提供終了。後継は GPT-6.1 Terra。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": true,
@@ -5432,20 +5417,13 @@
     {
       "id": "gpt-5",
       "provider": "openai",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
+      "available_purposes": [],
       "recommendation": "strong",
       "best_for": "balanced",
       "highlights": [
-        "jsonStable"
+        "removed"
       ],
-      "comment": "OpenAI 内で品質を少し上げたい時の主力。mini から一段引き上げる用途に収まりが良い。",
+      "comment": "2026年12月11日に提供終了。後継は GPT-6.2 Sol。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": true,
@@ -5464,18 +5442,11 @@
     {
       "id": "gpt-5-pro",
       "provider": "openai",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
+      "available_purposes": [],
       "recommendation": "experimental",
       "best_for": "digest",
-      "highlights": [],
-      "comment": "高価だが比較検証用の上限。日常運用向きではなく、難しいダイジェスト生成の比較対象。",
+      "highlights": ["removed"],
+      "comment": "2026年12月11日に提供終了。OpenAI が案内する後継は GPT-6.2 Sol の Pro モード。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": false,
@@ -5853,7 +5824,7 @@
       }
     },
     {
-      "id": "gpt-6.2-astra",
+      "id": "gpt-6.3-astra",
       "provider": "openai",
       "available_purposes": [
         "facts",
@@ -5867,6 +5838,47 @@
       "best_for": "digest",
       "highlights": [
         "latest",
+        "jsonStable",
+        "long-context"
+      ],
+      "comment": "複雑な質問への回答や、長い資料・複数の記事を統合するダイジェストに適したOpenAIの最新上位モデル。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": true,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": true
+      },
+      "pricing": {
+        "pricing_source": "openai_model_pages_2026_12",
+        "input_per_mtok_usd": 8.0,
+        "output_per_mtok_usd": 40.0,
+        "cache_read_per_mtok_usd": 0.4,
+        "cache_write_per_mtok_usd": 10.0,
+        "long_context": {
+          "input_token_threshold": 272000,
+          "input_per_mtok_usd": 16.0,
+          "output_per_mtok_usd": 60.0,
+          "cache_read_per_mtok_usd": 0.8,
+          "cache_write_per_mtok_usd": 20.0
+        }
+      }
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "provider": "openai",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "digest",
+      "highlights": [
         "jsonStable",
         "long-context"
       ],
@@ -5950,11 +5962,10 @@
       "recommendation": "experimental",
       "best_for": "digest",
       "highlights": [
-        "latest",
         "jsonStable",
         "longContext"
       ],
-      "comment": "OpenAI の最上位モデル。複雑な推論、調査、coding、難度の高いダイジェスト生成の品質比較に向く。単価が高いため常用前に実測したい。",
+      "comment": "GPT-6 世代の上位モデル。複雑な推論、調査、難度の高いダイジェスト生成の品質比較に向く。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": true,
@@ -5985,7 +5996,6 @@
       "recommendation": "strong",
       "best_for": "digest",
       "highlights": [
-        "latest",
         "jsonStable",
         "long-context"
       ],
@@ -6112,11 +6122,18 @@
         "supports_cache_write_pricing": true
       },
       "pricing": {
-        "pricing_source": "openai_model_pages_2026_09",
+        "pricing_source": "openai_model_pages_2026_12",
         "input_per_mtok_usd": 0.1,
         "output_per_mtok_usd": 0.5,
         "cache_read_per_mtok_usd": 0.01,
-        "cache_write_per_mtok_usd": 0.125
+        "cache_write_per_mtok_usd": 0.125,
+        "long_context": {
+          "input_token_threshold": 272000,
+          "input_per_mtok_usd": 0.2,
+          "output_per_mtok_usd": 0.75,
+          "cache_read_per_mtok_usd": 0.02,
+          "cache_write_per_mtok_usd": 0.25
+        }
       }
     },
     {

@@ -33,18 +33,19 @@ openssl rand -hex 32
 
 API は `USER_SECRET_ENCRYPTION_KEY` を SHA-256 でハッシュし、32 バイトの鍵として AES-GCM に使います。この値を変えると、現在のローカル DB に保存済みの provider API key を復号できなくなります。同じ DB を使う間は値を維持してください。
 
-Web でサインインするには、Clerk の開発用設定から次の値を `.env` に設定します。
+Web でサインインするには、Clerk の開発用設定を `.env` に追加し、API の開発用認証バイパスを無効にします。
 
 ```dotenv
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
 CLERK_SECRET_KEY=sk_test_...
 CLERK_JWT_ISSUER=<your-clerk-instance-issuer>
 CLERK_JWKS_URL=<your-clerk-instance-jwks-url>
+ALLOW_DEV_AUTH_BYPASS=false
 ```
 
 同じ Clerk 開発インスタンスのキーを使います。Next.js の Web サービスでは、ヘルスチェックにもこれらのキーが必要です。issuer には Clerk の Frontend API URL を、JWKS URL にはその末尾に `/.well-known/jwks.json` を付けた値を指定します。トークンの audience を Sifto で検証する場合は、`CLERK_JWT_AUDIENCE` にその値を設定します。起動済みの環境に設定を反映するには、もう一度 `make up` を実行してください。[Clerk のセッショントークン検証](https://clerk.com/docs/guides/sessions/manual-jwt-verification)
 
-サンプルでは `INNGEST_DEV=true` と `ALLOW_DEV_AUTH_BYPASS=true` の両方が設定されている場合に限り、API の開発用認証 bypass が有効です。Web の保護された画面には引き続き Clerk session が必要です。この bypass を公開環境や本番環境で使わないでください。
+ローカルの Inngest サーバーには `INNGEST_DEV=true` を使います。`ALLOW_DEV_AUTH_BYPASS` も `true` にすると、API は Clerk トークンの検証より先に `DEV_AUTH_USER_ID` を使います。バイパスを `false` に設定すると、API は後の手順で登録する Clerk 連携ユーザーとしてリクエストを処理します。
 
 事実の抽出や要約などの AI 機能を使う場合は、サインイン後に Sifto の設定画面で対応プロバイダーの API キーを登録します。Sifto は登録したキーを `USER_SECRET_ENCRYPTION_KEY` で暗号化します。
 

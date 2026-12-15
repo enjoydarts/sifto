@@ -33,18 +33,19 @@ Each command prints 64 hexadecimal characters representing 32 random bytes. Put 
 
 The API hashes `USER_SECRET_ENCRYPTION_KEY` with SHA-256 and uses the resulting 32-byte key for AES-GCM. Keep this value stable: changing it makes provider keys already saved in this local database impossible to decrypt.
 
-Configure these Clerk values in `.env` for interactive web use:
+Configure Clerk in `.env` and disable the API's development authentication bypass.
 
 ```dotenv
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
 CLERK_SECRET_KEY=sk_test_...
 CLERK_JWT_ISSUER=<issuer-from-your-clerk-instance>
 CLERK_JWKS_URL=<jwks-url-for-your-clerk-instance>
+ALLOW_DEV_AUTH_BYPASS=false
 ```
 
 Use the development keys for the same Clerk instance. The Next.js web service requires these keys, including for its health endpoint. Set the issuer to the Clerk Frontend API URL and the JWKS URL to that URL followed by `/.well-known/jwks.json`. Leave `CLERK_JWT_AUDIENCE` empty unless your tokens have an audience you want Sifto to verify. If the stack is already running, run `make up` again to apply the changed environment. [Clerk session-token verification](https://clerk.com/docs/guides/sessions/manual-jwt-verification)
 
-The example enables an API-only development authentication bypass when both `INNGEST_DEV=true` and `ALLOW_DEV_AUTH_BYPASS=true`. The web app still requires a Clerk session for protected pages. Do not use this bypass with a public or production deployment.
+Keep `INNGEST_DEV=true` for the local Inngest server. When `ALLOW_DEV_AUTH_BYPASS` is also `true`, the API uses `DEV_AUTH_USER_ID` before checking the Clerk token. Setting the bypass to `false` lets the API resolve requests to the Clerk-linked user you create below.
 
 After signing in, add a supported provider API key in Sifto Settings to enable AI tasks such as fact extraction and summarization. Sifto encrypts the saved keys using `USER_SECRET_ENCRYPTION_KEY`.
 

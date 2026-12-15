@@ -61,7 +61,6 @@ const secondaryLinks = [
   { href: "/aivis-models", labelKey: "nav.aivisModels", icon: Link2 },
   { href: "/fish-models", labelKey: "nav.fishModels", icon: Link2 },
   { href: "/prompt-admin", labelKey: "nav.promptAdmin", icon: SettingsIcon },
-  { href: "/eval-lab", labelKey: "nav.evalLab", icon: CheckCheck },
   { href: "/settings", labelKey: "nav.settings", icon: SettingsIcon },
   { href: "/debug/digests", labelKey: "nav.debug", icon: Bug },
 ];
@@ -69,6 +68,7 @@ const secondaryLinks = [
 type SharedNavProps = {
   displayName: string | null;
   hasSignedInUser: boolean;
+  userId: string | null;
   onSignOut: () => void;
 };
 
@@ -86,12 +86,13 @@ export default function Nav() {
         null
       }
       hasSignedInUser={Boolean(isSignedIn || userId)}
+      userId={userId ?? null}
       onSignOut={() => clerk.signOut({ redirectUrl: "/login" })}
     />
   );
 }
 
-function NavShell({ displayName, hasSignedInUser, onSignOut }: SharedNavProps) {
+function NavShell({ displayName, hasSignedInUser, userId, onSignOut }: SharedNavProps) {
   const pathname = usePathname();
   const { locale, setLocale, t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -108,18 +109,17 @@ function NavShell({ displayName, hasSignedInUser, onSignOut }: SharedNavProps) {
   });
   const canManagePrompts = Boolean(promptCapabilities.data?.can_manage_prompts);
   const evalLabCapabilities = useQuery({
-    queryKey: ["eval-lab-capabilities"],
+    queryKey: ["eval-lab-capabilities", userId],
     queryFn: api.getEvalLabCapabilities,
-    enabled: menuOpen || moreOpen,
+    enabled: Boolean(userId),
     staleTime: 60_000,
   });
   const canManageEvalLab = Boolean(evalLabCapabilities.data?.can_manage_eval_lab);
+  const menuPrimaryLinks = canManageEvalLab
+    ? [...primaryLinks, { href: "/eval-lab", labelKey: "nav.evalLab", icon: CheckCheck }]
+    : primaryLinks;
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
-  const visibleSecondaryLinks = secondaryLinks.filter((link) => {
-    if (link.href === "/prompt-admin") return canManagePrompts;
-    if (link.href === "/eval-lab") return canManageEvalLab;
-    return true;
-  });
+  const visibleSecondaryLinks = secondaryLinks.filter((link) => link.href !== "/prompt-admin" || canManagePrompts);
   const moreStandaloneLinks = visibleSecondaryLinks.filter((link) => ["/settings", "/debug/digests"].includes(link.href));
   const moreSubmenuGroups = [
     {
@@ -135,7 +135,7 @@ function NavShell({ displayName, hasSignedInUser, onSignOut }: SharedNavProps) {
     {
       labelKey: "nav.group.llm",
       items: visibleSecondaryLinks.filter((link) =>
-        ["/llm-usage", "/llm-analysis", "/provider-model-snapshots", "/poe-models", "/openrouter-models", "/deepinfra-models", "/featherless-models", "/aivis-models", "/fish-models", "/prompt-admin", "/eval-lab"].includes(link.href),
+        ["/llm-usage", "/llm-analysis", "/provider-model-snapshots", "/poe-models", "/openrouter-models", "/deepinfra-models", "/featherless-models", "/aivis-models", "/fish-models", "/prompt-admin"].includes(link.href),
       ),
     },
   ];
@@ -268,7 +268,7 @@ function NavShell({ displayName, hasSignedInUser, onSignOut }: SharedNavProps) {
             </Link>
 
             <nav className="flex min-w-0 flex-1 flex-wrap gap-2">
-              {primaryLinks.map(({ href, activeHref, labelKey }) => {
+              {menuPrimaryLinks.map(({ href, activeHref, labelKey }) => {
                 const active = isLinkActive(href, activeHref);
                 return (
                   <Link
@@ -415,7 +415,7 @@ function NavShell({ displayName, hasSignedInUser, onSignOut }: SharedNavProps) {
           {menuOpen && (
             <div className="mt-2 rounded-[20px] border border-[var(--color-editorial-line)] bg-[var(--color-editorial-panel-strong)] p-3 shadow-[var(--shadow-dropdown)] lg:hidden motion-safe:animate-scale-in">
               <nav className="grid gap-1">
-                {primaryLinks.map(({ href, activeHref, labelKey, icon: Icon }) => {
+                {menuPrimaryLinks.map(({ href, activeHref, labelKey, icon: Icon }) => {
                   const active = isLinkActive(href, activeHref);
                   return (
                     <Link

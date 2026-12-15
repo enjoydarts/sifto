@@ -257,6 +257,9 @@ func registerEvalRunRoutes(r chi.Router, store evaluationlab.Store) {
 	})
 	r.Post("/targets", writeTarget)
 	r.Patch("/targets/{id}", writeTarget)
+	r.Delete("/targets/{id}", serveEval(func(user string, r *http.Request) (any, error) {
+		return store.DeleteUnusedTarget(r.Context(), user, chi.URLParam(r, "id"))
+	}))
 	r.Get("/schedule", evalRead(store.Schedule))
 	r.Patch("/schedule", evalWrite(store.SaveSchedule))
 	r.Get("/runs", serveEval(func(user string, r *http.Request) (any, error) {

@@ -226,7 +226,7 @@ export default function EvalLabPage() {
   };
   const approveTarget = (target: EvalTarget) => act(async () => {
     const config = JSON.parse(targetConfigs[target.id] ?? "{}") as Record<string, unknown>;
-    await api.updateEvalTarget(target.id, { name: target.name, provider: target.provider, model_id: target.model_id, evaluation_type: target.evaluation_type, config: { max_output_tokens: Number(config.max_output_tokens ?? 512), unknown_cost_cap_usd: Number(config.unknown_cost_cap_usd ?? 0), decision_policy: config.decision_policy }, enabled: true, approve: true });
+    await api.updateEvalTarget(target.id, { name: target.name, provider: target.provider, model_id: target.model_id, evaluation_type: target.evaluation_type, config: { max_output_tokens: Number(config.max_output_tokens ?? 0), unknown_cost_cap_usd: Number(config.unknown_cost_cap_usd ?? 0), decision_policy: config.decision_policy }, enabled: true, approve: true });
     setTargetConfigs((current) => ({ ...current, [target.id]: JSON.stringify(config, null, 2) }));
   }, "evalLab.targetApproved");
   const createTarget = () => act(async () => {
@@ -235,6 +235,14 @@ export default function EvalLabPage() {
     setTargetConfigs((current) => ({ ...current, [target.id]: JSON.stringify(config, null, 2) }));
     setNewTarget({ name: "", provider: "d1", model_id: "", config: '{"max_output_tokens":512,"unknown_cost_cap_usd":0}' });
   }, "evalLab.targetApproved");
+  const deleteTarget = (target: EvalTarget) => {
+    if (target.can_delete !== true) return;
+    const confirmation = t("evalLab.confirmDeleteTarget")
+      .replace("{name}", target.name)
+      .replace("{provider}", target.provider)
+      .replace("{model}", target.model_id);
+    if (window.confirm(confirmation)) void act(() => api.deleteEvalTarget(target.id), "evalLab.targetDeleted");
+  };
 
   const selectedVersion = versions.find((v) => v.id === versionId);
   const reviewedCount = items.filter((item) => item.review_status === "approved").length;
@@ -321,7 +329,7 @@ export default function EvalLabPage() {
         </Panel>
         <Panel title={t("evalLab.targetSettings")} icon={Beaker}>
           <div className="mb-4 grid gap-2 rounded-xl border border-dashed border-slate-300 p-3 dark:border-slate-700 md:grid-cols-2"><input className="field" placeholder={t("evalLab.targetName")} value={newTarget.name} onChange={(e) => setNewTarget({ ...newTarget, name: e.target.value })} /><select className="field" value={newTarget.provider} onChange={(e) => setNewTarget({ ...newTarget, provider: e.target.value })}><option value="jev">Jev</option><option value="d1">Liquid D1</option></select><input className="field" placeholder={t("evalLab.modelId")} value={newTarget.model_id} onChange={(e) => setNewTarget({ ...newTarget, model_id: e.target.value })} /><textarea className="field min-h-20 font-mono text-xs" value={newTarget.config} onChange={(e) => setNewTarget({ ...newTarget, config: e.target.value })} /><button disabled={busy || !newTarget.name.trim() || !newTarget.model_id.trim()} onClick={() => void createTarget()} className="button-primary md:col-span-2">{t("evalLab.addTarget")}</button></div>
-          <div className="space-y-3">{targets.map((target) => <div key={target.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="flex flex-wrap items-center justify-between gap-2"><div><strong>{target.name}</strong><div className="text-xs text-slate-500">{target.provider}/{target.model_id} · {target.evaluation_type}{target.current_config_changed && ` · ${t("evalLab.currentConfigChanged")} ${target.current_model_id ?? ""}`}</div></div><span className="chip">{target.approved_at ? t("evalLab.approvedState") : t("evalLab.needsApproval")}</span></div><label className="mt-3 block text-xs text-slate-500">{t("evalLab.targetConfigJSON")}<textarea className="field min-h-24 font-mono text-xs" value={targetConfigs[target.id] ?? "{}"} onChange={(e) => setTargetConfigs((current) => ({ ...current, [target.id]: e.target.value }))} /></label><button disabled={busy} onClick={() => void approveTarget(target)} className="button-secondary mt-2">{t("evalLab.approveTarget")}</button></div>)}{!targets.length && <Empty text={t("evalLab.noTargets")} />}</div>
+          <div className="space-y-3">{targets.map((target) => <div key={target.id} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="flex flex-wrap items-center justify-between gap-2"><div><strong>{target.name}</strong><div className="text-xs text-slate-500">{target.provider}/{target.model_id} · {target.evaluation_type}{target.current_config_changed && ` · ${t("evalLab.currentConfigChanged")} ${target.current_model_id ?? ""}`}</div></div><span className="chip">{target.approved_at ? t("evalLab.approvedState") : t("evalLab.needsApproval")}</span></div><label className="mt-3 block text-xs text-slate-500">{t("evalLab.targetConfigJSON")}<textarea className="field min-h-24 font-mono text-xs" value={targetConfigs[target.id] ?? "{}"} onChange={(e) => setTargetConfigs((current) => ({ ...current, [target.id]: e.target.value }))} /></label><div className="mt-2 flex flex-wrap items-center gap-2"><button disabled={busy} onClick={() => void approveTarget(target)} className="button-secondary">{t("evalLab.approveTarget")}</button>{target.can_delete === true && <button disabled={busy} onClick={() => deleteTarget(target)} className="button-secondary text-red-700 dark:text-red-300">{t("evalLab.deleteTarget")}</button>}{target.can_delete === false && <span className="text-xs text-slate-500">{t("evalLab.targetProtected")}</span>}</div></div>)}{!targets.length && <Empty text={t("evalLab.noTargets")} />}</div>
         </Panel>
         <Panel title={t("evalLab.signalTrend")} icon={BarChart3}>
           <select className="field mb-3" aria-label={t("evalLab.leadingIndicators")} value={selectedSignalFingerprint ?? ""} onChange={(e) => setSignalFingerprint(e.target.value)}>{productionSeries.map(([id, model]) => <option key={id} value={id}>{model}</option>)}</select>

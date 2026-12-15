@@ -116,7 +116,10 @@ func validDecisionPolicy(policy, original service.JevGatePolicy) bool {
 }
 
 func (s Store) Targets(ctx context.Context, user string) ([]Document, error) {
-	out, err := documents(ctx, s.DB, `SELECT `+targetDocument+` FROM eval_targets t WHERE user_id=$1 ORDER BY created_at DESC LIMIT 200`, user)
+	out, err := documents(ctx, s.DB, `SELECT (`+targetDocument+`) || jsonb_build_object('can_delete',
+		NOT EXISTS (SELECT 1 FROM eval_runs r WHERE r.user_id=t.user_id AND r.target_version_id=t.id) AND
+		NOT EXISTS (SELECT 1 FROM eval_schedules s WHERE s.user_id=t.user_id AND t.id=ANY(s.target_version_ids)))
+		FROM eval_targets t WHERE user_id=$1 ORDER BY created_at DESC LIMIT 200`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +137,36 @@ func (s Store) Targets(ctx context.Context, user string) ([]Document, error) {
 		row["current_config_changed"] = current == "" || current != config["approval_hash"]
 	}
 	return out, nil
+}
+
+// DeleteUnusedTarget removes a target version only when no run or schedule
+// refers to it. The same per-user lock used by run queuing and schedule saves
+// closes the race between checking those references and deleting the target.
+func (s Store) DeleteUnusedTarget(ctx context.Context, user, targetVersionID string) (Document, error) {
+	return transact(ctx, s.DB, func(tx pgx.Tx) (Document, error) {
+		if err := reserveLock(ctx, tx, user); err != nil {
+			return nil, err
+		}
+		var target Document
+		if err := tx.QueryRow(ctx, `SELECT `+targetDocument+` FROM eval_targets t WHERE user_id=$1 AND id=$2 FOR UPDATE`, user, targetVersionID).Scan(&target); err != nil {
+			return nil, err
+		}
+		var referenced bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM eval_runs WHERE user_id=$1 AND target_version_id=$2) OR
+			EXISTS (SELECT 1 FROM eval_schedules WHERE user_id=$1 AND $2=ANY(target_version_ids))`, user, targetVersionID).Scan(&referenced); err != nil {
+			return nil, err
+		}
+		if referenced {
+			return nil, fmt.Errorf("%w: target is referenced by a run or schedule", ErrConflict)
+		}
+		if err := audit(ctx, tx, user, "target_version_deleted", Document{"target_id": targetVersionID, "target": target}); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM eval_targets WHERE user_id=$1 AND id=$2`, user, targetVersionID); err != nil {
+			return nil, err
+		}
+		return Document{"id": targetVersionID}, nil
+	})
 }
 
 func (s Store) SaveTarget(ctx context.Context, user, previous string, in TargetInput) (Document, error) {
@@ -162,9 +195,19 @@ func (s Store) SaveTarget(ctx context.Context, user, previous string, in TargetI
 	config := Document{"target": target, "catalog": catalog, "approval_hash": fingerprint}
 	return transact(ctx, s.DB, func(tx pgx.Tx) (Document, error) {
 		if previous != "" {
-			var oldID string
-			if err := tx.QueryRow(ctx, `SELECT id::text FROM eval_targets WHERE id=$1 AND user_id=$2 FOR UPDATE`, previous, user).Scan(&oldID); err != nil {
+			var existing Document
+			var sameConfig bool
+			if err := tx.QueryRow(ctx, `SELECT `+targetDocument+`, t.config=$3::jsonb FROM eval_targets t WHERE id=$1 AND user_id=$2 FOR UPDATE`, previous, user, config).Scan(&existing, &sameConfig); err != nil {
 				return nil, err
+			}
+			oldEnabled, _ := existing["enabled"].(bool)
+			oldProvider, _ := existing["provider"].(string)
+			oldModel, _ := existing["model_id"].(string)
+			oldName, _ := existing["name"].(string)
+			approved := existing["approved_at"] != nil
+			if in.Name == oldName && in.Provider == oldProvider && in.ModelID == oldModel &&
+				in.Enabled == oldEnabled && in.Approve == approved && sameConfig {
+				return existing, nil
 			}
 		}
 		doc, err := document(ctx, tx, `INSERT INTO eval_targets AS t(user_id,name,provider,model_id,config,enabled,approved_at)

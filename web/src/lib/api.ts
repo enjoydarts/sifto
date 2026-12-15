@@ -1329,6 +1329,7 @@ export const api = {
   getEvalRuns: () => apiFetch<EvalRun[]>("/admin/eval-lab/runs"),
   createEvalRun: (body: { dataset_version_id: string; target_version_ids: string[]; run_mode: string; request_id: string; estimate_only?: boolean }) => apiFetch<{ experiment_group_id: string; runs?: EvalRun[]; estimated_cost_usd: number; planned_count?: number; within_limits?: boolean }>("/admin/eval-lab/runs", { method: "POST", body: JSON.stringify(body) }),
   updateEvalTarget: (targetId: string, body: { name: string; provider: string; model_id: string; evaluation_type: string; config: Record<string, unknown>; enabled: boolean; approve: boolean }) => apiFetch<EvalTarget>(`/admin/eval-lab/targets/${targetId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteEvalTarget: (targetId: string) => apiFetch<{ id: string }>(`/admin/eval-lab/targets/${targetId}`, { method: "DELETE" }),
   getEvalRunResults: (runId: string) => apiFetch<EvalRunResult[]>(`/admin/eval-lab/runs/${runId}/results`),
   compareEvalRuns: (baselineId: string, candidateId: string) => apiFetch<Record<string, unknown>>(`/admin/eval-lab/compare?baseline_run_id=${encodeURIComponent(baselineId)}&candidate_run_id=${encodeURIComponent(candidateId)}`),
   getEvalAlerts: () => apiFetch<EvalAlert[]>("/admin/eval-lab/alerts"),

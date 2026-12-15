@@ -11,6 +11,7 @@ import (
 
 	"github.com/enjoydarts/sifto/api/internal/service"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -199,14 +200,28 @@ func TestStoreRegressionAndPairedComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	var targetIDs []string
+	var unusedTargetID string
 	for _, entry := range []struct{ provider, model string }{{"d1", catalogD1.DefaultModel}, {"jev", catalogJev.DefaultModel}} {
-		target, err := store.SaveTarget(ctx, userID, "", TargetInput{Name: "Mock " + entry.provider, Provider: entry.provider,
+		input := TargetInput{Name: "Mock " + entry.provider, Provider: entry.provider,
 			ModelID: entry.model, EvaluationType: "faithfulness", Config: TargetConfigInput{EvalLabTarget: service.EvalLabTarget{UnknownCostCapUSD: .1}},
-			Enabled: true, Approve: true})
+			Enabled: true, Approve: true}
+		target, err := store.SaveTarget(ctx, userID, "", input)
 		if err != nil {
 			t.Fatal(err)
 		}
-		targetIDs = append(targetIDs, target["id"].(string))
+		targetID := target["id"].(string)
+		targetIDs = append(targetIDs, targetID)
+		same, err := store.SaveTarget(ctx, userID, targetID, input)
+		if err != nil || same["id"] != targetID {
+			t.Fatalf("identical target approval created a version: %v", err)
+		}
+		if entry.provider == "d1" {
+			unused, err := store.SaveTarget(ctx, userID, "", input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unusedTargetID = unused["id"].(string)
+		}
 	}
 	d1TargetID := targetIDs[0]
 	versionIDPtr := &versionID
@@ -214,6 +229,19 @@ func TestStoreRegressionAndPairedComparison(t *testing.T) {
 		CallLimit: 1000, GroupCostLimit: 1, DailyCostLimit: 2, Cron: "0 3 * * *", Timezone: "Asia/Tokyo"}
 	if _, err := store.SaveSchedule(ctx, userID, schedule); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := store.DeleteUnusedTarget(ctx, userID, d1TargetID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("delete scheduled target: %v, want conflict", err)
+	}
+	if _, err := store.DeleteUnusedTarget(ctx, uuid.NewString(), unusedTargetID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("delete another user's target: %v, want not found", err)
+	}
+	if _, err := store.DeleteUnusedTarget(ctx, userID, unusedTargetID); err != nil {
+		t.Fatalf("delete unused target: %v", err)
+	}
+	var audited bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM eval_audit WHERE user_id=$1 AND action='target_version_deleted' AND details->'target'->>'id'=$2)`, userID, unusedTargetID).Scan(&audited); err != nil || !audited {
+		t.Fatalf("missing deleted target snapshot in audit: %v", err)
 	}
 
 	baselineEvaluator := &mockEvaluator{d1PassCount: 44, jevPassCount: 44}
@@ -383,7 +411,13 @@ func TestStoreRegressionAndPairedComparison(t *testing.T) {
 		integer(limitedRun["error_count"]) != 0 || candidateEvaluator.calls.Load() != 102 {
 		t.Fatalf("budget cap did not stop new calls: %v, calls=%d", limitedRun, candidateEvaluator.calls.Load())
 	}
-
+	schedule.TargetVersionIDs = targetIDs[1:]
+	if _, err := store.SaveSchedule(ctx, userID, schedule); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeleteUnusedTarget(ctx, userID, d1TargetID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("delete target used by run history: %v, want conflict", err)
+	}
 }
 
 func integer(value any) int {

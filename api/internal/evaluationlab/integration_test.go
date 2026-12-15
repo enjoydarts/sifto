@@ -2,6 +2,7 @@ package evaluationlab
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync/atomic"
@@ -57,6 +58,36 @@ func (m *mockEvaluator) EvaluateFaithfulness(_ context.Context, _ string, target
 			MinimumConfidence: .95,
 		},
 	}, nil
+}
+
+type noNetworkEvalKeys struct {
+	reached error
+}
+
+func (k noNetworkEvalKeys) GetAPIKey(context.Context, string, string) (*string, error) {
+	return nil, k.reached
+}
+
+func assertQueuedRequestPassesAdapterPreflight(t *testing.T, ctx context.Context, store Store, user, runID string) {
+	t.Helper()
+	var plan runPlan
+	var input ItemInput
+	var manifest service.EvalLabManifest
+	err := store.DB.QueryRow(ctx, `SELECT r.plan,i.snapshot,x.manifest FROM eval_runs r
+		JOIN eval_run_results x ON x.run_id=r.id JOIN eval_dataset_items i ON i.id=x.dataset_item_id
+		WHERE r.id=$1 AND r.user_id=$2 ORDER BY x.case_key LIMIT 1`, runID, user).Scan(&plan, &input, &manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Manifest.ComparisonFingerprint == manifest.ComparisonFingerprint {
+		t.Fatal("run identity must include its dataset version and case selection")
+	}
+	reached := errors.New("credential lookup reached without a provider call")
+	adapter := service.NewEvalLabAdapter(noNetworkEvalKeys{reached: reached})
+	_, err = adapter.EvaluateFaithfulness(ctx, user, plan.Target, plan.Catalog, caseInput(input), manifest)
+	if !errors.Is(err, reached) {
+		t.Fatalf("queued manifest failed before credential lookup: %v", err)
+	}
 }
 
 func TestPairResultsUsesOnlySharedSemanticInputs(t *testing.T) {
@@ -198,6 +229,11 @@ func TestStoreRegressionAndPairedComparison(t *testing.T) {
 			t.Fatalf("Queue baseline day %s: %v", day, err)
 		}
 		runs := queued["runs"].([]Document)
+		if dayIndex == 0 {
+			for _, run := range runs {
+				assertQueuedRequestPassesAdapterPreflight(t, ctx, store, userID, run["id"].(string))
+			}
+		}
 		baselineIDs = append(baselineIDs, runs[0]["id"].(string))
 		for attempt := 0; attempt < 40; attempt++ {
 			if _, err := store.ProcessQueue(ctx, baselineEvaluator); err != nil {

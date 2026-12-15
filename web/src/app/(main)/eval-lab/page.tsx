@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, BarChart3, Beaker, Database, Play, RefreshCw, ShieldCheck } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { PageTransition } from "@/components/page-transition";
@@ -45,7 +45,8 @@ export default function EvalLabPage() {
   const [jsonInput, setJsonInput] = useState("");
   const [baselineRun, setBaselineRun] = useState("");
   const [candidateRun, setCandidateRun] = useState("");
-  const [comparison, setComparison] = useState<Record<string, unknown> | null>(null);
+  const [comparison, setComparison] = useState<{ baselineRunId: string; candidateRunId: string; result: Record<string, unknown> } | null>(null);
+  const compareRequestId = useRef(0);
   const [itemEdits, setItemEdits] = useState<Record<string, Partial<EvalItem>>>({});
   const [importPreview, setImportPreview] = useState<number | null>(null);
   const [workload, setWorkload] = useState<Awaited<ReturnType<typeof api.getEvalEscalationWorkload>>>([]);
@@ -56,6 +57,7 @@ export default function EvalLabPage() {
   const [baselineFingerprint, setBaselineFingerprint] = useState("");
   const [signalFingerprint, setSignalFingerprint] = useState("");
   const [busy, setBusy] = useState(false);
+  const [compareBusy, setCompareBusy] = useState(false);
   const selectedItem = items.find((item) => item.id === itemId) ?? null;
 
   const reviewedItem = selectedItem ? { ...selectedItem, ...itemEdits[selectedItem.id] } : null;
@@ -182,16 +184,29 @@ export default function EvalLabPage() {
     const reason = window.prompt(t("evalLab.baselineReason"));
     if (reason?.trim()) void act(() => api.activateEvalBaseline({ comparison_fingerprint: selectedGoldenFingerprint ?? "", reason }), "evalLab.saved");
   };
-  const saveUpgradeReview = (status: string) => {
+  const saveUpgradeReview = (baselineRunId: string, candidateRunId: string, status: string) => {
     const reason = window.prompt(t("evalLab.reviewReason"));
-    if (reason?.trim()) void act(() => api.saveEvalUpgradeReview({ baseline_run_id: baselineRun, candidate_run_id: candidateRun, status, reason }), "evalLab.saved");
+    if (reason?.trim()) void act(() => api.saveEvalUpgradeReview({ baseline_run_id: baselineRunId, candidate_run_id: candidateRunId, status, reason }), "evalLab.saved");
   };
   const runCompare = async () => {
     if (!baselineRun || !candidateRun) return;
-    setBusy(true);
-    try { setComparison(await api.compareEvalRuns(baselineRun, candidateRun)); }
-    catch (e) { setError(String(e)); }
-    finally { setBusy(false); }
+    const requestId = ++compareRequestId.current;
+    const baselineRunId = baselineRun;
+    const candidateRunId = candidateRun;
+    setCompareBusy(true);
+    try {
+      const result = await api.compareEvalRuns(baselineRunId, candidateRunId);
+      if (requestId === compareRequestId.current) setComparison({ baselineRunId, candidateRunId, result });
+    }
+    catch (e) { if (requestId === compareRequestId.current) setError(String(e)); }
+    finally { if (requestId === compareRequestId.current) setCompareBusy(false); }
+  };
+  const selectCompareRun = (which: "baseline" | "candidate", runId: string) => {
+    compareRequestId.current++;
+    setComparison(null);
+    setCompareBusy(false);
+    if (which === "baseline") setBaselineRun(runId);
+    else setCandidateRun(runId);
   };
   const openRun = async (runId: string) => {
     setSelectedRunId(runId);
@@ -326,13 +341,13 @@ export default function EvalLabPage() {
         </Panel>
         {selectedVersion?.status === "draft" && <Panel title={t("evalLab.importCases")} icon={Database}><p className="mb-2 text-xs text-slate-500">{t("evalLab.importDescription")}</p><textarea className="field min-h-36 font-mono text-xs" value={jsonInput} onChange={(e) => { setJsonInput(e.target.value); setImportPreview(null); }} placeholder='[{"case_key":"...","source_snapshot":"..."}]' /><button disabled={busy || !jsonInput.trim()} onClick={() => void importItems(false)} className="button-primary mt-2">{t("evalLab.import")}</button><button disabled={busy || !jsonInput.trim()} onClick={() => void importItems(true)} className="button-secondary ml-2">{t("evalLab.preview")}</button>{importPreview !== null && <p className="mt-2 text-sm">{t("evalLab.previewCount").replace("{count}", String(importPreview))}</p>}</Panel>}</div>
       </section>}
-      {tab === "runs" && <section className="mt-5 space-y-4"><Panel title={t("evalLab.runs")} icon={Beaker}><RunTable runs={runs} t={t} fmtDate={fmtDate} onSelect={(id) => { setBaselineRun((current) => current || id); setCandidateRun(id); void openRun(id); }} /><div className="mt-4"><button className="button-secondary" onClick={() => { if (selectedRunId) { setTab("compare"); } }} disabled={!selectedRunId}>{t("evalLab.compareSelected")}</button></div></Panel>{selectedRunId && <Panel title={`${t("evalLab.runDetails")} · ${selectedRunId}`} icon={Database}>{openRunRow && <div className="mb-3 flex gap-2">{["queued", "running"].includes(openRunRow.status) ? <button className="button-secondary" disabled={busy} onClick={() => void act(() => api.cancelEvalRun(selectedRunId), "evalLab.saved")}>{t("evalLab.cancelRun")}</button> : <button className="button-secondary" disabled={busy} onClick={() => void confirmRun()}>{t("evalLab.confirmRun")}</button>}</div>}{openRunRow && <details className="mb-4 text-sm">
+      {tab === "runs" && <section className="mt-5 space-y-4"><Panel title={t("evalLab.runs")} icon={Beaker}><RunTable runs={runs} t={t} fmtDate={fmtDate} onSelect={(id) => { selectCompareRun("baseline", baselineRun || id); selectCompareRun("candidate", id); void openRun(id); }} /><div className="mt-4"><button className="button-secondary" onClick={() => { if (selectedRunId) { setTab("compare"); } }} disabled={!selectedRunId}>{t("evalLab.compareSelected")}</button></div></Panel>{selectedRunId && <Panel title={`${t("evalLab.runDetails")} · ${selectedRunId}`} icon={Database}>{openRunRow && <div className="mb-3 flex gap-2">{["queued", "running"].includes(openRunRow.status) ? <button className="button-secondary" disabled={busy} onClick={() => void act(() => api.cancelEvalRun(selectedRunId), "evalLab.saved")}>{t("evalLab.cancelRun")}</button> : <button className="button-secondary" disabled={busy} onClick={() => void confirmRun()}>{t("evalLab.confirmRun")}</button>}</div>}{openRunRow && <details className="mb-4 text-sm">
           <summary className="cursor-pointer font-medium">{t("evalLab.runHashes")}</summary>
           <dl className="mt-2 space-y-1">{runHashFields.map((field) => <div key={field} className="grid gap-1 sm:grid-cols-[12rem_1fr]">
             <dt>{field}</dt><dd className="break-all font-mono text-xs">{openRunRow[field] ?? "—"}</dd>
           </div>)}</dl>
         </details>}<RunResultTable rows={runResults} t={t} /></Panel>}</section>}
-      {tab === "compare" && <section className="mt-5 space-y-4"><Panel title={t("evalLab.compareRuns")} icon={BarChart3}><div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><select className="field" value={baselineRun} onChange={(e) => setBaselineRun(e.target.value)}><option value="">{t("evalLab.baselineRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.id} · {run.status}</option>)}</select><select className="field" value={candidateRun} onChange={(e) => setCandidateRun(e.target.value)}><option value="">{t("evalLab.candidateRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.id} · {run.status}</option>)}</select><button disabled={busy || !baselineRun || !candidateRun} onClick={() => void runCompare()} className="button-primary">{t("evalLab.compare")}</button></div>{comparison && <><ComparisonView comparison={comparison} t={t} /><div className="mt-4 flex gap-2"><button className="button-primary" disabled={busy || comparison.status === "inconclusive"} onClick={() => saveUpgradeReview("approved")}>{t("evalLab.approveUpgrade")}</button><button className="button-secondary" disabled={busy} onClick={() => saveUpgradeReview("rejected")}>{t("evalLab.rejectUpgrade")}</button></div></>}</Panel><Panel title={t("evalLab.baselineRuns")} icon={ShieldCheck}>
+      {tab === "compare" && <section className="mt-5 space-y-4"><Panel title={t("evalLab.compareRuns")} icon={BarChart3}><div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><select className="field" value={baselineRun} onChange={(e) => selectCompareRun("baseline", e.target.value)}><option value="">{t("evalLab.baselineRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.id} · {run.status}</option>)}</select><select className="field" value={candidateRun} onChange={(e) => selectCompareRun("candidate", e.target.value)}><option value="">{t("evalLab.candidateRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.id} · {run.status}</option>)}</select><button disabled={busy || compareBusy || !baselineRun || !candidateRun} onClick={() => void runCompare()} className="button-primary">{t("evalLab.compare")}</button></div>{comparison && comparison.baselineRunId === baselineRun && comparison.candidateRunId === candidateRun && <><ComparisonView comparison={comparison.result} t={t} /><div className="mt-4 flex gap-2"><button className="button-primary" disabled={busy || compareBusy || comparison.result.status === "inconclusive"} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "approved")}>{t("evalLab.approveUpgrade")}</button><button className="button-secondary" disabled={busy || compareBusy} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "rejected")}>{t("evalLab.rejectUpgrade")}</button></div></>}</Panel><Panel title={t("evalLab.baselineRuns")} icon={ShieldCheck}>
         <div className="mb-3 flex flex-wrap gap-2"><select className="field" value={selectedGoldenFingerprint ?? ""} onChange={(e) => setBaselineFingerprint(e.target.value)}><option value="">{t("evalLab.select")}</option>{goldenSeries.map(([id, model]) => <option key={id} value={id}>{model} · {id.slice(0, 10)}</option>)}</select><button className="button-secondary" disabled={busy || !selectedGoldenFingerprint} onClick={() => activateBaseline()}>{t("evalLab.activateBaseline")}</button></div>
         {goldenSignals.length > 0 && <div className="h-56 w-full"><ResponsiveContainer width="100%" height="100%"><LineChart data={goldenSignals}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="local_date" /><YAxis domain={[0, 1]} tickFormatter={pct} /><Tooltip /><Line type="monotone" dataKey="pass_rate" name={t("evalLab.goldenPassRate")} stroke="#2563eb" connectNulls={false} /></LineChart></ResponsiveContainer></div>}
         <ul className="space-y-2">{baselines.map((baseline) => <li key={baseline.id} className="text-sm"><code title={baseline.comparison_fingerprint}>{baseline.comparison_fingerprint.slice(0, 12)}</code> · {baseline.status} · {baseline.source_run_count} · {baseline.reason}</li>)}</ul>

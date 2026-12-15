@@ -377,11 +377,11 @@ func (s Store) Queue(ctx context.Context, user string, in RunInput, day string) 
 			if configHash != config.ApprovalHash && !in.EstimateOnly {
 				return nil, fmt.Errorf("%w: approve updated evaluation configuration before execution", ErrConflict)
 			}
-			for i := range p.Cases {
-				// Identical content published in a later version starts a new baseline series.
-				p.Cases[i].ComparisonFingerprint = hash([]string{p.Cases[i].ComparisonFingerprint, in.DatasetVersionID, caseSetHash})
-			}
 			root := p.Cases[0]
+			// Keep each result manifest's comparison fingerprint tied to the exact
+			// per-case request. The run-level fingerprint identifies the baseline
+			// series, including the published version and selected subset.
+			root.ComparisonFingerprint = hash([]string{p.Manifest.ComparisonFingerprint, in.DatasetVersionID, caseSetHash})
 			root.RequestHash = p.Manifest.RequestHash
 			root.SemanticInputHash = ""
 			root.EstimatedCostUSD, root.CostEstimateKnown = p.Manifest.EstimatedCostUSD, p.Manifest.CostEstimateKnown

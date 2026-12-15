@@ -1,12 +1,14 @@
 "use client";
 
 import type { RefObject, FormEvent } from "react";
+import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { Brain } from "lucide-react";
 import type { ModelOption } from "@/components/settings/model-select";
 import ModelSelect from "@/components/settings/model-select";
 import ProviderModelUpdatesPanel from "@/components/settings/provider-model-updates-panel";
 import { SectionCard } from "@/components/ui/section-card";
-import type { ProviderModelChangeEvent } from "@/lib/api";
+import { api, type ProviderModelChangeEvent } from "@/lib/api";
 
 type Translate = (key: string, fallback?: string) => string;
 
@@ -98,6 +100,7 @@ export default function ModelsSettingsSection({
   unavailableWarnings: UnavailableWarning[];
 }) {
   const { onSubmit, saving } = form;
+  const evalLab = useQuery({ queryKey: ["eval-lab-capabilities"], queryFn: api.getEvalLabCapabilities, staleTime: 60_000 });
   const { summary, digest, validation, other, preprocess } = models;
   const { onChangeModel, onChangeRate, onOpenModelGuide, onDismissProviderModelUpdates, onRestoreProviderModelUpdates } = actions;
   const { llmExtrasOpen, llmExtrasRef, providerModelUpdates, visibleProviderModelUpdates } = extras;
@@ -177,6 +180,7 @@ export default function ModelsSettingsSection({
 
             <section className="rounded-[18px] border border-[var(--color-editorial-line)] bg-[var(--color-editorial-panel-strong)] p-4">
               <h4 className="text-sm font-semibold text-[var(--color-editorial-ink)]">{t("settings.group.validation")}</h4>
+              {evalLab.data?.can_manage_eval_lab && <Link href="/eval-lab?tab=compare" className="mt-2 inline-block text-sm underline">{t("evalLab.qualityReviewLink")}</Link>}
               <div className="mt-3 grid gap-4 md:grid-cols-2">
                 <ModelSelect label={t("settings.model.factsCheck")} value={validation.factsCheck.value} onChange={(value) => onChangeModel("factsCheck", value)} options={validation.factsCheck.options} labels={labels} variant="modal" />
                 <ModelSelect label={t("settings.model.factsCheckFallback")} value={validation.factsCheckFallback.value} onChange={(value) => onChangeModel("factsCheckFallback", value)} options={validation.factsCheckFallback.options} labels={labels} variant="modal" />

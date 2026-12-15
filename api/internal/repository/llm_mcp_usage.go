@@ -15,15 +15,16 @@ var ErrMCPUsageTooManyRows = errors.New("MCP usage report exceeds 500 rows")
 // MCPUsageQuery defines a report range and optional grouping dimensions.
 // Since and Until are UTC instants, and Until is exclusive.
 type MCPUsageQuery struct {
-	Granularity  string
-	Timezone     string
-	Since        time.Time
-	Until        time.Time
-	Provider     string
-	Model        string
-	Purpose      string
-	ArticleScope string
-	GroupBy      []string
+	Granularity    string
+	Timezone       string
+	Since          time.Time
+	Until          time.Time
+	Provider       string
+	Model          string
+	Purpose        string
+	ArticleScope   string
+	ExecutionScope string
+	GroupBy        []string
 }
 
 // MCPUsageRow contains one time bucket and pricing-source group.
@@ -117,11 +118,12 @@ func (r *LLMUsageLogRepo) QueryMCPUsageTokenTiers(ctx context.Context, userID st
 			  AND ($5 = '' OR l.model = $5)
 			  AND ($6 = '' OR l.purpose = $6)
 			  AND ($7 = '' OR ($7 = 'linked' AND l.item_id IS NOT NULL) OR ($7 = 'unlinked' AND l.item_id IS NULL))
+			  AND ($9 = '' OR l.execution_scope = $9)
 		)
 		SELECT %s FROM classified l
 		GROUP BY 1
 		ORDER BY bucket ASC`, tierExpression, selectSQL)
-	rows, err := r.db.Query(ctx, sql, userID, query.Since, query.Until, query.Provider, query.Model, query.Purpose, query.ArticleScope, threshold)
+	rows, err := r.db.Query(ctx, sql, userID, query.Since, query.Until, query.Provider, query.Model, query.Purpose, query.ArticleScope, threshold, query.ExecutionScope)
 	if err != nil {
 		return MCPUsageTokenTiers{}, err
 	}
@@ -186,7 +188,7 @@ func (r *LLMUsageLogRepo) QueryMCPUsageComparison(ctx context.Context, userID st
 	if !validMCPUsageRange(current) || !validMCPUsageRange(baseline) {
 		return nil, nil, fmt.Errorf("MCP usage comparison requires valid ranges")
 	}
-	if current.Provider != baseline.Provider || current.Model != baseline.Model || current.Purpose != baseline.Purpose || current.ArticleScope != baseline.ArticleScope {
+	if current.Provider != baseline.Provider || current.Model != baseline.Model || current.Purpose != baseline.Purpose || current.ArticleScope != baseline.ArticleScope || current.ExecutionScope != baseline.ExecutionScope {
 		return nil, nil, fmt.Errorf("MCP usage comparison requires matching filters")
 	}
 	if !validMCPArticleScope(current.ArticleScope) {
@@ -212,8 +214,8 @@ func (r *LLMUsageLogRepo) QueryMCPUsageComparison(ctx context.Context, userID st
 	}
 	groupOrdinals = append(groupOrdinals, fmt.Sprint(len(groupOrdinals)+2))
 	groupExpr := strings.Join(groupOrdinals, ", ")
-	currentFilters := mcpUsageFilters(1)
-	baselineFilters := mcpUsageFilters(9)
+	currentFilters := mcpUsageFilters(1) + " AND ($17 = '' OR l.execution_scope = $17)"
+	baselineFilters := mcpUsageFilters(9) + " AND ($17 = '' OR l.execution_scope = $17)"
 	currentSelect := mcpUsageSelect(currentBucket, selectGroups)
 	baselineSelect := mcpUsageSelect(baselineBucket, selectGroups)
 	sql := fmt.Sprintf(`
@@ -229,7 +231,7 @@ func (r *LLMUsageLogRepo) QueryMCPUsageComparison(ctx context.Context, userID st
 		LIMIT %d`, currentSelect, currentFilters, groupExpr, baselineSelect, baselineFilters, groupExpr, strings.Join(mcpUsageOrderDimensions(currentGroups), ", "), 2*(mcpUsageMaxRows+1))
 	rows, err := r.db.Query(ctx, sql,
 		userID, current.Since, current.Until, current.Provider, current.Model, current.Purpose, current.Timezone, current.ArticleScope,
-		userID, baseline.Since, baseline.Until, baseline.Provider, baseline.Model, baseline.Purpose, baseline.Timezone, baseline.ArticleScope)
+		userID, baseline.Since, baseline.Until, baseline.Provider, baseline.Model, baseline.Purpose, baseline.Timezone, baseline.ArticleScope, current.ExecutionScope)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -275,10 +277,11 @@ func (r *LLMUsageLogRepo) queryMCPUsage(ctx context.Context, userID string, quer
 		  AND ($5 = '' OR l.model = $5)
 		  AND ($6 = '' OR l.purpose = $6)
 		  AND ($8 = '' OR ($8 = 'linked' AND l.item_id IS NOT NULL) OR ($8 = 'unlinked' AND l.item_id IS NULL))
+		  AND ($9 = '' OR l.execution_scope = $9)
 		GROUP BY 1, %s
 		ORDER BY bucket ASC, estimated_cost_usd DESC, %s
 		LIMIT %d`, mcpUsageSelect(bucket, selectGroups), strings.Join(groupOrdinals, ", "), strings.Join(mcpUsageOrderDimensions(groupBy), ", "), mcpUsageMaxRows+1)
-	rows, err := r.db.Query(ctx, sql, userID, query.Since, query.Until, query.Provider, query.Model, query.Purpose, query.Timezone, query.ArticleScope)
+	rows, err := r.db.Query(ctx, sql, userID, query.Since, query.Until, query.Provider, query.Model, query.Purpose, query.Timezone, query.ArticleScope, query.ExecutionScope)
 	if err != nil {
 		return nil, err
 	}
@@ -333,6 +336,7 @@ func (r *LLMUsageLogRepo) QueryMCPUsageOverview(ctx context.Context, userID stri
 		           AND ($5 = '' OR history.model = $5)
 		           AND ($6 = '' OR history.purpose = $6)
 		           AND ($7 = '' OR ($7 = 'linked' AND history.item_id IS NOT NULL) OR ($7 = 'unlinked' AND history.item_id IS NULL))
+		           AND ($8 = '' OR history.execution_scope = $8)
 		         ORDER BY history.created_at ASC
 		         LIMIT 1
 		       ) AS earliest_usage_at
@@ -341,12 +345,13 @@ func (r *LLMUsageLogRepo) QueryMCPUsageOverview(ctx context.Context, userID stri
 		  AND ($4 = '' OR l.provider = $4)
 		  AND ($5 = '' OR l.model = $5)
 		  AND ($6 = '' OR l.purpose = $6)
-		  AND ($7 = '' OR ($7 = 'linked' AND l.item_id IS NOT NULL) OR ($7 = 'unlinked' AND l.item_id IS NULL))`, selectSQL)
+		  AND ($7 = '' OR ($7 = 'linked' AND l.item_id IS NOT NULL) OR ($7 = 'unlinked' AND l.item_id IS NULL))
+		  AND ($8 = '' OR l.execution_scope = $8)`, selectSQL)
 	var overview MCPUsageOverview
 	row := &overview.Totals
 	scanTargets := append([]any{&row.Bucket}, mcpUsageScanTargets(row, nil)...)
 	scanTargets = append(scanTargets, &overview.ProviderCount, &overview.ModelCount, &overview.PricingSourceCount, &overview.EarliestUsageAt)
-	err := r.db.QueryRow(ctx, sql, userID, query.Since, query.Until, query.Provider, query.Model, query.Purpose, query.ArticleScope).Scan(scanTargets...)
+	err := r.db.QueryRow(ctx, sql, userID, query.Since, query.Until, query.Provider, query.Model, query.Purpose, query.ArticleScope, query.ExecutionScope).Scan(scanTargets...)
 	if err != nil {
 		return MCPUsageOverview{}, err
 	}
@@ -383,7 +388,7 @@ func mcpUsageSelect(bucket string, groupSelect []string) string {
 		COALESCE(SUM(l.openrouter_cost_usd), 0)::double precision AS openrouter_cost_usd,
 		COALESCE(SUM(ROUND(l.openrouter_cost_usd::numeric * 1000000000)), 0)::bigint AS openrouter_cost_nano_usd,
 		COUNT(l.openrouter_cost_usd)::bigint AS openrouter_priced_calls,
-		COUNT(*) FILTER (WHERE l.estimated_cost_usd < 0)::bigint AS unpriced_calls`,
+		COUNT(*) FILTER (WHERE l.estimated_cost_usd < 0 OR (l.execution_scope = 'evaluation_lab' AND l.pricing_source = 'unknown'))::bigint AS unpriced_calls`,
 		bucket, groupColumns,
 		mcpTokensMeasured(),
 		mcpTokenNormalizationSupported(),

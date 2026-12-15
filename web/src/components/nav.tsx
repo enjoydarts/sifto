@@ -61,6 +61,7 @@ const secondaryLinks = [
   { href: "/aivis-models", labelKey: "nav.aivisModels", icon: Link2 },
   { href: "/fish-models", labelKey: "nav.fishModels", icon: Link2 },
   { href: "/prompt-admin", labelKey: "nav.promptAdmin", icon: SettingsIcon },
+  { href: "/eval-lab", labelKey: "nav.evalLab", icon: CheckCheck },
   { href: "/settings", labelKey: "nav.settings", icon: SettingsIcon },
   { href: "/debug/digests", labelKey: "nav.debug", icon: Bug },
 ];
@@ -106,8 +107,19 @@ function NavShell({ displayName, hasSignedInUser, onSignOut }: SharedNavProps) {
     staleTime: 60_000,
   });
   const canManagePrompts = Boolean(promptCapabilities.data?.can_manage_prompts);
+  const evalLabCapabilities = useQuery({
+    queryKey: ["eval-lab-capabilities"],
+    queryFn: api.getEvalLabCapabilities,
+    enabled: menuOpen || moreOpen,
+    staleTime: 60_000,
+  });
+  const canManageEvalLab = Boolean(evalLabCapabilities.data?.can_manage_eval_lab);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
-  const visibleSecondaryLinks = secondaryLinks.filter((link) => (link.href === "/prompt-admin" ? canManagePrompts : true));
+  const visibleSecondaryLinks = secondaryLinks.filter((link) => {
+    if (link.href === "/prompt-admin") return canManagePrompts;
+    if (link.href === "/eval-lab") return canManageEvalLab;
+    return true;
+  });
   const moreStandaloneLinks = visibleSecondaryLinks.filter((link) => ["/settings", "/debug/digests"].includes(link.href));
   const moreSubmenuGroups = [
     {
@@ -123,7 +135,7 @@ function NavShell({ displayName, hasSignedInUser, onSignOut }: SharedNavProps) {
     {
       labelKey: "nav.group.llm",
       items: visibleSecondaryLinks.filter((link) =>
-        ["/llm-usage", "/llm-analysis", "/provider-model-snapshots", "/poe-models", "/openrouter-models", "/deepinfra-models", "/featherless-models", "/aivis-models", "/fish-models", "/prompt-admin"].includes(link.href),
+        ["/llm-usage", "/llm-analysis", "/provider-model-snapshots", "/poe-models", "/openrouter-models", "/deepinfra-models", "/featherless-models", "/aivis-models", "/fish-models", "/prompt-admin", "/eval-lab"].includes(link.href),
       ),
     },
   ];

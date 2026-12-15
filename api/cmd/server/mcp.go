@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/enjoydarts/sifto/api/internal/evaluationlab"
 	"github.com/enjoydarts/sifto/api/internal/handler"
 	"github.com/enjoydarts/sifto/api/internal/middleware"
 	"github.com/enjoydarts/sifto/api/internal/repository"
@@ -44,7 +45,12 @@ func registerMCPRoutes(ctx context.Context, r chi.Router, deps *appDeps, rateLim
 	identityRepo := repository.NewUserIdentityRepo(readPool)
 	verifier := service.NewClerkOAuthTokenVerifier(issuer)
 	r.Get("/.well-known/oauth-protected-resource/mcp", middleware.MCPProtectedResourceMetadataHandler(resource, issuer))
-	endpoint := handler.NewLLMSpendMCPHandler(repository.NewLLMUsageLogRepo(readPool))
+	endpoint := handler.NewLLMSpendMCPHandler(repository.NewLLMUsageLogRepo(readPool), handler.EvalLabMCPDependencies{
+		Store:      evaluationlab.Store{DB: readPool},
+		Production: repository.NewEvaluationLabProductionRepo(readPool),
+		Users:      repository.NewUserRepo(readPool),
+		Auth:       service.NewPromptAdminAuthServiceFromEnv(),
+	})
 	r.With(middleware.MCPAuthMiddleware(identityRepo, verifier, resource), rateLimiter.Middleware, chimiddleware.Timeout(15*time.Second)).Handle("/mcp", http.MaxBytesHandler(endpoint, 64<<10))
 	return readPool.Close
 }

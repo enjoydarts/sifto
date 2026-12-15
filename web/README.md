@@ -1,37 +1,27 @@
-## Web App
+# Sifto Web
 
-Sifto のフロントエンドです。Next.js App Router を使い、収集、選別、読書、保存、復習までをつなぐ UI を提供します。
+[日本語](#日本語)
 
-主な画面:
+The frontend uses the Next.js App Router. Follow [Getting started](../docs/en/getting-started.md) to start the development stack.
 
-- Briefing / Today Queue
-- Items / Inline Reader / Related
-- Triage
-- Favorites / Notes / Highlights / Insights
-- Sources / Source optimization
-- Ask
-- Reviews / Weekly review
-- Settings / Notification priority / Reading goals
-- LLM Usage / Value metrics
+From the repository root, run lint and verify a production build after changing the UI.
 
-## Development
-
-基本の実行と検証はリポジトリルートの `Makefile` / `docker compose` を使います。
-
-```bash
-make up
+```sh
 make web-lint
 make web-build
 ```
 
-Web コンテナ内で開発サーバーを直接起動する場合:
+Update both the [English](src/i18n/dictionaries/en.ts) and [Japanese](src/i18n/dictionaries/ja.ts) dictionaries when changing user-facing text.
 
-```bash
-docker compose exec -T web npm run dev
+## 日本語
+
+フロントエンドは Next.js App Router を使用しています。[導入ガイド](../docs/ja/getting-started.md)に沿って開発環境を起動してください。
+
+UI を変更したら、リポジトリのルートで lint と本番用ビルドを確認します。
+
+```sh
+make web-lint
+make web-build
 ```
 
-## Notes
-
-- App Router 構成です。
-- 文言追加時は `src/i18n/dictionaries/ja.ts` と `src/i18n/dictionaries/en.ts` を両方更新します。
-- 画面変更後は最低でも `make web-build` を通します。
+画面に表示する文言を変更したら、[日本語](src/i18n/dictionaries/ja.ts)と[英語](src/i18n/dictionaries/en.ts)の辞書を両方更新します。

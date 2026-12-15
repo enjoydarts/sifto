@@ -59,6 +59,17 @@ export default function EvalLabPage() {
   const [busy, setBusy] = useState(false);
   const [compareBusy, setCompareBusy] = useState(false);
   const selectedItem = items.find((item) => item.id === itemId) ?? null;
+  const scheduleHasEligibleTargets = schedule.target_version_ids.length > 0
+    && schedule.target_version_ids.every((id) => targets.some((target) => target.id === id && target.enabled && Boolean(target.approved_at)));
+  const { case_limit: caseLimit = 0, call_limit: callLimit = 0, group_cost_limit: groupBudget = 0, daily_cost_limit: dailyBudget = 0 } = schedule;
+  const scheduleLimitsValid = Number.isInteger(caseLimit) && caseLimit >= 1 && caseLimit <= 2000
+    && Number.isInteger(callLimit) && callLimit >= 1 && callLimit <= 5000
+    && Number.isFinite(groupBudget) && groupBudget > 0 && groupBudget <= 1000
+    && Number.isFinite(dailyBudget) && dailyBudget > 0 && dailyBudget <= 1000
+    && groupBudget <= dailyBudget;
+  const scheduleMissingSelection = !schedule.dataset_version_id || !scheduleHasEligibleTargets;
+  const scheduleTooManyTargets = schedule.target_version_ids.length > 8;
+  const scheduleInvalid = !scheduleLimitsValid || scheduleTooManyTargets || (schedule.enabled && scheduleMissingSelection);
 
   const reviewedItem = selectedItem ? { ...selectedItem, ...itemEdits[selectedItem.id] } : null;
   const editItem = (changes: Partial<EvalItem>) => {
@@ -276,12 +287,15 @@ export default function EvalLabPage() {
             <label className="text-sm">{t("evalLab.timezone")}<input className="mt-1 w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-700" value={schedule.timezone} readOnly /></label>
             <label className="text-sm">{t("evalLab.datasetVersion")}<select className="mt-1 w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-700" value={schedule.dataset_version_id ?? ""} onChange={(e) => setSchedule({ ...schedule, dataset_version_id: e.target.value || undefined })}><option value="">{t("evalLab.select")}</option>{versions.filter((v) => v.status === "published").map((v) => <option key={v.id} value={v.id}>{v.version} · {v.item_count}</option>)}</select></label>
             <label className="text-sm md:col-span-2">{t("evalLab.targets")}<select multiple className="mt-1 h-24 w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-700" value={schedule.target_version_ids} onChange={(e) => setSchedule({ ...schedule, target_version_ids: Array.from(e.target.selectedOptions, (option) => option.value) })}>{targets.map((target) => <option key={target.id} value={target.id} disabled={!target.enabled || !target.approved_at}>{target.name} · {target.provider}/{target.model_id}{!target.approved_at ? ` · ${t("evalLab.notApproved")}` : ""}</option>)}</select><span className="mt-1 block text-xs text-slate-500">{t("evalLab.targetApprovalHelp")}</span></label>
-            <NumberField label={t("evalLab.caseLimit")} value={schedule.case_limit} onChange={(value) => setSchedule({ ...schedule, case_limit: value })} />
-            <NumberField label={t("evalLab.callLimit")} value={schedule.call_limit} onChange={(value) => setSchedule({ ...schedule, call_limit: value })} />
+            <NumberField label={t("evalLab.caseLimit")} value={schedule.case_limit} min={1} max={2000} step={1} onChange={(value) => setSchedule({ ...schedule, case_limit: value })} />
+            <NumberField label={t("evalLab.callLimit")} value={schedule.call_limit} min={1} max={5000} step={1} onChange={(value) => setSchedule({ ...schedule, call_limit: value })} />
             <NumberField label={t("evalLab.groupBudget")} value={schedule.group_cost_limit} onChange={(value) => setSchedule({ ...schedule, group_cost_limit: value })} />
             <NumberField label={t("evalLab.dailyBudget")} value={schedule.daily_cost_limit} onChange={(value) => setSchedule({ ...schedule, daily_cost_limit: value })} />
           </div>
-          <div className="mt-4 flex flex-wrap gap-2"><button disabled={busy} onClick={() => void act(() => api.updateEvalSchedule(schedule), "evalLab.saved")} className="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50 dark:bg-white dark:text-slate-900">{t("evalLab.saveSchedule")}</button><button disabled={busy || !schedule.dataset_version_id || !schedule.target_version_ids.length} onClick={() => void startRun()} className="inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm disabled:opacity-50"><Play size={15} />{t("evalLab.runNow")}</button>
+          {schedule.enabled && scheduleMissingSelection && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" role="status">{t("evalLab.scheduleNeedsConfig")}</p>}
+          {scheduleTooManyTargets && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" role="status">{t("evalLab.scheduleTooManyTargets")}</p>}
+          {!scheduleLimitsValid && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" role="status">{t("evalLab.scheduleInvalidLimits")}</p>}
+          <div className="mt-4 flex flex-wrap gap-2"><button disabled={busy || scheduleInvalid} onClick={() => void act(() => api.updateEvalSchedule(schedule), "evalLab.saved")} className="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50 dark:bg-white dark:text-slate-900">{t("evalLab.saveSchedule")}</button><button disabled={busy || !schedule.dataset_version_id || !schedule.target_version_ids.length} onClick={() => void startRun()} className="inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm disabled:opacity-50"><Play size={15} />{t("evalLab.runNow")}</button>
             <select className="rounded-lg border px-2 text-sm" aria-label={t("evalLab.col.mode")} value={manualMode} onChange={(e) => setManualMode(e.target.value)}>
               <option value="candidate_compare">{t("evalLab.candidateRun")}</option><option value="current_config">{t("evalLab.currentConfig")}</option>
             </select><span className="self-center text-xs text-slate-500">{t("evalLab.scheduledDisabledNotice")}</span></div>
@@ -363,7 +377,7 @@ export default function EvalLabPage() {
 function Metric({ icon: Icon, label, value, note }: { icon: typeof BarChart3; label: string; value: string; note: string }) { return <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900"><div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-slate-500"><Icon size={15} />{label}</div><div className="mt-2 text-2xl font-semibold">{value}</div><div className="mt-1 truncate text-xs text-slate-500">{note}</div></div>; }
 function Panel({ title, icon: Icon, children }: { title: string; icon: typeof BarChart3; children: React.ReactNode }) { return <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5"><h2 className="mb-4 flex items-center gap-2 text-base font-semibold"><Icon size={17} className="text-slate-500" />{title}</h2>{children}</section>; }
 function Empty({ text }: { text: string }) { return <div className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500 dark:border-slate-700">{text}</div>; }
-function NumberField({ label, value, onChange }: { label: string; value?: number; onChange: (value: number) => void }) { return <label className="text-sm">{label}<input type="number" min="0" step="any" className="mt-1 w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-700" value={value ?? ""} onChange={(e) => onChange(Number(e.target.value))} /></label>; }
+function NumberField({ label, value, min = 0, max, step = "any", onChange }: { label: string; value?: number; min?: number; max?: number; step?: number | "any"; onChange: (value: number) => void }) { return <label className="text-sm">{label}<input type="number" min={min} max={max} step={step} className="mt-1 w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-700" value={value ?? ""} onChange={(e) => onChange(Number(e.target.value))} /></label>; }
 function TextBlock({ label, value }: { label: string; value: string }) { return <div><div className="mb-1 text-xs font-medium text-slate-500">{label}</div><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800">{value || "—"}</pre></div>; }
 function SnapshotField({ label, value, readonly, onChange }: { label: string; value: string; readonly: boolean; onChange: (value: string) => void }) {
   if (readonly) return <TextBlock label={label} value={value} />;

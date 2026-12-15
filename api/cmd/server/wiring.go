@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/enjoydarts/sifto/api/internal/evaluationlab"
 	"github.com/enjoydarts/sifto/api/internal/handler"
 	inngestfn "github.com/enjoydarts/sifto/api/internal/inngest"
 	"github.com/enjoydarts/sifto/api/internal/repository"
@@ -688,4 +689,11 @@ func preloadDynamicModels(ctx context.Context, d *appDeps) {
 	} else {
 		service.SetDynamicChatModelsForProvider("deepinfra", service.DeepInfraSnapshotsToCatalogModels(latestModels))
 	}
+}
+
+func buildEvaluationLabModule(d *appDeps) appModule {
+	return appModule{registerAPI: func(r chi.Router) {
+		handler.RegisterEvalLabRoutes(r, evaluationlab.Store{DB: d.db}, repository.NewEvaluationLabProductionRepo(d.db),
+			d.userRepo, service.NewPromptAdminAuthServiceFromEnv())
+	}}
 }

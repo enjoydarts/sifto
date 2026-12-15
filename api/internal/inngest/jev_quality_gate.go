@@ -2,6 +2,9 @@ package inngest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -34,6 +37,9 @@ type jevPrecheckConfig struct {
 	ItemID    *string
 	TriggerID *string
 	Critical  []string
+	Title     string
+	Facts     []string
+	Candidate string
 	Evaluate  func(context.Context, string) (*service.JevEvaluation, error)
 	Timeout   time.Duration
 }
@@ -65,6 +71,7 @@ func executeFaithfulnessQualityGate(ctx context.Context, deps processItemDeps, d
 		StepName: jevStepName("check-summary-faithfulness", deps.jevCatalog.GatePolicy.Version, attempt), Kind: "faithfulness", Purpose: "faithfulness_check_precheck",
 		Attempt: attempt, UserID: userID, SourceID: &data.SourceID, ItemID: &itemID,
 		Critical: []string{"facts_support", "contradiction_free"},
+		Title:    ptrStringValue(title), Facts: facts, Candidate: summary,
 		Evaluate: func(callCtx context.Context, key string) (*service.JevEvaluation, error) {
 			return deps.jev.EvaluateFaithfulness(callCtx, key, ptrStringValue(title), facts, summary)
 		},
@@ -190,9 +197,19 @@ func persistJevPrecheck(ctx context.Context, deps processItemDeps, config jevPre
 		ItemID: ptrStringValue(config.ItemID), Kind: config.Kind, AttemptIndex: config.Attempt, Provider: config.Provider,
 		RequestedModel: config.Catalog.DefaultModel, Model: config.Catalog.DefaultModel,
 		Dimensions: map[string]service.JevDimension{}, Signals: map[string]service.JevSignal{}, SignalThresholds: policy.SignalThresholds,
-		QualityThreshold: policy.AggregateThreshold, ConfidenceThreshold: policy.MinimumConfidence,
+		DimensionThresholds: jevDimensionThresholds(config, result.Evaluation),
+		QualityThreshold:    policy.AggregateThreshold, ConfidenceThreshold: policy.MinimumConfidence,
 		GatePolicyVersion: policy.Version, Decision: string(result.Gate.Decision),
 		CurrentTriggerID: config.TriggerID,
+	}
+	if manifest, ok := productionFaithfulnessManifest(config, result.Evaluation); ok {
+		input.PromptHash = manifest.PromptHash
+		input.RubricHash = manifest.RubricHash
+		input.FormatHash = manifest.FormatHash
+		input.DecisionRulesHash = manifest.DecisionRulesHash
+		input.ExecutionConfigHash = manifest.ExecutionConfigHash
+		input.RequestHash = manifest.RequestHash
+		input.ComparisonFingerprint = manifest.ComparisonFingerprint
 	}
 	if result.EscalationReason != "" {
 		input.EscalationReason = &result.EscalationReason
@@ -215,4 +232,43 @@ func persistJevPrecheck(ctx context.Context, deps processItemDeps, config jevPre
 		bumpProcessItemDetailCacheVersion(ctx, deps.cache, input.ItemID)
 	}
 	return nil
+}
+
+func jevDimensionThresholds(config jevPrecheckConfig, evaluation *service.JevEvaluation) map[string]float64 {
+	thresholds := make(map[string]float64)
+	if evaluation == nil {
+		return thresholds
+	}
+	for _, name := range config.Critical {
+		thresholds[name] = config.Catalog.GatePolicy.CriticalDimensionScore
+	}
+	for name := range evaluation.Dimensions {
+		if _, critical := thresholds[name]; !critical {
+			thresholds[name] = config.Catalog.GatePolicy.MinimumDimensionScore
+		}
+	}
+	return thresholds
+}
+
+func productionFaithfulnessManifest(config jevPrecheckConfig, evaluation *service.JevEvaluation) (service.EvalLabManifest, bool) {
+	if config.Kind != "faithfulness" || evaluation == nil {
+		return service.EvalLabManifest{}, false
+	}
+	planned, err := service.PlanEvalLabFaithfulness(config.Catalog, service.EvalLabTarget{Provider: config.Provider, RequestedModel: evaluation.RequestedModel}, []service.EvalLabFaithfulnessCase{{CaseKey: "production-evaluation", Title: config.Title, Facts: config.Facts, Summary: config.Candidate}})
+	if err != nil || len(planned.Cases) == 0 {
+		return service.EvalLabManifest{}, false
+	}
+	manifest := planned.Cases[0]
+	parts := struct{ Provider, RequestedModel, ReturnedModel, PromptHash, RubricHash, FormatHash, DecisionRulesHash, ExecutionConfigHash string }{
+		Provider: manifest.Provider, RequestedModel: manifest.RequestedModel, ReturnedModel: evaluation.Model,
+		PromptHash: manifest.PromptHash, RubricHash: manifest.RubricHash, FormatHash: manifest.FormatHash,
+		DecisionRulesHash: manifest.DecisionRulesHash, ExecutionConfigHash: manifest.ExecutionConfigHash,
+	}
+	encoded, err := json.Marshal(parts)
+	if err != nil {
+		return service.EvalLabManifest{}, false
+	}
+	digest := sha256.Sum256(encoded)
+	manifest.ComparisonFingerprint = hex.EncodeToString(digest[:])
+	return manifest, true
 }

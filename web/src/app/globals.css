@@ -211,3 +211,16 @@ body {
     filter: blur(0.6px);
   }
 }
+
+.field {
+  @apply mt-1 w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-700;
+}
+.button-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-slate-900;
+}
+.button-secondary {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700;
+}
+.chip {
+  @apply rounded-full bg-slate-100 px-2 py-1 text-xs dark:bg-slate-800;
+}

@@ -21,12 +21,13 @@ type llmSpendUsageReader interface {
 }
 
 type llmSpendFilters struct {
-	Timezone  string   `json:"timezone,omitempty" jsonschema:"IANA time zone such as Asia/Tokyo or America/New_York. Defaults to Asia/Tokyo."`
-	Provider  string   `json:"provider,omitempty" jsonschema:"Optional exact provider filter."`
-	Model     string   `json:"model,omitempty" jsonschema:"Optional exact recorded model filter."`
-	Purpose   string   `json:"purpose,omitempty" jsonschema:"Optional exact Sifto purpose filter."`
-	Operation string   `json:"operation,omitempty" jsonschema:"Alias for purpose. Accepts a recorded Sifto operation key."`
-	GroupBy   []string `json:"group_by,omitempty" jsonschema:"Dimensions: provider, model, purpose (operation). Omit for all three, or use [] for totals across dimensions."`
+	ExecutionScope string   `json:"execution_scope,omitempty" jsonschema:"Optional execution scope: production or evaluation_lab. Omit for total spend."`
+	Timezone       string   `json:"timezone,omitempty" jsonschema:"IANA time zone such as Asia/Tokyo or America/New_York. Defaults to Asia/Tokyo."`
+	Provider       string   `json:"provider,omitempty" jsonschema:"Optional exact provider filter."`
+	Model          string   `json:"model,omitempty" jsonschema:"Optional exact recorded model filter."`
+	Purpose        string   `json:"purpose,omitempty" jsonschema:"Optional exact Sifto purpose filter."`
+	Operation      string   `json:"operation,omitempty" jsonschema:"Alias for purpose. Accepts a recorded Sifto operation key."`
+	GroupBy        []string `json:"group_by,omitempty" jsonschema:"Dimensions: provider, model, purpose (operation). Omit for all three, or use [] for totals across dimensions."`
 }
 
 type llmSpendDetailInput struct {
@@ -52,10 +53,11 @@ type llmSpendPeriod struct {
 }
 
 type llmSpendMetadata struct {
-	Currency string    `json:"currency"`
-	Timezone string    `json:"timezone"`
-	AsOf     time.Time `json:"as_of"`
-	GroupBy  []string  `json:"group_by"`
+	ExecutionScope string    `json:"execution_scope,omitempty"`
+	Currency       string    `json:"currency"`
+	Timezone       string    `json:"timezone"`
+	AsOf           time.Time `json:"as_of"`
+	GroupBy        []string  `json:"group_by"`
 }
 
 type llmSpendMetrics struct {
@@ -120,7 +122,7 @@ type llmSpendCompareResult struct {
 	Rows           []llmSpendComparisonRow `json:"rows"`
 }
 
-func NewLLMSpendMCPHandler(usage llmSpendUsageReader) http.Handler {
+func NewLLMSpendMCPHandler(usage llmSpendUsageReader, evalLab ...EvalLabMCPDependencies) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "sifto-llm-spend", Version: "1.0.0"}, nil)
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	detail := func(ctx context.Context, _ *mcp.CallToolRequest, input llmSpendDetailInput) (*mcp.CallToolResult, llmSpendDetailResult, error) {
@@ -137,11 +139,20 @@ func NewLLMSpendMCPHandler(usage llmSpendUsageReader) http.Handler {
 		return nil, result, err
 	})
 	registerLLMAnalyticsTools(server, usage)
+	var evalLabDeps *EvalLabMCPDependencies
+	if len(evalLab) > 0 && evalLab[0].Store != nil {
+		evalLabDeps = &evalLab[0]
+		registerEvaluationLabMCPTools(server, *evalLabDeps)
+	}
 	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if middleware.GetUserID(r) == "" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
+		}
+		if evalLabDeps != nil {
+			admin := canRunAdminOperation(r, evalLabDeps.Users, evalLabDeps.Auth)
+			r = r.WithContext(context.WithValue(r.Context(), evalLabAdminContextKey{}, admin))
 		}
 		streamable.ServeHTTP(w, r)
 	})
@@ -303,11 +314,15 @@ func llmSpendQuery(now time.Time, start, end, granularity string, filters llmSpe
 		}
 		purpose = operation
 	}
+	scope := strings.TrimSpace(filters.ExecutionScope)
+	if !slices.Contains([]string{"", "production", "evaluation_lab"}, scope) {
+		return repository.MCPUsageQuery{}, llmSpendPeriod{}, errors.New("execution_scope must be production or evaluation_lab")
+	}
 	firstUTC, _ := time.Parse(time.DateOnly, start)
 	lastUTC, _ := time.Parse(time.DateOnly, end)
 	return repository.MCPUsageQuery{
 		Since: since, Until: until, Granularity: granularity, Timezone: timezone, GroupBy: groupBy,
-		Provider: strings.TrimSpace(filters.Provider), Model: strings.TrimSpace(filters.Model), Purpose: purpose,
+		Provider: strings.TrimSpace(filters.Provider), Model: strings.TrimSpace(filters.Model), Purpose: purpose, ExecutionScope: scope,
 	}, llmSpendPeriod{StartDate: start, EndDate: end, Days: int(lastUTC.Sub(firstUTC)/(24*time.Hour)) + 1, Until: until.UTC()}, nil
 }
 
@@ -329,7 +344,7 @@ func defaultLLMSpendBaseline(period llmSpendPeriod) (string, string) {
 }
 
 func newLLMSpendMetadata(now time.Time, query repository.MCPUsageQuery) llmSpendMetadata {
-	return llmSpendMetadata{Currency: "USD", Timezone: query.Timezone, AsOf: now.UTC(), GroupBy: query.GroupBy}
+	return llmSpendMetadata{Currency: "USD", Timezone: query.Timezone, ExecutionScope: query.ExecutionScope, AsOf: now.UTC(), GroupBy: query.GroupBy}
 }
 
 func dimensionsForLLMSpendRow(row repository.MCPUsageRow) llmSpendDimensions {

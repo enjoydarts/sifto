@@ -2,6 +2,9 @@ package inngest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"regexp"
@@ -43,6 +46,7 @@ type processItemDeps struct {
 	notificationRepo   *repository.NotificationPriorityRepo
 	readingGoalRepo    *repository.ReadingGoalRepo
 	qualityRepo        *repository.ItemQualityEvaluationRepo
+	productionEvalRepo *repository.EvaluationLabProductionRepo
 	worker             *service.WorkerClient
 	jev                *service.JevClient
 	jevCatalog         service.JevCatalog
@@ -92,6 +96,94 @@ type processExtractBodyAttemptResult struct {
 
 func processItemStatusIsTerminal(status string) bool {
 	return strings.TrimSpace(status) == "summarized"
+}
+
+func productionRoutingFingerprint(deps processItemDeps, kind string) string {
+	if kind != "faithfulness" {
+		return ""
+	}
+	// Hash the configured gate as a whole. Hashing only the evaluator that
+	// accepted a case would split the denominator by the decision itself.
+	type gateConfiguration struct {
+		Provider      string
+		Model         string
+		RubricHash    string
+		PromptHash    string
+		FormatHash    string
+		PolicyHash    string
+		ExecutionHash string
+	}
+	var gates []gateConfiguration
+	for _, gate := range []struct {
+		provider string
+		catalog  service.JevCatalog
+		client   *service.JevClient
+	}{
+		{provider: "jev", catalog: deps.jevCatalog, client: deps.jev},
+		{provider: "d1", catalog: deps.d1Catalog, client: deps.d1},
+	} {
+		if gate.client == nil {
+			continue
+		}
+		if gate.provider == "d1" {
+			gate.catalog.GatePolicy.Version = d1GatePolicyVersion
+		}
+		input := service.EvalLabFaithfulnessCase{CaseKey: "routing-configuration", Facts: []string{"Configuration snapshot."}, Summary: "Configuration snapshot."}
+		target := service.EvalLabTarget{Provider: gate.provider, RequestedModel: gate.catalog.DefaultModel, UnknownCostCapUSD: 1}
+		plan, err := service.PlanEvalLabFaithfulness(gate.catalog, target, []service.EvalLabFaithfulnessCase{input})
+		if err != nil || len(plan.Cases) == 0 {
+			return ""
+		}
+		m := plan.Cases[0]
+		gates = append(gates, gateConfiguration{Provider: gate.provider, Model: m.RequestedModel, RubricHash: m.RubricHash,
+			PromptHash: m.PromptHash, FormatHash: m.FormatHash, PolicyHash: m.DecisionRulesHash, ExecutionHash: m.ExecutionConfigHash})
+	}
+	snapshot, err := json.Marshal(struct {
+		RoutingVersion     string
+		Kind               string
+		Evaluators         []gateConfiguration
+		SecondaryFor       []service.JevEscalationReason
+		SecondaryTimeoutMS int64
+	}{
+		RoutingVersion: "jev-then-conditional-d1-v1", Kind: kind, Evaluators: gates, SecondaryTimeoutMS: d1GateTimeout.Milliseconds(),
+		SecondaryFor: []service.JevEscalationReason{service.JevEscalationLowConfidence, service.JevEscalationLowDimensionScore},
+	})
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(snapshot)
+	return hex.EncodeToString(digest[:])
+}
+
+func recordProductionRouteDecision(ctx context.Context, deps processItemDeps, itemID, triggerID, kind string, attempt int, acceptedProvider string) {
+	if deps.productionEvalRepo == nil {
+		return
+	}
+	decision, reason := "review_requested", "precheck_not_accepted"
+	if acceptedProvider != "" {
+		decision, reason = "continue", "precheck_accepted"
+	}
+	if err := deps.productionEvalRepo.RecordRoute(ctx, itemID, triggerID, kind, attempt, decision, reason, acceptedProvider, productionRoutingFingerprint(deps, kind), time.Now().UTC()); err != nil {
+		log.Printf("record production evaluation route item_id=%s type=%s attempt=%d: %v", itemID, kind, attempt, err)
+	}
+}
+
+func markProductionReviewDispatched(ctx context.Context, deps processItemDeps, itemID, triggerID, kind string, attempt int) {
+	if deps.productionEvalRepo == nil {
+		return
+	}
+	if err := deps.productionEvalRepo.MarkReviewDispatched(ctx, itemID, triggerID, kind, attempt, "", time.Now().UTC()); err != nil {
+		log.Printf("record production review dispatch item_id=%s type=%s attempt=%d: %v", itemID, kind, attempt, err)
+	}
+}
+
+func markProductionReviewCompleted(ctx context.Context, deps processItemDeps, itemID, triggerID, kind string, attempt int, status string) {
+	if deps.productionEvalRepo == nil {
+		return
+	}
+	if err := deps.productionEvalRepo.MarkReviewCompleted(ctx, itemID, triggerID, kind, attempt, status, time.Now().UTC()); err != nil {
+		log.Printf("record production review completion item_id=%s type=%s attempt=%d: %v", itemID, kind, attempt, err)
+	}
 }
 
 func shouldRetryExtractBody(attempt int, err error) bool {
@@ -585,9 +677,12 @@ func extractAndPersistFacts(
 		}
 		var factsCheck *service.FactsCheckResponse
 		var shouldRetry bool
-		if provider := executeFactsQualityGate(ctx, deps, data, itemID, userIDPtr, attempt, titleForLLM, content, factsResp.Facts); provider != "" {
+		provider := executeFactsQualityGate(ctx, deps, data, itemID, userIDPtr, attempt, titleForLLM, content, factsResp.Facts)
+		recordProductionRouteDecision(ctx, deps, itemID, data.TriggerID, "facts", attempt, provider)
+		if provider != "" {
 			factsCheck = &service.FactsCheckResponse{Verdict: "pass", ShortComment: qualityGateComment(provider)}
 		} else {
+			markProductionReviewDispatched(ctx, deps, itemID, data.TriggerID, "facts", attempt)
 			factsCheck, shouldRetry, err = executeLLMCheck(ctx, deps, llmCheckConfig[service.FactsCheckResponse]{
 				baseStepName:   "check-facts",
 				purpose:        "facts_check",
@@ -627,7 +722,11 @@ func extractAndPersistFacts(
 			})
 		}
 		if err != nil {
+			markProductionReviewCompleted(ctx, deps, itemID, data.TriggerID, "facts", attempt, "failed")
 			return nil, markProcessItemFailed(ctx, deps.itemRepo, deps.cache, itemID, "facts check", err)
+		}
+		if provider == "" {
+			markProductionReviewCompleted(ctx, deps, itemID, data.TriggerID, "facts", attempt, "completed")
 		}
 
 		finalFactsCheck = factsCheck
@@ -807,9 +906,12 @@ func summarizeAndPersistItem(
 		}
 		var faithfulness *service.SummaryFaithfulnessResponse
 		var shouldRetry bool
-		if provider := executeFaithfulnessQualityGate(ctx, deps, data, itemID, userIDPtr, attempt, titleForLLM, facts, summary.Summary); provider != "" {
+		provider := executeFaithfulnessQualityGate(ctx, deps, data, itemID, userIDPtr, attempt, titleForLLM, facts, summary.Summary)
+		recordProductionRouteDecision(ctx, deps, itemID, data.TriggerID, "faithfulness", attempt, provider)
+		if provider != "" {
 			faithfulness = &service.SummaryFaithfulnessResponse{Verdict: "pass", ShortComment: qualityGateComment(provider)}
 		} else {
+			markProductionReviewDispatched(ctx, deps, itemID, data.TriggerID, "faithfulness", attempt)
 			faithfulness, shouldRetry, err = executeLLMCheck(ctx, deps, llmCheckConfig[service.SummaryFaithfulnessResponse]{
 				baseStepName:   "check-summary-faithfulness",
 				purpose:        "faithfulness_check",
@@ -847,7 +949,11 @@ func summarizeAndPersistItem(
 			})
 		}
 		if err != nil {
+			markProductionReviewCompleted(ctx, deps, itemID, data.TriggerID, "faithfulness", attempt, "failed")
 			return nil, markProcessItemFailed(ctx, deps.itemRepo, deps.cache, itemID, "faithfulness check", err)
+		}
+		if provider == "" {
+			markProductionReviewCompleted(ctx, deps, itemID, data.TriggerID, "faithfulness", attempt, "completed")
 		}
 
 		finalFaithfulness = faithfulness

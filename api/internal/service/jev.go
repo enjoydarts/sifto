@@ -73,12 +73,13 @@ type JevUsage struct {
 }
 
 type JevEvaluation struct {
-	RequestedModel string                  `json:"requested_model"`
-	Model          string                  `json:"model"`
-	Dimensions     map[string]JevDimension `json:"dimensions"`
-	Signals        map[string]JevSignal    `json:"signals"`
-	Usage          JevUsage                `json:"usage"`
-	LatencyMS      int64                   `json:"latency_ms"`
+	RequestedModel    string                  `json:"requested_model"`
+	Model             string                  `json:"model"`
+	ProviderRequestID string                  `json:"provider_request_id,omitempty"`
+	Dimensions        map[string]JevDimension `json:"dimensions"`
+	Signals           map[string]JevSignal    `json:"signals"`
+	Usage             JevUsage                `json:"usage"`
+	LatencyMS         int64                   `json:"latency_ms"`
 }
 
 func EvaluateJevGate(dimensions map[string]JevDimension, signals map[string]JevSignal, critical []string, policy JevGatePolicy) JevGateResult {
@@ -229,9 +230,11 @@ func (c *JevClient) evaluate(ctx context.Context, apiKey string, state any, ques
 		return nil, &JevHTTPError{Provider: c.providerName, StatusCode: resp.StatusCode, RetryAfter: parseJevRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	}
 	var decoded struct {
-		Model   string                     `json:"model"`
-		Answers map[string]json.RawMessage `json:"answers"`
-		Usage   struct {
+		ID        string                     `json:"id"`
+		RequestID string                     `json:"request_id"`
+		Model     string                     `json:"model"`
+		Answers   map[string]json.RawMessage `json:"answers"`
+		Usage     struct {
 			InputTokens  int `json:"input_tokens"`
 			OutputTokens int `json:"output_tokens"`
 		} `json:"usage"`
@@ -285,7 +288,14 @@ func (c *JevClient) evaluate(ctx context.Context, apiKey string, state any, ques
 		return nil, fmt.Errorf("%s pricing not configured for model %s", c.providerName, decoded.Model)
 	}
 	cost := float64(decoded.Usage.InputTokens)*pricing.InputPerMTokUSD/1_000_000 + float64(decoded.Usage.OutputTokens)*pricing.OutputPerMTokUSD/1_000_000
-	return &JevEvaluation{RequestedModel: requestedModel, Model: decoded.Model, Dimensions: dimensions, Signals: signals, Usage: JevUsage{InputTokens: decoded.Usage.InputTokens, OutputTokens: decoded.Usage.OutputTokens, EstimatedCostUSD: cost, PricingSource: pricing.PricingSource}, LatencyMS: time.Since(started).Milliseconds()}, nil
+	requestID := strings.TrimSpace(decoded.ID)
+	if requestID == "" {
+		requestID = strings.TrimSpace(decoded.RequestID)
+	}
+	if requestID == "" {
+		requestID = strings.TrimSpace(resp.Header.Get("X-Request-ID"))
+	}
+	return &JevEvaluation{RequestedModel: requestedModel, Model: decoded.Model, ProviderRequestID: requestID, Dimensions: dimensions, Signals: signals, Usage: JevUsage{InputTokens: decoded.Usage.InputTokens, OutputTokens: decoded.Usage.OutputTokens, EstimatedCostUSD: cost, PricingSource: pricing.PricingSource}, LatencyMS: time.Since(started).Milliseconds()}, nil
 }
 
 func parseJevRetryAfter(value string, now time.Time) time.Duration {

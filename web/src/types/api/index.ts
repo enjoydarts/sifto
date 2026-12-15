@@ -12,3 +12,4 @@ export * from "./reviews";
 export * from "./reading-goals";
 export * from "./voice-catalog";
 export * from "./model-catalog";
+export * from "./eval-lab";

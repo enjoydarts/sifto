@@ -78,6 +78,9 @@ func NewHandler(db *pgxpool.Pool, worker *service.WorkerClient, resend *service.
 	register(checkBudgetAlertsFn(client, db, resend, oneSignal))
 	register(computePreferenceProfilesFn(client, db))
 	register(computeTopicPulseDailyFn(client, db))
+	register(aggregateProductionLeadingSignalsFn(client, db))
+	register(queueEvaluationLabDailyFn(client, db))
+	register(processEvaluationLabQueueFn(client, db, keyProvider))
 	register(generateAINavigatorBriefsFn(client, db, worker, oneSignal))
 	register(runAINavigatorBriefPipelineFn(client, db, worker, oneSignal, llmUsageCache))
 

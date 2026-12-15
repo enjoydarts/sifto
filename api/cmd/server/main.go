@@ -57,6 +57,7 @@ func main() {
 		buildLLMUsageModule(deps),
 		buildDashboardModule(deps),
 		buildReviewsModule(deps),
+		buildEvaluationLabModule(deps),
 	}
 
 	r := chi.NewRouter()

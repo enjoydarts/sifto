@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +14,11 @@ import (
 	"github.com/enjoydarts/sifto/api/internal/evaluationlab"
 	"github.com/enjoydarts/sifto/api/internal/middleware"
 	"github.com/enjoydarts/sifto/api/internal/model"
+	"github.com/enjoydarts/sifto/api/internal/repository"
 	"github.com/enjoydarts/sifto/api/internal/service"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestEvalLabAdminRoutesRejectForgedEmail(t *testing.T) {
@@ -92,5 +98,45 @@ func TestEvalAnalyticsDatesRejectsFuturePeriod(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/admin/eval-lab/backtests?start_date=2999-01-01&end_date=2999-01-02", nil)
 	if _, _, err := evalAnalyticsDates(request, "start_date", "end_date"); err == nil {
 		t.Fatal("future analytics range unexpectedly accepted")
+	}
+}
+
+func TestEvalLabAnalyticsViewsLoadWithACompleteReportingWindow(t *testing.T) {
+	dsn := os.Getenv("EVAL_LAB_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("EVAL_LAB_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	userID := uuid.NewString()
+	const email = "insights-admin@example.test"
+	users := &fakeAdminUserStore{user: &model.User{Email: email}}
+	router := chi.NewRouter()
+	RegisterEvalLabRoutes(router, evaluationlab.Store{DB: pool}, repository.NewEvaluationLabProductionRepo(pool), users, service.NewPromptAdminAuthService([]string{email}))
+	end := time.Now().In(evalJST).AddDate(0, 0, -1)
+	start := end.AddDate(0, 0, -29)
+	window := url.Values{"start_date": {start.Format(time.DateOnly)}, "end_date": {end.Format(time.DateOnly)}}
+	comparison := url.Values{
+		"before_since": {start.AddDate(0, 0, -30).Format(time.DateOnly)}, "before_until": {start.AddDate(0, 0, -1).Format(time.DateOnly)},
+		"after_since": {start.Format(time.DateOnly)}, "after_until": {end.Format(time.DateOnly)},
+	}
+	for _, path := range []string{"production-pairs", "article-task-costs", "input-composition", "backtests", "baseline-transitions", "article-task-cost-alerts", "leading-signals"} {
+		t.Run(path, func(t *testing.T) {
+			query := window
+			if path == "input-composition" {
+				query = comparison
+			}
+			request := httptest.NewRequest(http.MethodGet, "/admin/eval-lab/"+path+"?"+query.Encode(), nil)
+			request = request.WithContext(context.WithValue(request.Context(), middleware.UserIDKey, userID))
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != http.StatusOK || !json.Valid(response.Body.Bytes()) {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+			}
+		})
 	}
 }

@@ -157,6 +157,20 @@ class TTSMarkupPreprocessServiceTests(unittest.TestCase):
         self.assertEqual(result["text"], "[自然に]整形済み")
         self.assertEqual(result["llm"]["provider"], "openrouter")
 
+    def test_preprocess_routes_otari_model_alias_to_otari(self):
+        service = TTSMarkupPreprocessService()
+        model = "otari::nebius:vendor/model"
+        with patch(
+            "app.services.tts_markup_preprocess.otari_provider._chat_json",
+            return_value=("整形済み", {"input_tokens": 5, "otari_cost_usd": 0.00001}),
+        ) as chat:
+            result = service.preprocess(text="元テキスト", model=model, api_key="test-key")
+
+        self.assertEqual(chat.call_args.args[1:3], (model, "test-key"))
+        self.assertEqual(result["text"], "整形済み")
+        self.assertEqual(result["llm"]["provider"], "otari")
+        self.assertEqual(result["llm"]["estimated_cost_usd"], 0.00001)
+
     def test_preprocess_uses_xai_plain_text_generation(self):
         service = TTSMarkupPreprocessService()
 

@@ -620,6 +620,11 @@ func formatAINavigatorBriefModelLabel(configuredModel string, usage *LLMUsage) s
 		provider := strings.TrimSpace(usage.Provider)
 		resolved := strings.TrimSpace(usage.ResolvedModel)
 		model := strings.TrimSpace(usage.Model)
+		if provider == "otari" {
+			provider = audioBriefingProviderLabel(provider)
+			resolved = strings.TrimPrefix(resolved, "otari::")
+			model = strings.TrimPrefix(model, "otari::")
+		}
 		switch {
 		case provider != "" && resolved != "":
 			return provider + " / " + resolved
@@ -636,12 +641,18 @@ func formatAINavigatorBriefModelLabel(configuredModel string, usage *LLMUsage) s
 	if configuredModel == "" {
 		return ""
 	}
+	if label, model, found := strings.Cut(configuredModel, " / "); found && (strings.EqualFold(label, "otari") || strings.EqualFold(label, "Otari.ai")) {
+		return audioBriefingProviderLabel("otari") + " / " + strings.TrimPrefix(model, "otari::")
+	}
 	provider := strings.TrimSpace(LLMProviderForModel(&configuredModel))
 	if provider == "" {
 		return configuredModel
 	}
 	if parts := strings.SplitN(configuredModel, "::", 2); len(parts) == 2 && strings.TrimSpace(parts[1]) != "" {
 		configuredModel = strings.TrimSpace(parts[1])
+	}
+	if provider == "otari" {
+		provider = audioBriefingProviderLabel(provider)
 	}
 	return provider + " / " + configuredModel
 }

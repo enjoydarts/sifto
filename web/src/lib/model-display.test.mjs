@@ -27,6 +27,14 @@ test("providerLabel formats DeepInfra consistently", () => {
   assert.equal(providerLabel("deepinfra"), "DeepInfra");
 });
 
+test("Otari uses the same brand label for provider IDs and saved model labels", () => {
+  assert.equal(providerLabel("otari"), "Otari.ai");
+  assert.equal(providerLabel("OTARI.AI"), "Otari.ai");
+  assert.equal(providerLabel("otari::vendor/model"), "Otari.ai");
+  assert.equal(formatModelDisplayName("otari::nebius:vendor/model"), "nebius:vendor/model");
+  assert.equal(formatModelDisplayName("otari / otari::vendor/model"), "Otari.ai / vendor/model");
+});
+
 test("providerLabel formats Jev with branded casing", () => {
   assert.equal(providerLabel("jev"), "Jev");
 });

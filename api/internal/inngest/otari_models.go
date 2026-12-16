@@ -15,7 +15,7 @@ func syncOtariModelsFn(client inngestgo.Client, db *pgxpool.Pool, email *service
 		service.NewSecretCipher(), push, email,
 	)
 	opts, err := functionOptsWithStepConcurrency(
-		inngestgo.FunctionOpts{ID: "sync-otari-models", Name: "Sync Otari Models"},
+		inngestgo.FunctionOpts{ID: "sync-otari-models", Name: "Sync Otari.ai Models"},
 		[]inngestgo.ConfigStepConcurrency{{Limit: 1}},
 	)
 	if err != nil {

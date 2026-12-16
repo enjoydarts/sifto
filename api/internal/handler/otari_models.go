@@ -41,7 +41,7 @@ func (h *OtariModelsHandler) respond(w http.ResponseWriter, r *http.Request, loa
 			http.Error(w, err.Error(), http.StatusPreconditionRequired)
 			return
 		}
-		http.Error(w, "failed to fetch Otari models", http.StatusBadGateway)
+		http.Error(w, "failed to fetch Otari.ai models", http.StatusBadGateway)
 		return
 	}
 	writeJSON(w, map[string]any{

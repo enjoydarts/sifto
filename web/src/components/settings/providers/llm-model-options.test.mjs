@@ -48,6 +48,8 @@ test("Otari catalog IDs retain provider identity and show fetched prices", () =>
   };
   const [option] = buildOptionsForPurpose(catalog, "summary", undefined, t);
   assert.equal(option.value, "otari::openai/gpt-oss-120b");
+  assert.equal(option.provider, "Otari.ai");
+  assert.equal(option.selectedLabel, "Otari.ai / openai/gpt-oss-120b");
   assert.match(option.note, /cached in \$0\.05/);
   assert.match(option.note, /in \$0\.15/);
   assert.match(option.note, /out \$0\.6/);

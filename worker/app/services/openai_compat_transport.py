@@ -328,7 +328,7 @@ def _acquire_redis_provider_lease(provider_name: str, logger, cancelled=None) ->
     client = _redis_client(logger)
     if client is None:
         if provider_name == "otari":
-            raise ProviderConcurrencyBusy("otari concurrency requires Redis")
+            raise ProviderConcurrencyBusy("Otari.ai concurrency control requires Redis")
         return None
     if provider_name == "otari":
         key = "sifto:llm-concurrency:otari:global"
@@ -351,11 +351,13 @@ def _acquire_redis_provider_lease(provider_name: str, logger, cancelled=None) ->
             if logger is not None and hasattr(logger, "warning"):
                 logger.warning("%s redis concurrency acquire failed user_id=%s: %s", provider_name, user_id, exc)
             if provider_name == "otari":
-                raise ProviderConcurrencyBusy("otari concurrency Redis error") from exc
+                raise ProviderConcurrencyBusy("Otari.ai concurrency control could not reach Redis") from exc
             return None
         if acquired == 1:
             return _RedisProviderLease(client, key, member, ttl_ms)
         if time.monotonic() >= deadline:
+            if provider_name == "otari":
+                raise ProviderConcurrencyBusy("Otari.ai concurrency limit reached")
             raise ProviderConcurrencyBusy(f"{provider_name} user concurrency wait timeout user_id={user_id} limit={limit}")
         time.sleep(poll_sec)
 

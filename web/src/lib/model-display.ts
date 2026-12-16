@@ -15,6 +15,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   fireworks: "Fireworks",
   moonshot: "Moonshot",
   openrouter: "OpenRouter",
+  otari: "Otari.ai",
   featherless: "Featherless.ai",
   deepinfra: "DeepInfra",
   poe: "Poe",
@@ -24,6 +25,9 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 export function normalizeProvider(provider: string): string {
   const p = provider.trim().toLowerCase();
+  if (p === "otari.ai" || p.startsWith("otari::")) {
+    return "otari";
+  }
   if (p.startsWith("poe::") || p.startsWith("poe/")) {
     return "poe";
   }
@@ -47,24 +51,19 @@ export function providerLabel(provider: string): string {
   return PROVIDER_LABELS[normalized] ?? provider;
 }
 
+const MODEL_ALIAS_PREFIXES = [
+  "openrouter::", "otari::", "featherless::", "together::",
+  "siliconflow::", "minimax::", "deepinfra::", "minimax/", "deepinfra/",
+];
+
 export function formatModelDisplayName(model: string): string {
-  const raw = model.startsWith("openrouter::")
-    ? model.slice("openrouter::".length)
-    : model.startsWith("featherless::")
-      ? model.slice("featherless::".length)
-    : model.startsWith("together::")
-      ? model.slice("together::".length)
-    : model.startsWith("siliconflow::")
-      ? model.slice("siliconflow::".length)
-    : model.startsWith("minimax::")
-      ? model.slice("minimax::".length)
-    : model.startsWith("deepinfra::")
-      ? model.slice("deepinfra::".length)
-      : model.startsWith("minimax/")
-        ? model.slice("minimax/".length)
-      : model.startsWith("deepinfra/")
-        ? model.slice("deepinfra/".length)
-      : model;
+  const labeledOtari = /^(?:otari|otari\.ai) \/ (.+)$/i.exec(model);
+  const modelID = labeledOtari?.[1] ?? model;
+  const prefix = MODEL_ALIAS_PREFIXES.find((alias) => modelID.startsWith(alias));
+  const raw = prefix ? modelID.slice(prefix.length) : modelID;
+  if (labeledOtari) {
+    return `${providerLabel("otari")} / ${raw}`;
+  }
   switch (raw) {
     case "mimo-v2.6-pro":
       return "MiMo-V2.6-Pro";

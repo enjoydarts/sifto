@@ -7,7 +7,7 @@ import { Send } from "lucide-react";
 import { PageTransition } from "@/components/page-transition";
 import { useI18n } from "@/components/i18n-provider";
 import { api, DigestDetail } from "@/lib/api";
-import { formatModelDisplayName } from "@/lib/model-display";
+import { formatModelDisplayName, providerLabel } from "@/lib/model-display";
 
 function digestStatusBadge(d: DigestDetail, t: (key: string, fallback?: string) => string) {
   if (d.sent_at) {
@@ -69,7 +69,7 @@ function PromptMetaInline({
   const sourceLabel = llmPromptSourceLabel(llm.prompt_source, llm.prompt_version_number, t);
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--color-editorial-ink-soft)]">
-      <span>{llm.provider} / {formatModelDisplayName(llm.model)}</span>
+      <span>{providerLabel(llm.provider)} / {formatModelDisplayName(llm.model)}</span>
       {sourceLabel ? (
         <span className="rounded-full border border-[var(--color-editorial-line)] bg-[var(--color-editorial-panel)] px-2 py-1">
           {sourceLabel}

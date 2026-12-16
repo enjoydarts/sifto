@@ -19,7 +19,7 @@ export const enDict: Dict = {
   "nav.llmAnalysis": "LLM Analysis",
   "nav.providerModelSnapshots": "Model List",
   "nav.openrouterModels": "OpenRouter",
-  "nav.otariModels": "Otari.ai Models",
+  "nav.otariModels": "Otari.ai",
   "otariModels.description": "Models available to your API key and their rates in USD per million tokens.",
   "otariModels.refresh": "Refresh",
   "otariModels.refreshing": "Refreshing…",

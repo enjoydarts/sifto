@@ -296,5 +296,7 @@ func (s Store) CreateRollingVersion(ctx context.Context, user, dataset, asOf, se
 }
 
 func (s Store) RollingVersions(ctx context.Context, user, dataset string) ([]Document, error) {
-	return documents(ctx, s.DB, `SELECT to_jsonb(r)-'user_id' FROM eval_rolling_versions r JOIN eval_dataset_versions v ON v.id=r.dataset_version_id JOIN eval_datasets d ON d.id=v.dataset_id WHERE r.user_id=$1 AND ($2='' OR d.id=$2) ORDER BY r.created_at DESC LIMIT 100`, user, dataset)
+	return documents(ctx, s.DB, `SELECT to_jsonb(r)-'user_id' FROM eval_rolling_versions r
+		JOIN eval_dataset_versions v ON v.id=r.dataset_version_id JOIN eval_datasets d ON d.id=v.dataset_id
+		WHERE r.user_id=$1 AND ($2='' OR d.id=NULLIF($2,'')::uuid) ORDER BY r.created_at DESC LIMIT 100`, user, dataset)
 }

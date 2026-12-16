@@ -27,10 +27,14 @@ export function EvalLabLifecyclePanels({ datasetId, start, end, onVersionCreated
     if (!reason?.trim()) return;
     void perform(() => action === "approve" ? api.transitionEvalGoldenSeries(row.id, reason.trim()) : api.restoreEvalGoldenSeries(row.id, reason.trim()));
   };
+  const endDateMs = Date.parse(`${end}T00:00:00Z`);
+  const costBaselinePeriod = Number.isFinite(endDateMs) ? {
+    start: new Date(endDateMs - 7 * 86400000).toISOString().slice(0, 10),
+    end: new Date(endDateMs - 86400000).toISOString().slice(0, 10),
+  } : null;
   const createCostBaseline = () => {
-    const rangeEnd = new Date(new Date(`${end}T00:00:00Z`).getTime() - 86400000);
-    const rangeStart = new Date(rangeEnd.getTime() - 6 * 86400000);
-    void perform(() => api.createEvalArticleTaskCostBaseline(costPurpose, rangeStart.toISOString().slice(0, 10), rangeEnd.toISOString().slice(0, 10), new Date().toISOString()));
+    if (!costBaselinePeriod) return;
+    void perform(() => api.createEvalArticleTaskCostBaseline(costPurpose, costBaselinePeriod.start, costBaselinePeriod.end, new Date().toISOString()));
   };
   const reviewCostBaseline = (row: EvalArticleTaskCostBaseline, action: "approve" | "reject") => {
     const reason = window.prompt(t("evalLab.costBaselineReviewReason"));
@@ -43,10 +47,56 @@ export function EvalLabLifecyclePanels({ datasetId, start, end, onVersionCreated
       <h3 className="mb-4 text-base font-semibold">{t("evalLab.goldenSeries")}</h3>
       {!series.length ? <p className="text-sm text-slate-500">{t("evalLab.noAnalyticsData")}</p> : <ul className="space-y-2">{series.map((row) => <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700"><div><strong>{evalLabValueLabel(row.status, t)}</strong><div className="font-mono text-xs text-slate-500" title={row.comparison_fingerprint}>{row.comparison_fingerprint.slice(0, 12)}… · {t("evalLab.eligibleDays")}: {row.eligible_days ?? 0}</div>{row.reason && <div className="mt-1 text-xs">{evalLabValueLabel(row.reason, t)}</div>}</div><div className="flex gap-2">{row.status === "pending_review" && <button disabled={busy} className="button-primary" onClick={() => review(row, "approve")}>{t("evalLab.approveGoldenSeries")}</button>}{(row.status === "retired" || row.status === "degraded") && row.baseline_id && <button disabled={busy} className="button-secondary" onClick={() => review(row, "restore")}>{t("evalLab.restoreGoldenSeries")}</button>}</div></li>)}</ul>}
     </section>
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5">
-      <h3 className="mb-1 text-base font-semibold">{t("evalLab.articleTaskCostBaselines")}</h3><p className="mb-3 text-sm text-slate-500">{t("evalLab.costBaselineHelp")}</p>
-      <div className="mb-4 flex flex-wrap items-center gap-3"><label className="text-sm">{t("evalLab.taskPurpose")}<select className="field ml-2" value={costPurpose} onChange={(event) => setCostPurpose(event.target.value)}>{["facts", "facts_localization", "facts_check", "facts_check_precheck", "faithfulness_check", "faithfulness_check_precheck", "summary"].map((purpose) => <option value={purpose} key={purpose}>{evalLabValueLabel(purpose, t)}</option>)}</select></label><span className="text-xs text-slate-500">{t("evalLab.baselinePeriod")}: {new Date(new Date(`${end}T00:00:00Z`).getTime() - 7 * 86400000).toISOString().slice(0, 10)} – {new Date(new Date(`${end}T00:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10)}</span><button className="button-primary" disabled={busy || !start || !end} onClick={createCostBaseline}>{t("evalLab.createCostBaseline")}</button></div>
-      {!costBaselines.length ? <p className="text-sm text-slate-500">{t("evalLab.noAnalyticsData")}</p> : <ul className="space-y-2">{costBaselines.map((row) => <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700"><span>{evalLabValueLabel(row.purpose, t)} · {row.period_start} – {row.period_end} · ${row.baseline_cost_per_article_usd.toFixed(4)} / {t("evalLab.field.articles")} · {evalLabValueLabel(row.status, t)}</span>{row.status === "pending_review" && <div className="flex gap-2"><button className="button-primary" disabled={busy} onClick={() => reviewCostBaseline(row, "approve")}>{t("evalLab.approveCostBaseline")}</button><button className="button-secondary" disabled={busy} onClick={() => reviewCostBaseline(row, "reject")}>{t("evalLab.rejectCostBaseline")}</button></div>}</li>)}</ul>}
+    <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5">
+      <h3 className="mb-1 text-base font-semibold">{t("evalLab.articleTaskCostBaselines")}</h3>
+      <p className="mb-4 text-sm text-slate-500">{t("evalLab.costBaselineHelp")}</p>
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <label className="block min-w-0 flex-[1_1_15rem] text-sm sm:max-w-xs">
+          {t("evalLab.taskPurpose")}
+          <select className="field block" value={costPurpose} onChange={(event) => setCostPurpose(event.target.value)}>
+            {["facts", "facts_localization", "facts_check", "facts_check_precheck", "faithfulness_check", "faithfulness_check_precheck", "summary"].map((purpose) => (
+              <option value={purpose} key={purpose}>{evalLabValueLabel(purpose, t)}</option>
+            ))}
+          </select>
+        </label>
+        <dl className="min-w-0 text-sm">
+          <dt className="text-slate-500">{t("evalLab.baselinePeriod")}</dt>
+          <dd className="mt-1 tabular-nums">{costBaselinePeriod ? `${costBaselinePeriod.start} – ${costBaselinePeriod.end}` : "—"}</dd>
+        </dl>
+        <button type="button" className="button-primary" disabled={busy || !start || !costBaselinePeriod} onClick={createCostBaseline}>
+          {t("evalLab.createCostBaseline")}
+        </button>
+      </div>
+      {!costBaselines.length ? <p className="text-sm text-slate-500">{t("evalLab.noAnalyticsData")}</p> : (
+        <ul className="space-y-2">
+          {costBaselines.map((row) => (
+            <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="font-medium">{evalLabValueLabel(row.purpose, t)}</strong>
+                  <span className="chip">{evalLabValueLabel(row.status, t)}</span>
+                </div>
+                <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-xs">
+                  <div>
+                    <dt className="text-slate-500">{t("evalLab.baselinePeriod")}</dt>
+                    <dd className="tabular-nums">{row.period_start} – {row.period_end}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">{t("evalLab.field.cost_per_article_usd")}</dt>
+                    <dd className="tabular-nums">${row.baseline_cost_per_article_usd.toFixed(4)}</dd>
+                  </div>
+                </dl>
+              </div>
+              {row.status === "pending_review" && (
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="button-primary" disabled={busy} onClick={() => reviewCostBaseline(row, "approve")}>{t("evalLab.approveCostBaseline")}</button>
+                  <button type="button" className="button-secondary" disabled={busy} onClick={() => reviewCostBaseline(row, "reject")}>{t("evalLab.rejectCostBaseline")}</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
     <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5">
       <h3 className="mb-1 text-base font-semibold">{t("evalLab.rollingSampling")}</h3><p className="mb-3 text-sm text-slate-500">{t("evalLab.rollingSamplingHelp")}</p>

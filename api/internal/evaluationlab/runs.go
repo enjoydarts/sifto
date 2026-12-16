@@ -58,6 +58,7 @@ type runPlan struct {
 	Catalog            service.JevCatalog      `json:"catalog"`
 	Manifest           service.EvalLabManifest `json:"manifest"`
 	Full               bool                    `json:"full"`
+	RollingVersionID   string                  `json:"rolling_version_id,omitempty"`
 	ConfigHash         string                  `json:"configuration_hash"`
 	RequestFingerprint string                  `json:"request_fingerprint"`
 	CaseSetHash        string                  `json:"case_set_hash"`
@@ -262,6 +263,22 @@ func (s Store) SaveSchedule(ctx context.Context, user string, in Schedule) (Sche
 			if in.Enabled && (status != "published" || kind != "faithfulness") {
 				return Schedule{}, ErrConflict
 			}
+			if in.Enabled {
+				var count int
+				if err := tx.QueryRow(ctx, `SELECT count(*) FROM eval_dataset_items WHERE dataset_version_id=$1`, *in.DatasetVersionID).Scan(&count); err != nil {
+					return Schedule{}, err
+				}
+				if count != 50 {
+					return Schedule{}, fmt.Errorf("%w: pinned daily schedule requires the frozen 50-case dataset", ErrConflict)
+				}
+			}
+			var rolling bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM eval_rolling_versions WHERE dataset_version_id=$1)`, *in.DatasetVersionID).Scan(&rolling); err != nil {
+				return Schedule{}, err
+			}
+			if in.Enabled && rolling {
+				return Schedule{}, fmt.Errorf("%w: rolling datasets cannot be used for pinned daily runs", ErrConflict)
+			}
 		}
 		var targets int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM eval_targets WHERE user_id=$1 AND id=ANY($2::text[]::uuid[])
@@ -351,6 +368,22 @@ func (s Store) Queue(ctx context.Context, user string, in RunInput, day string) 
 			FROM eval_dataset_versions v WHERE id=$1`, in.DatasetVersionID).Scan(&datasetHash, &total); err != nil {
 			return nil, err
 		}
+		var rollingVersionID, rollingStatus string
+		if err := tx.QueryRow(ctx, `SELECT coalesce(dataset_version_id::text,''),status FROM eval_rolling_versions WHERE dataset_version_id=$1`, in.DatasetVersionID).Scan(&rollingVersionID, &rollingStatus); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if rollingVersionID != "" && (rollingStatus != "published" || in.RunMode != "candidate_compare" || in.scheduled || len(in.CaseKeys) > 0 || in.Replicates > 1) {
+			return nil, fmt.Errorf("%w: rolling versions require one full approved candidate comparison", ErrConflict)
+		}
+		if rollingVersionID != "" {
+			var used bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM eval_runs WHERE rolling_version_id=$1)`, rollingVersionID).Scan(&used); err != nil {
+				return nil, err
+			}
+			if used {
+				return nil, fmt.Errorf("%w: this rolling version already has its one comparison run", ErrConflict)
+			}
+		}
 		rows, err := tx.Query(ctx, `SELECT id::text,snapshot FROM eval_dataset_items WHERE dataset_version_id=$1
 			AND ($2::boolean OR case_key=ANY($3::text[])) ORDER BY case_key`, in.DatasetVersionID, len(in.CaseKeys) == 0, in.CaseKeys)
 		if err != nil {
@@ -430,7 +463,7 @@ func (s Store) Queue(ctx context.Context, user string, in RunInput, day string) 
 			root.EstimatedCostUSD, root.CostEstimateKnown = p.Manifest.EstimatedCostUSD, p.Manifest.CostEstimateKnown
 			for repetition := 0; repetition < in.Replicates; repetition++ {
 				estimate += root.EstimatedCostUSD
-				plans = append(plans, plannedRun{Plan: runPlan{Target: config.Target, Catalog: config.Catalog, Manifest: root, Full: full, ConfigHash: configHash, RequestFingerprint: requestFingerprint, CaseSetHash: caseSetHash},
+				plans = append(plans, plannedRun{Plan: runPlan{Target: config.Target, Catalog: config.Catalog, Manifest: root, Full: full, RollingVersionID: rollingVersionID, ConfigHash: configHash, RequestFingerprint: requestFingerprint, CaseSetHash: caseSetHash},
 					Items: p.Cases, TargetID: id, Repetition: repetition})
 			}
 		}
@@ -452,10 +485,10 @@ func (s Store) Queue(ctx context.Context, user string, in RunInput, day string) 
 		out := make([]Document, 0, len(plans))
 		for _, p := range plans {
 			doc, err := document(ctx, tx, `INSERT INTO eval_runs AS r(user_id,dataset_version_id,target_version_id,experiment_group_id,run_mode,
-				replicate_index,parent_run_id,scheduled_for,idempotency_key,plan,planned_count)
-				VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8::date,$9,$10,$11) RETURNING `+runDocument,
+				replicate_index,parent_run_id,scheduled_for,idempotency_key,plan,planned_count,rolling_version_id)
+				VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8::date,$9,$10,$11,NULLIF($12,'')::uuid) RETURNING `+runDocument,
 				user, in.DatasetVersionID, p.TargetID, group, in.RunMode, p.Repetition, in.ParentRunID, day,
-				fmt.Sprintf("%s:%s:%d", requestKey, p.TargetID, p.Repetition), p.Plan, len(chosen))
+				fmt.Sprintf("%s:%s:%d", requestKey, p.TargetID, p.Repetition), p.Plan, len(chosen), p.Plan.RollingVersionID)
 			if err != nil {
 				return nil, err
 			}

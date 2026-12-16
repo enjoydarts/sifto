@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -97,6 +98,21 @@ func (c *OneSignalClient) SendToSubscriptionID(ctx context.Context, subscription
 }
 
 func (c *OneSignalClient) SendToExternalID(ctx context.Context, externalID, title, body, targetURL string, data map[string]any) (*OneSignalSendResult, error) {
+	return c.sendToExternalID(ctx, externalID, title, body, targetURL, data, "")
+}
+
+// SendEvalLabAlert sends to the same authenticated alias used by ordinary Sifto Push.
+func (c *OneSignalClient) SendEvalLabAlert(ctx context.Context, externalID, title, body, targetURL, idempotencyKey string) (*OneSignalSendResult, error) {
+	if !c.Enabled() || len(os.Getenv("INTERNAL_API_SECRET")) < 32 {
+		return nil, &EvalLabDeliveryError{Code: "channel_unavailable", Retry: true}
+	}
+	if idempotencyKey == "" || strings.TrimSpace(externalID) == "" || strings.TrimSpace(title) == "" || strings.TrimSpace(body) == "" {
+		return nil, &EvalLabDeliveryError{Code: "invalid_delivery"}
+	}
+	return c.sendToExternalID(ctx, externalID, title, body, targetURL, map[string]any{"type": "evaluation_lab_alert"}, idempotencyKey)
+}
+
+func (c *OneSignalClient) sendToExternalID(ctx context.Context, externalID, title, body, targetURL string, data map[string]any, idempotencyKey string) (*OneSignalSendResult, error) {
 	if !c.Enabled() {
 		return nil, nil
 	}
@@ -131,6 +147,9 @@ func (c *OneSignalClient) SendToExternalID(ctx context.Context, externalID, titl
 			"ja": body,
 		},
 	}
+	if idempotencyKey != "" {
+		payload["idempotency_key"] = idempotencyKey
+	}
 	if targetURL = strings.TrimSpace(targetURL); targetURL != "" {
 		payload["url"] = targetURL
 	}
@@ -146,6 +165,9 @@ func (c *OneSignalClient) SendToExternalID(ctx context.Context, externalID, titl
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if idempotencyKey != "" {
+			return nil, &EvalLabDeliveryError{Code: "provider_unavailable", Retry: true}
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -154,7 +176,19 @@ func (c *OneSignalClient) SendToExternalID(ctx context.Context, externalID, titl
 		Recipients int    `json:"recipients"`
 		Errors     any    `json:"errors"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&res)
+	var responseBody io.Reader = resp.Body
+	if idempotencyKey != "" {
+		responseBody = io.LimitReader(responseBody, 65536)
+	}
+	decodeErr := json.NewDecoder(responseBody).Decode(&res)
+	if idempotencyKey != "" {
+		if resp.StatusCode >= 300 {
+			return nil, evalLabHTTPDeliveryError(resp, resp.StatusCode == http.StatusConflict)
+		}
+		if decodeErr != nil {
+			return nil, &EvalLabDeliveryError{Code: "invalid_provider_response", Retry: true}
+		}
+	}
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("onesignal: status=%d id=%s errors=%v", resp.StatusCode, res.ID, res.Errors)
 	}

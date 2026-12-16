@@ -248,7 +248,18 @@ func evalLabCaseManifest(catalog JevCatalog, provider, model string, outputLimit
 	if provider == "d1" {
 		questions["inference_control"] = d1FaithfulnessInferenceQuestion()
 	}
-	semanticInputHash, err := evalLabHash(map[string]any{"title": item.Title, "facts": item.Facts, "summary": item.Summary})
+	state := map[string]any{"title": item.Title, "facts": item.Facts, "summary": item.Summary}
+	return evalLabRequestManifest(catalog, provider, model, outputLimit, state, questions, []string{"facts_support", "contradiction_free"})
+}
+
+// ProductionFactsManifest describes the request already recorded by the production adapter.
+func ProductionFactsManifest(catalog JevCatalog, provider, requestedModel, title, content string, facts []string) (EvalLabManifest, error) {
+	state := map[string]any{"title": title, "source_content": content, "extracted_facts": facts}
+	return evalLabRequestManifest(catalog, provider, requestedModel, 0, state, factsJevQuestions(), []string{"source_support", "contradiction_free"})
+}
+
+func evalLabRequestManifest(catalog JevCatalog, provider, model string, outputLimit int, state, questions map[string]any, critical []string) (EvalLabManifest, error) {
+	semanticInputHash, err := evalLabHash(state)
 	if err != nil {
 		return EvalLabManifest{}, err
 	}
@@ -281,7 +292,7 @@ func evalLabCaseManifest(catalog JevCatalog, provider, model string, outputLimit
 	if err != nil {
 		return EvalLabManifest{}, err
 	}
-	decisionRulesHash, err := evalLabHash(map[string]any{"gate_policy": catalog.GatePolicy, "critical_dimensions": []string{"facts_support", "contradiction_free"}})
+	decisionRulesHash, err := evalLabHash(map[string]any{"gate_policy": catalog.GatePolicy, "critical_dimensions": critical})
 	if err != nil {
 		return EvalLabManifest{}, err
 	}
@@ -289,7 +300,7 @@ func evalLabCaseManifest(catalog JevCatalog, provider, model string, outputLimit
 	if err != nil {
 		return EvalLabManifest{}, err
 	}
-	request := map[string]any{"model": model, "state": map[string]any{"title": item.Title, "facts": item.Facts, "summary": item.Summary}, "questions": questions}
+	request := map[string]any{"model": model, "state": state, "questions": questions}
 	requestBytes, err := json.Marshal(request)
 	if err != nil {
 		return EvalLabManifest{}, err

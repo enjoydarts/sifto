@@ -141,6 +141,8 @@ func d1ShadowFn(client inngestgo.Client, db *pgxpool.Pool, keys *service.UserKey
 			Purpose: "facts_check_precheck", Attempt: data.Attempt, UserID: &data.UserID, SourceID: &data.SourceID, ItemID: &data.ItemID,
 			Critical: []string{"source_support", "contradiction_free"}}
 		config.TriggerID = ptrStringOrNil(&data.TriggerID)
+		config.LogicalTrigger = data.TriggerID
+		config.Title, config.Facts, config.Content, config.Candidate = data.Title, data.Facts, data.Content, data.Summary
 		if data.Kind == "faithfulness" {
 			config.Purpose = "faithfulness_check_precheck"
 			config.Critical = []string{"facts_support", "contradiction_free"}

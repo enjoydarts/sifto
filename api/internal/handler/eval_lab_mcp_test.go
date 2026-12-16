@@ -5,18 +5,59 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/enjoydarts/sifto/api/internal/evaluationlab"
 	"github.com/enjoydarts/sifto/api/internal/middleware"
 	"github.com/enjoydarts/sifto/api/internal/model"
+	"github.com/enjoydarts/sifto/api/internal/repository"
 	"github.com/enjoydarts/sifto/api/internal/service"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type evalLabMCPTestStore struct{ user string }
 
+type evalLabMCPAnalyticsTestProduction struct{}
+
+func (evalLabMCPAnalyticsTestProduction) ListSignals(context.Context, string, time.Time, time.Time) ([]repository.ProductionDailySignal, error) {
+	return nil, nil
+}
+func (evalLabMCPAnalyticsTestProduction) ListChangePoints(context.Context, string, time.Time, time.Time) ([]repository.ProductionChangePoint, error) {
+	return nil, nil
+}
+func (evalLabMCPAnalyticsTestProduction) ListEscalationWorkload(context.Context, string, time.Time, time.Time) ([]repository.ProductionWorkloadDay, error) {
+	return nil, nil
+}
+func (evalLabMCPAnalyticsTestProduction) ListArticleTaskCosts(context.Context, string, time.Time, time.Time) ([]repository.ArticleTaskCostDay, error) {
+	return nil, nil
+}
+func (evalLabMCPAnalyticsTestProduction) ListArticleTaskCostAlerts(context.Context, string, time.Time, time.Time) ([]repository.ArticleTaskCostAlert, error) {
+	return nil, nil
+}
+func (evalLabMCPAnalyticsTestProduction) ListArticleTaskCostBaselines(context.Context, string) ([]repository.ArticleTaskCostBaseline, error) {
+	return nil, nil
+}
+func (evalLabMCPAnalyticsTestProduction) CompareInputComposition(context.Context, string, time.Time, time.Time, time.Time, time.Time) (repository.InputCompositionComparison, error) {
+	return repository.InputCompositionComparison{}, nil
+}
+func (evalLabMCPAnalyticsTestProduction) ListProductionPairs(context.Context, string, time.Time, time.Time) ([]repository.ProductionEvaluatorPairDay, error) {
+	return nil, nil
+}
+func (evalLabMCPAnalyticsTestProduction) ListBacktests(context.Context, string, time.Time, time.Time) ([]repository.EvaluationBacktestSummary, error) {
+	return nil, nil
+}
+func (evalLabMCPAnalyticsTestProduction) ListProductionTransitions(context.Context, string, time.Time, time.Time) ([]repository.EvaluationBaselineTransition, error) {
+	return nil, nil
+}
+
 func (*evalLabMCPTestStore) Datasets(context.Context, string) ([]evaluationlab.Document, error) {
 	return []evaluationlab.Document{}, nil
+}
+func (*evalLabMCPTestStore) GoldenSeries(context.Context, string) ([]evaluationlab.Document, error) {
+	return []evaluationlab.Document{}, nil
+}
+func (*evalLabMCPTestStore) RollingVersions(context.Context, string, string) ([]evaluationlab.Document, error) {
+	return []evaluationlab.Document{{"dataset_version_id": "version", "selected": []any{map[string]any{"article_ref": "private-article"}}, "excluded": []any{map[string]any{"article_ref": "private-article"}}, "population_count": 12, "strata": []any{map[string]any{"key": "unknown", "population": 12}}}}, nil
 }
 func (*evalLabMCPTestStore) Versions(context.Context, string, string) ([]evaluationlab.Document, error) {
 	return []evaluationlab.Document{}, nil
@@ -90,7 +131,7 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 	store := &evalLabMCPTestStore{}
 	userID := "00000000-0000-4000-8000-000000000001"
 	handler := NewLLMSpendMCPHandler(nil, EvalLabMCPDependencies{
-		Store: store, Users: evalLabMCPTestUsers{email: "admin@example.com"},
+		Store: store, Production: evalLabMCPAnalyticsTestProduction{}, Users: evalLabMCPTestUsers{email: "admin@example.com"},
 		Auth: service.NewPromptAdminAuthService([]string{"admin@example.com"}),
 	})
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +153,13 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 		"get_eval_datasets": true, "get_eval_run_history": true, "get_eval_regression_metrics": true,
 		"get_eval_drift_alerts": true, "get_eval_leading_signals": true, "get_eval_escalation_metrics": true,
 		"get_eval_change_points": true, "get_eval_criterion_distributions": true, "compare_eval_runs": true,
-		"get_eval_upgrade_reviews": true,
+		"get_eval_upgrade_reviews":  true,
+		"get_eval_production_pairs": true, "get_eval_article_task_costs": true, "get_eval_input_composition": true,
+		"get_eval_article_task_cost_baselines": true,
+		"get_eval_article_task_cost_alerts":    true,
+		"get_eval_backtests":                   true,
+		"get_eval_baseline_transitions":        true,
+		"get_eval_golden_series":               true, "get_eval_rolling_versions": true,
 	}
 	for _, tool := range tools.Tools {
 		if !want[tool.Name] {
@@ -138,6 +185,18 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 	alert := items[0].(map[string]any)
 	if _, exists := alert["source_snapshot"]; exists {
 		t.Fatal("MCP result exposed a private snapshot")
+	}
+	rolling, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_rolling_versions", Arguments: map[string]any{}})
+	if err != nil || rolling.IsError {
+		t.Fatalf("rolling metadata read failed: result=%#v err=%v", rolling, err)
+	}
+	rollingItems := rolling.StructuredContent.(map[string]any)["items"].([]any)
+	rollingRow := rollingItems[0].(map[string]any)
+	if _, exists := rollingRow["selected"]; exists {
+		t.Fatal("MCP rolling metadata exposed selected article references")
+	}
+	if _, exists := rollingRow["excluded"]; exists {
+		t.Fatal("MCP rolling metadata exposed excluded article references")
 	}
 }
 

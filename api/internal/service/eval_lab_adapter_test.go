@@ -2,6 +2,11 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -17,6 +22,36 @@ func testEvalLabCatalog() JevCatalog {
 		DefaultModel: "jev-v1",
 		Models:       []JevModelConfig{{ID: "jev-v1", MatchExact: []string{"jev-latest"}, InputPerMTokUSD: 1, OutputPerMTokUSD: 2, PricingSource: "fixture"}},
 		GatePolicy:   JevGatePolicy{Version: "gate-v1", AggregateThreshold: 0.8, MinimumDimensionScore: 0.7, MinimumConfidence: 0.5, CriticalDimensionScore: 0.5},
+	}
+}
+
+func TestProductionFactsManifestMatchesAdapterPayload(t *testing.T) {
+	catalog := testEvalLabCatalog()
+	hash := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		digest := sha256.Sum256(payload)
+		hash <- hex.EncodeToString(digest[:])
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	client := NewJevClient(server.URL, server.Client(), catalog)
+	facts := []string{"fact in fixture"}
+	manifest, err := ProductionFactsManifest(catalog, "jev", catalog.DefaultModel, "title", "article", facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = client.EvaluateFacts(context.Background(), "fixture", "title", "article", facts)
+	select {
+	case got := <-hash:
+		if got != manifest.RequestHash || manifest.DecisionRulesHash == "" || manifest.HashSchemaVersion != EvalLabHashSchemaVersion {
+			t.Fatalf("logged request manifest differs from actual mock adapter payload, manifest=%+v hash=%v", manifest, got)
+		}
+	default:
+		t.Fatal("mock adapter did not observe a request")
 	}
 }
 

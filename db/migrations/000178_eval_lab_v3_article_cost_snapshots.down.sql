@@ -1,0 +1,1 @@
+DROP TABLE IF EXISTS eval_article_task_cost_daily_snapshots;

@@ -31,6 +31,13 @@ type ProductionDailySignal struct {
 	Configuration         map[string]any `json:"configuration"`
 	AggregationCutoff     time.Time      `json:"aggregation_cutoff"`
 	Revision              int            `json:"revision"`
+	BaselineID            *string        `json:"baseline_id"`
+	ConfidenceSampleCount int            `json:"confidence_sample_count"`
+	LowConfidenceCount    int            `json:"low_confidence_count"`
+	LowConfidenceRate     *float64       `json:"low_confidence_rate"`
+	DecisionReasons       map[string]int `json:"decision_reasons"`
+	Unit                  string         `json:"unit"`
+	ComparisonStatus      string         `json:"comparison_status"`
 	ComparisonFingerprint string         `json:"comparison_fingerprint"`
 	MetricKey             string         `json:"metric_key"`
 	ConfigUnknown         bool           `json:"config_unknown"`
@@ -63,24 +70,55 @@ func (r *EvaluationLabProductionRepo) Enabled(ctx context.Context, userID string
 	return enabled, err
 }
 
+type ProductionMonitoringSettings struct {
+	Enabled bool `json:"enabled"`
+	ProductionDetectorRules
+}
+
+func (r *EvaluationLabProductionRepo) ProductionMonitoringSettings(ctx context.Context, userID string) (ProductionMonitoringSettings, error) {
+	settings := ProductionMonitoringSettings{ProductionDetectorRules: defaultProductionDetectorRules}
+	err := r.db.QueryRow(ctx, `SELECT enabled,cusum_allowance,cusum_threshold FROM eval_lab_production_settings WHERE user_id=$1`, userID).
+		Scan(&settings.Enabled, &settings.Allowance, &settings.Threshold)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return settings, err
+}
+
 func (r *EvaluationLabProductionRepo) SetEnabled(ctx context.Context, userID string, enabled bool, actor *string) error {
+	_, err := r.updateProductionMonitoringSettings(ctx, userID, &enabled, nil, nil, actor)
+	return err
+}
+
+func (r *EvaluationLabProductionRepo) UpdateProductionMonitoringSettings(ctx context.Context, userID string, enabled *bool, allowance, threshold *float64) (ProductionMonitoringSettings, error) {
+	return r.updateProductionMonitoringSettings(ctx, userID, enabled, allowance, threshold, &userID)
+}
+
+func (r *EvaluationLabProductionRepo) updateProductionMonitoringSettings(ctx context.Context, userID string, enabled *bool, allowance, threshold *float64, actor *string) (ProductionMonitoringSettings, error) {
+	var settings ProductionMonitoringSettings
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return err
+		return settings, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `INSERT INTO eval_lab_production_settings(user_id,enabled,updated_by) VALUES($1,$2,$3)
-	 ON CONFLICT(user_id) DO UPDATE SET enabled=EXCLUDED.enabled,updated_by=EXCLUDED.updated_by,updated_at=now()`, userID, enabled, actor); err != nil {
-		return err
-	}
-	details, err := json.Marshal(map[string]any{"enabled": enabled, "actor_id": actor})
+	defaults := defaultProductionDetectorRules
+	err = tx.QueryRow(ctx, `INSERT INTO eval_lab_production_settings(user_id,enabled,updated_by,cusum_allowance,cusum_threshold)
+	VALUES($1,coalesce($2::boolean,false),$3,coalesce($4::float8,$6),coalesce($5::float8,$7))
+	ON CONFLICT(user_id) DO UPDATE SET enabled=coalesce($2,eval_lab_production_settings.enabled),updated_by=EXCLUDED.updated_by,updated_at=now(),
+	 cusum_allowance=coalesce($4,eval_lab_production_settings.cusum_allowance),cusum_threshold=coalesce($5,eval_lab_production_settings.cusum_threshold)
+	RETURNING enabled,cusum_allowance,cusum_threshold`, userID, enabled, actor, allowance, threshold, defaults.Allowance, defaults.Threshold).
+		Scan(&settings.Enabled, &settings.Allowance, &settings.Threshold)
 	if err != nil {
-		return err
+		return settings, err
+	}
+	details, err := json.Marshal(map[string]any{"enabled": settings.Enabled, "actor_id": actor, "cusum_allowance": settings.Allowance, "cusum_threshold": settings.Threshold, "algorithm_version": "cusum-v1"})
+	if err != nil {
+		return settings, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO eval_audit(user_id,action,details) VALUES($1,$2,$3)`, userID, "production_monitor_setting_changed", details); err != nil {
-		return err
+		return settings, err
 	}
-	return tx.Commit(ctx)
+	return settings, tx.Commit(ctx)
 }
 
 func (r *EvaluationLabProductionRepo) ListEnabledUsers(ctx context.Context) ([]string, error) {
@@ -127,110 +165,14 @@ func (r *EvaluationLabProductionRepo) MarkReviewCompleted(ctx context.Context, i
 	return err
 }
 
-// AggregateDay recomputes one JST day from persisted production evaluator and route
-// records. Historical unknown configuration remains explicitly unknown.
-func (r *EvaluationLabProductionRepo) AggregateDay(ctx context.Context, userID string, day time.Time) error {
-	localDay := day.In(time.FixedZone("JST", 9*60*60)).Format("2006-01-02")
-	_, err := r.db.Exec(ctx, `
-		WITH evaluator AS (
-		 SELECT (q.created_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date,q.kind,q.provider,q.model,
-		        q.gate_policy_version,COALESCE(q.comparison_fingerprint,'unknown:'||md5(q.kind||':'||q.provider||':'||q.model||':'||q.gate_policy_version)) AS comparison_fingerprint,
-		        bool_or(q.comparison_fingerprint IS NULL) AS config_unknown,
-		        jsonb_build_object('dataset_version_id',NULL,'dataset_hash',NULL,'gate_policy_version',q.gate_policy_version,
-		         'requested_model',min(q.requested_model),'prompt_hash',min(q.prompt_hash),'rubric_hash',min(q.rubric_hash),
-		         'format_hash',min(q.format_hash),'decision_rules_hash',min(q.decision_rules_hash),'execution_config_hash',min(q.execution_config_hash)) AS configuration,
-	        count(*) FILTER (WHERE decision IN ('accepted','escalated'))::int AS valid_count,
-		        count(*) FILTER (WHERE decision='accepted')::int AS pass_count,
-		        count(*) FILTER (WHERE decision='escalated')::int AS review_count,
-		        count(*) FILTER (WHERE decision='error')::int AS error_count,
-		        count(*) FILTER (WHERE escalation_reason IN ('low_score','low_dimension_score','low_confidence','critical_dimension_low'))::int AS low_score_count,
-		        avg(estimated_cost_usd) AS avg_cost
-		 FROM item_quality_evaluations q
-		 WHERE (q.created_at AT TIME ZONE 'Asia/Tokyo')::date=$2::date
-		   AND EXISTS (SELECT 1 FROM items i JOIN sources s ON s.id=i.source_id WHERE i.id=q.item_id AND s.user_id=$1::uuid)
-		 GROUP BY 1,2,3,4,5,q.comparison_fingerprint
-		), criteria AS (
-		 SELECT local_date,kind,provider,model,gate_policy_version,comparison_fingerprint,
-	        jsonb_object_agg(dimension_key,jsonb_build_object('count',n,'mean',mean_score,'p10',p10,'p90',p90,'threshold_count',threshold_count,'low_count',low_count,'low_rate',low_rate)) AS criterion_distribution
-		 FROM (
-		   SELECT (q.created_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date,q.kind,q.provider,q.model,q.gate_policy_version,
-		          COALESCE(q.comparison_fingerprint,'unknown:'||md5(q.kind||':'||q.provider||':'||q.model||':'||q.gate_policy_version)) AS comparison_fingerprint,
-		          d.key AS dimension_key,count(*) AS n,avg((d.value->>'score')::double precision) AS mean_score,
-	          count(*) FILTER (WHERE q.dimension_thresholds_json ? d.key) AS threshold_count,
-	          count(*) FILTER (WHERE q.dimension_thresholds_json ? d.key AND (d.value->>'score')::double precision < (q.dimension_thresholds_json->>d.key)::double precision) AS low_count,
-		          CASE WHEN count(*) FILTER (WHERE q.dimension_thresholds_json ? d.key)=0 THEN NULL ELSE
-		            count(*) FILTER (WHERE q.dimension_thresholds_json ? d.key AND (d.value->>'score')::double precision < (q.dimension_thresholds_json->>d.key)::double precision)::float /
-		            count(*) FILTER (WHERE q.dimension_thresholds_json ? d.key) END AS low_rate,
-		          percentile_cont(0.10) WITHIN GROUP (ORDER BY (d.value->>'score')::double precision) AS p10,
-		          percentile_cont(0.90) WITHIN GROUP (ORDER BY (d.value->>'score')::double precision) AS p90
-		   FROM item_quality_evaluations q CROSS JOIN LATERAL jsonb_each(q.dimensions_json) d
-		   WHERE (q.created_at AT TIME ZONE 'Asia/Tokyo')::date=$2::date AND d.value ? 'score'
-		     AND EXISTS (SELECT 1 FROM items i JOIN sources s ON s.id=i.source_id WHERE i.id=q.item_id AND s.user_id=$1::uuid)
-		   GROUP BY 1,2,3,4,5,q.comparison_fingerprint,7
-		 ) by_criterion GROUP BY local_date,kind,provider,model,gate_policy_version,comparison_fingerprint
-		), routes AS (
-		 SELECT (decided_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date, evaluation_type,
-		        COALESCE(routing_config_hash,'unknown:routing') AS route_fingerprint,(routing_config_hash IS NULL) AS config_unknown,
-		        count(*)::int AS total,
-		        count(*) FILTER (WHERE decision='review_requested')::int AS requested,
-		        count(*) FILTER (WHERE decision='continue')::int AS continued,
-		        count(*) FILTER (WHERE decision='error')::int AS errors,
-		        count(*) FILTER (WHERE decision='unknown')::int AS unknown,
-		        count(*) FILTER (WHERE dispatched_at IS NOT NULL)::int AS dispatched,
-		        count(*) FILTER (WHERE completion_status='completed')::int AS completed,
-		        CASE WHEN count(*) FILTER (WHERE decision='review_requested')=0 THEN NULL
-		          ELSE count(*) FILTER (WHERE decision='review_requested' AND dispatched_at IS NOT NULL)::float / count(*) FILTER (WHERE decision='review_requested') END AS followup_coverage
-		 FROM production_evaluation_routes WHERE (decided_at AT TIME ZONE 'Asia/Tokyo')::date=$2::date AND user_id=$1::uuid
-		 GROUP BY 1,2,routing_config_hash
-		), combined AS (
-		 SELECT e.*, COALESCE(c.criterion_distribution,'{}'::jsonb) AS criterion_distribution,
-		        0 AS route_total, 0 AS requested, 0 AS continued, 0 AS route_errors,
-		        0 AS route_unknown, 0 AS dispatched, 0 AS completed, NULL::float AS followup_coverage
-		 FROM evaluator e LEFT JOIN criteria c USING(local_date,kind,provider,model,gate_policy_version,comparison_fingerprint)
-		), route_rows AS (
-		 SELECT local_date,evaluation_type AS kind,'routing'::text AS provider,'routing-v1'::text AS model,'routing-v1'::text AS gate_policy_version,
-		        route_fingerprint,config_unknown,jsonb_build_object('routing_config_hash',CASE WHEN config_unknown THEN NULL ELSE route_fingerprint END) AS configuration,
-		        0 AS valid_count,0 AS pass_count,0 AS review_count,0 AS error_count,0 AS low_score_count,NULL::float AS avg_cost,
-		        '{}'::jsonb AS criterion_distribution,total AS route_total,requested,continued,errors AS route_errors,unknown AS route_unknown,
-		        dispatched,completed,followup_coverage
-		 FROM routes
-		), production_rows AS (
-		 SELECT local_date,kind,provider,model,gate_policy_version,COALESCE(comparison_fingerprint,'unknown:'||md5(kind||':'||provider||':'||model||':'||gate_policy_version)) AS comparison_fingerprint,config_unknown,configuration,
-		        valid_count,pass_count,review_count,error_count,low_score_count,avg_cost,criterion_distribution,route_total,requested,continued,route_errors,route_unknown,dispatched,completed,followup_coverage FROM combined
-		 UNION ALL SELECT local_date,kind,provider,model,gate_policy_version,route_fingerprint,config_unknown,configuration,valid_count,pass_count,review_count,error_count,low_score_count,avg_cost,criterion_distribution,route_total,requested,continued,route_errors,route_unknown,dispatched,completed,followup_coverage FROM route_rows
-		)
-		INSERT INTO eval_daily_signals(
-		 user_id,signal_source,local_date,timezone,evaluation_type,provider,model_id,comparison_fingerprint,config_unknown,configuration,
-		 valid_count,pass_count,review_count,error_count,pass_rate,low_score_count,low_score_rate,criterion_distribution,
-		 unique_routing_attempts,review_requested_count,direct_continue_count,routing_error_count,routing_unknown_count,
-		 review_dispatched_count,review_completed_count,escalation_requested_rate,escalation_dispatched_rate,escalation_completed_rate,followup_coverage,avg_cost_usd,sample_count,revision,aggregated_at
-		)
-		SELECT $1::uuid,'production',local_date,'Asia/Tokyo',kind,provider,model,
-	       comparison_fingerprint,config_unknown,configuration,
-		       valid_count,pass_count,review_count,error_count,
-		       CASE WHEN valid_count=0 THEN NULL ELSE pass_count::float/valid_count END,
-		       low_score_count,CASE WHEN valid_count=0 THEN NULL ELSE low_score_count::float/valid_count END,
-		       criterion_distribution,route_total,requested,continued,route_errors,route_unknown,dispatched,completed,
-		       CASE WHEN provider!='routing' OR requested+continued=0 THEN NULL ELSE requested::float/(requested+continued) END,
-		       CASE WHEN provider!='routing' OR requested=0 THEN NULL ELSE dispatched::float/requested END,
-		       CASE WHEN provider!='routing' OR dispatched=0 THEN NULL ELSE completed::float/dispatched END,followup_coverage,avg_cost,
-		       CASE WHEN provider='routing' THEN route_total ELSE valid_count END,1,now() FROM production_rows
-		ON CONFLICT(user_id,signal_source,local_date,timezone,evaluation_type,provider,model_id,comparison_fingerprint)
-		DO UPDATE SET valid_count=EXCLUDED.valid_count,pass_count=EXCLUDED.pass_count,review_count=EXCLUDED.review_count,
-		 error_count=EXCLUDED.error_count,pass_rate=EXCLUDED.pass_rate,low_score_count=EXCLUDED.low_score_count,
-		 low_score_rate=EXCLUDED.low_score_rate,criterion_distribution=EXCLUDED.criterion_distribution,
-		 configuration=EXCLUDED.configuration,unique_routing_attempts=EXCLUDED.unique_routing_attempts,review_requested_count=EXCLUDED.review_requested_count,
-		 direct_continue_count=EXCLUDED.direct_continue_count,routing_error_count=EXCLUDED.routing_error_count,
-		 routing_unknown_count=EXCLUDED.routing_unknown_count,review_dispatched_count=EXCLUDED.review_dispatched_count,
-		 review_completed_count=EXCLUDED.review_completed_count,escalation_requested_rate=EXCLUDED.escalation_requested_rate,
-		 escalation_dispatched_rate=EXCLUDED.escalation_dispatched_rate,escalation_completed_rate=EXCLUDED.escalation_completed_rate,followup_coverage=EXCLUDED.followup_coverage,
-		 avg_cost_usd=EXCLUDED.avg_cost_usd,sample_count=EXCLUDED.sample_count,aggregated_at=now()`, userID, localDay)
-	return err
+func (r *EvaluationLabProductionRepo) BackfillSignals(ctx context.Context, userID string, since, until time.Time) error {
+	return r.BackfillSignalsAsOf(ctx, userID, since, until, time.Now())
 }
 
-func (r *EvaluationLabProductionRepo) BackfillSignals(ctx context.Context, userID string, since, until time.Time) error {
-	start := since.In(time.FixedZone("JST", 9*60*60))
-	end := until.In(time.FixedZone("JST", 9*60*60))
+// BackfillSignalsAsOf uses the same scheduled cutoff on retried cron deliveries.
+func (r *EvaluationLabProductionRepo) BackfillSignalsAsOf(ctx context.Context, userID string, since, until, cutoff time.Time) error {
+	start := since.In(evaluationReportingZone)
+	end := until.In(evaluationReportingZone)
 	if end.Before(start) {
 		return fmt.Errorf("until must be on or after since")
 	}
@@ -238,7 +180,7 @@ func (r *EvaluationLabProductionRepo) BackfillSignals(ctx context.Context, userI
 		return fmt.Errorf("production signal backfill is limited to 366 days")
 	}
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
-		if err := r.AggregateDay(ctx, userID, day); err != nil {
+		if err := r.aggregateDayAsOf(ctx, userID, day, cutoff); err != nil {
 			return err
 		}
 	}
@@ -299,13 +241,14 @@ func (r *EvaluationLabProductionRepo) CreateBaselineCandidate(ctx context.Contex
 	numeratorColumn, denominatorSQL := "pass_count", "valid_count"
 	if provider == "routing" {
 		metricKey = "escalation_requested_rate"
-		minimumCountColumn = "unique_routing_attempts"
+		minimumCountColumn = "(review_requested_count+direct_continue_count)"
 		numeratorColumn, denominatorSQL = "review_requested_count", "(review_requested_count+direct_continue_count)"
 	}
 	query := fmt.Sprintf(`SELECT count(DISTINCT local_date),COALESCE(sum(sample_count),0),COALESCE(sum(%s),0),COALESCE(sum(%s),0),COALESCE(bool_or(config_unknown),true)
 	 FROM eval_daily_signals WHERE user_id=$1::uuid AND signal_source='production' AND evaluation_type=$2 AND provider=$3 AND model_id=$4
 	 AND comparison_fingerprint=$5 AND local_date BETWEEN $6::date AND $7::date AND %s >= $8
-	 AND (review_requested_count=0 OR followup_coverage >= $9)`, numeratorColumn, denominatorSQL, minimumCountColumn)
+	 AND aggregation_complete
+	 AND (provider<>'routing' OR (review_requested_count+direct_continue_count)::float8/nullif(unique_routing_attempts,0) >= $9)`, numeratorColumn, denominatorSQL, minimumCountColumn)
 	var days, samples, numerator, denominator int
 	var configUnknown bool
 	if err := r.db.QueryRow(ctx, query, userID, evaluationType, provider, modelID, fingerprint, start, end, criteria.MinDailyValidCount, criteria.MinFollowupCoverage).Scan(&days, &samples, &numerator, &denominator, &configUnknown); err != nil {
@@ -316,13 +259,8 @@ func (r *EvaluationLabProductionRepo) CreateBaselineCandidate(ctx context.Contex
 	}
 	criterionJSON := []byte(`{}`)
 	if provider != "routing" {
-		err := r.db.QueryRow(ctx, `SELECT COALESCE(jsonb_object_agg(dimension_key,jsonb_build_object('sample_count',threshold_count,'low_count',low_count,'low_rate',low_count::float/NULLIF(threshold_count,0))),'{}'::jsonb)
-		 FROM (SELECT d.key AS dimension_key,sum(COALESCE((d.value->>'threshold_count')::int,0)) AS threshold_count,
-		 sum(COALESCE((d.value->>'low_count')::int,0)) AS low_count
-		 FROM eval_daily_signals s CROSS JOIN LATERAL jsonb_each(s.criterion_distribution) d
-		 WHERE s.user_id=$1::uuid AND s.signal_source='production' AND s.evaluation_type=$2 AND s.provider=$3 AND s.model_id=$4
-		 AND s.comparison_fingerprint=$5 AND s.local_date BETWEEN $6::date AND $7::date AND s.valid_count >= $8
-		 AND (s.review_requested_count=0 OR s.followup_coverage >= $9) GROUP BY d.key) metrics WHERE threshold_count>0`, userID, evaluationType, provider, modelID, fingerprint, start, end, criteria.MinDailyValidCount, criteria.MinFollowupCoverage).Scan(&criterionJSON)
+		var err error
+		criterionJSON, err = r.productionBaselineCriteria(ctx, userID, evaluationType, provider, modelID, fingerprint, start, end, criteria.MinDailyValidCount)
 		if err != nil {
 			return "", err
 		}
@@ -348,33 +286,6 @@ func (r *EvaluationLabProductionRepo) CreateBaselineCandidate(ctx context.Contex
 	}
 	_, err = r.db.Exec(ctx, `INSERT INTO eval_audit(user_id,action,details) VALUES($1::uuid,'production_baseline_candidate_created',$2)`, userID, auditDetails)
 	return id, err
-}
-
-func (r *EvaluationLabProductionRepo) ApproveBaseline(ctx context.Context, userID, baselineID string, actor *string, reason string) error {
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	var kind, provider, modelID, fingerprint string
-	if err := tx.QueryRow(ctx, `SELECT evaluation_type,provider,model_id,comparison_fingerprint FROM eval_production_baselines WHERE id=$1::uuid AND user_id=$2::uuid AND status='pending' FOR UPDATE`, baselineID, userID).Scan(&kind, &provider, &modelID, &fingerprint); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE eval_production_baselines SET status='retired',retired_at=now() WHERE user_id=$1::uuid AND evaluation_type=$2 AND provider=$3 AND model_id=$4 AND comparison_fingerprint=$5 AND status='active'`, userID, kind, provider, modelID, fingerprint); err != nil {
-		return err
-	}
-	result, err := tx.Exec(ctx, `UPDATE eval_production_baselines SET status='active',approved_by=$3::uuid,reason=NULLIF($4,''),activated_at=now() WHERE id=$1::uuid AND user_id=$2::uuid AND status='pending'`, baselineID, userID, actor, reason)
-	if err != nil {
-		return err
-	}
-	if result.RowsAffected() != 1 {
-		return pgx.ErrNoRows
-	}
-	details, _ := json.Marshal(map[string]any{"baseline_id": baselineID, "reason": reason, "actor_id": actor})
-	if _, err := tx.Exec(ctx, `INSERT INTO eval_audit(user_id,action,details) VALUES($1::uuid,'production_baseline_approved',$2)`, userID, details); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }
 
 func (r *EvaluationLabProductionRepo) ListProductionBaselines(ctx context.Context, userID string) ([]ProductionBaseline, error) {
@@ -410,9 +321,17 @@ func (r *EvaluationLabProductionRepo) DetectChanges(ctx context.Context, userID 
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('sifto-production-eval:' || $1::text,0))`, userID); err != nil {
 		return err
 	}
+	rules := defaultProductionDetectorRules
+	if err := tx.QueryRow(ctx, `SELECT cusum_allowance,cusum_threshold FROM eval_lab_production_settings WHERE user_id=$1`, userID).
+		Scan(&rules.Allowance, &rules.Threshold); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err := detectEscalationTrackingGaps(ctx, tx, userID, localDay); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `SELECT id::text,evaluation_type,provider,model_id,comparison_fingerprint,
 	 CASE WHEN provider='routing' THEN escalation_requested_rate ELSE pass_rate END,
-	 CASE WHEN provider='routing' THEN review_requested_count+direct_continue_count ELSE valid_count END,criterion_distribution,revision
+	 CASE WHEN provider='routing' THEN review_requested_count+direct_continue_count ELSE valid_count END,`+productionCriterionJSON+`,revision
 	 FROM eval_daily_signals WHERE user_id=$1::uuid AND signal_source='production' AND local_date=$2::date
 	 AND ((provider='routing' AND escalation_requested_rate IS NOT NULL
 	 AND (review_requested_count+direct_continue_count)::float8/nullif(unique_routing_attempts,0)>=.9)
@@ -465,6 +384,9 @@ func (r *EvaluationLabProductionRepo) DetectChanges(ctx context.Context, userID 
 		}
 		delta := p.rate - baselineRate
 		seriesDigest := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%s:%s:%s:%s", p.typ, p.provider, p.model, p.fingerprint, baselineID, metricKey)))
+		if rules != defaultProductionDetectorRules {
+			seriesDigest = sha256.Sum256([]byte(fmt.Sprintf("%x:%g:%g", seriesDigest, rules.Allowance, rules.Threshold)))
+		}
 		seriesKey := "production:" + hex.EncodeToString(seriesDigest[:])
 		if err := tx.QueryRow(ctx, `SELECT greatest($3::date,coalesce(max((evidence_snapshot->>'recovery_local_date')::date),$3::date))::text
 			FROM eval_change_points WHERE user_id=$1 AND series_key=$2 AND state='resolved'`, userID, seriesKey, periodEnd).Scan(&periodEnd); err != nil {
@@ -474,28 +396,21 @@ func (r *EvaluationLabProductionRepo) DetectChanges(ctx context.Context, userID 
 		if err != nil {
 			return err
 		}
-		window := replayProductionObservations(observations, baselineRate)
-		metric, direction := classifyProductionChange(delta, window.Up, window.Down)
+		window := replayProductionWithRules(observations, baselineRate, rules)
+		metric, direction := classifyProductionObservation(delta, window, rules)
 		previousDelta := window.PreviousDelta
-		if previousDelta != nil && metric != "pass_rate_large_shift" {
-			switch {
-			case delta >= .10-1e-10 && *previousDelta >= .10-1e-10:
-				metric, direction = "pass_rate_shift", "up"
-			case delta <= -.10+1e-10 && *previousDelta <= -.10+1e-10:
-				metric, direction = "pass_rate_shift", "down"
-			case delta > -.1 && delta < .1 && *previousDelta > -.1 && *previousDelta < .1:
-				recovered, err := tx.Exec(ctx, `UPDATE eval_change_points SET state='resolved',state_updated_at=now(),
+		if previousDelta != nil && delta > -.1 && delta < .1 && *previousDelta > -.1 && *previousDelta < .1 {
+			recovered, err := tx.Exec(ctx, `UPDATE eval_change_points SET state='resolved',state_updated_at=now(),
 					state_reason='two comparable observations within 10 percentage points',
 					evidence_snapshot=evidence_snapshot||jsonb_build_object('recovery_local_date',$3::text)
 					WHERE user_id=$1 AND series_key=$2 AND criterion_key IS NULL AND state<>'resolved'
 					AND (evidence_snapshot->>'observed_local_date')::date<$3::date-1`, userID, seriesKey, localDay)
-				if err != nil {
-					return err
-				}
-				if recovered.RowsAffected() > 0 {
-					window.Up, window.Down = 0, 0
-					metric, direction = "", ""
-				}
+			if err != nil {
+				return err
+			}
+			if recovered.RowsAffected() > 0 {
+				window.Up, window.Down = 0, 0
+				metric, direction = "", ""
 			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO eval_change_point_state(user_id,series_key,detector_version,last_signal_day,cumulative_up,cumulative_down,last_zero_day)
@@ -514,7 +429,7 @@ func (r *EvaluationLabProductionRepo) DetectChanges(ctx context.Context, userID 
 			}
 		}
 		if p.provider != "routing" {
-			if err := r.detectCriterionChanges(ctx, tx, userID, p.id, seriesKey, baselineID, p.n, baselineUnknown, baselineCriteria, p.criteria, day); err != nil {
+			if err := r.detectCriterionChanges(ctx, tx, userID, p.id, seriesKey, baselineID, baselineUnknown, baselineCriteria, p.criteria, day); err != nil {
 				return err
 			}
 		}
@@ -561,10 +476,13 @@ func (r *EvaluationLabProductionRepo) DetectChanges(ctx context.Context, userID 
 			confidence = "inconclusive"
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO eval_change_points(user_id,signal_source,series_key,metric_key,baseline_id,detector_version,algorithm,direction,suspected_start_day,last_normal_day,signal_day_id,pre_rate,post_rate,delta_pp,sample_count,evidence_snapshot,confidence_status,dedupe_key,data_gap)
-		 VALUES($1::uuid,'production',$2,$3::text,$4::uuid,'cusum-v1',CASE WHEN $3::text LIKE '%cusum' THEN 'cusum' ELSE 'step' END,$5,$6::date,$17::date,$7::uuid,$8,$9,$10,$11,jsonb_build_object('baseline_id',$4::uuid,'baseline_days',$12::int,'baseline_sample_count',$13::int,'baseline_config_unknown',$14::boolean,'current_rate',$9::float8,'observation_revision',$18::int,'observed_local_date',$19::text,'detection_delay_days',$20::int),$15,$16,$21)
-		 ON CONFLICT(dedupe_key) DO NOTHING`, userID, seriesKey, metric, baselineID, direction, startDate, p.id, baselineRate, p.rate, delta*100, p.n, baselineDays, baselineSamples, baselineUnknown, confidence, dedupe, dateString(window.LastNormal), p.revision, localDay, lag, window.HasGap); err != nil {
+		 VALUES($1::uuid,'production',$2,$3::text,$4::uuid,'cusum-v1',CASE WHEN $3::text LIKE '%cusum' THEN 'cusum' ELSE 'step' END,$5,$6::date,$17::date,$7::uuid,$8,$9,$10,$11,jsonb_build_object('baseline_id',$4::uuid,'baseline_days',$12::int,'baseline_sample_count',$13::int,'baseline_config_unknown',$14::boolean,'current_rate',$9::float8,'observation_revision',$18::int,'observed_local_date',$19::text,'detection_delay_days',$20::int,'cusum_allowance',$22::float8,'cusum_threshold',$23::float8,'severity',CASE WHEN $3 LIKE '%large_shift' THEN 'critical' ELSE 'warning' END),$15,$16,$21)
+		 ON CONFLICT(dedupe_key) DO NOTHING`, userID, seriesKey, metric, baselineID, direction, startDate, p.id, baselineRate, p.rate, delta*100, p.n, baselineDays, baselineSamples, baselineUnknown, confidence, dedupe, dateString(window.LastNormal), p.revision, localDay, lag, window.HasGap, rules.Allowance, rules.Threshold); err != nil {
 			return err
 		}
+	}
+	if err := detectProductionPairChanges(ctx, tx, userID, localDay); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -604,50 +522,6 @@ func classifyProductionChange(delta, cumulativeUp, cumulativeDown float64) (stri
 	return "", ""
 }
 
-func (r *EvaluationLabProductionRepo) detectCriterionChanges(ctx context.Context, tx pgx.Tx, userID, signalID, seriesKey, baselineID string, currentCount int, baselineUnknown bool, baselineJSON, currentJSON []byte, day time.Time) error {
-	type metric struct {
-		SampleCount    int      `json:"sample_count"`
-		ThresholdCount int      `json:"threshold_count"`
-		LowCount       int      `json:"low_count"`
-		LowRate        *float64 `json:"low_rate"`
-	}
-	baseline := map[string]metric{}
-	current := map[string]metric{}
-	if err := json.Unmarshal(baselineJSON, &baseline); err != nil {
-		return err
-	}
-	if err := json.Unmarshal(currentJSON, &current); err != nil {
-		return err
-	}
-	localDay := day.In(time.FixedZone("JST", 9*60*60)).Format("2006-01-02")
-	for key, observed := range current {
-		prior, ok := baseline[key]
-		if !ok || observed.ThresholdCount < 30 || prior.SampleCount < 30 || observed.LowRate == nil || prior.LowRate == nil {
-			continue
-		}
-		metricKey, direction := classifyCriterionLowRateChange(*prior.LowRate, *observed.LowRate, prior.SampleCount, observed.ThresholdCount)
-		if metricKey == "" {
-			continue
-		}
-		delta := *observed.LowRate - *prior.LowRate
-		dedupe := fmt.Sprintf("%s:%s:%s:%s", userID, baselineID, key, localDay)
-		confidence := "suspected"
-		if baselineUnknown {
-			confidence = "inconclusive"
-		}
-		evidence, err := json.Marshal(map[string]any{"baseline_id": baselineID, "criterion_key": key, "baseline_low_rate": *prior.LowRate, "current_low_rate": *observed.LowRate, "baseline_sample_count": prior.SampleCount, "current_sample_count": observed.ThresholdCount, "config_unknown": baselineUnknown})
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO eval_change_points(user_id,signal_source,series_key,metric_key,criterion_key,baseline_id,detector_version,algorithm,direction,suspected_start_day,last_normal_day,signal_day_id,pre_rate,post_rate,delta_pp,sample_count,evidence_snapshot,confidence_status,dedupe_key)
-		 VALUES($1::uuid,'production',$2,'criterion_low_score_step',$3,$4::uuid,'criterion-step-v1','step',$5,$6::date,$6::date-1,$7::uuid,$8,$9,$10,$11,$12,$13,$14)
-		 ON CONFLICT(dedupe_key) DO NOTHING`, userID, seriesKey, key, baselineID, direction, localDay, signalID, *prior.LowRate, *observed.LowRate, delta*100, observed.ThresholdCount, evidence, confidence, dedupe); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func classifyCriterionLowRateChange(baselineRate, currentRate float64, baselineCount, currentCount int) (string, string) {
 	if baselineCount < 30 || currentCount < 30 {
 		return "", ""
@@ -673,7 +547,7 @@ func (r *EvaluationLabProductionRepo) ListSignals(ctx context.Context, userID st
 	 CASE WHEN review_requested_count+direct_continue_count=0 THEN NULL ELSE review_requested_count::float/(review_requested_count+direct_continue_count) END,
 	 CASE WHEN review_requested_count=0 THEN NULL ELSE review_dispatched_count::float/review_requested_count END,
 	 CASE WHEN review_dispatched_count=0 THEN NULL ELSE review_completed_count::float/review_dispatched_count END,
-	 avg_cost_usd,sample_count
+	 avg_cost_usd,sample_count,baseline_id::text,confidence_sample_count,low_confidence_count,decision_reasons
 	 FROM eval_daily_signals WHERE user_id=$1::uuid AND signal_source='production' AND local_date >= $2::date AND local_date <= $3::date
 		 ORDER BY local_date,evaluation_type,provider,model_id LIMIT 5000`, userID, since, until)
 	if err != nil {
@@ -687,13 +561,26 @@ func (r *EvaluationLabProductionRepo) ListSignals(ctx context.Context, userID st
 		if err := rows.Scan(&signal.ID, &signal.SignalSource, &signal.LocalDate, &signal.Timezone, &signal.EvaluationType, &signal.Provider, &signal.ModelID, &signal.ComparisonFingerprint, &signal.ConfigUnknown, &signal.Configuration, &signal.AggregationCutoff, &signal.Revision,
 			&signal.ValidCount, &signal.PassCount, &signal.ReviewCount, &signal.ErrorCount, &signal.PassRate, &signal.BaselineRate, &signal.DeltaPP, &distribution,
 			&signal.UniqueRoutes, &signal.ReviewRequested, &signal.DirectContinue, &signal.RoutingErrors, &signal.RoutingUnknown, &signal.ReviewDispatched, &signal.ReviewCompleted, &signal.FollowupCoverage,
-			&signal.ReviewRequestedRate, &signal.ReviewDispatchedRate, &signal.ReviewCompletedRate, &signal.AvgCostUSD, &signal.SampleCount); err != nil {
+			&signal.ReviewRequestedRate, &signal.ReviewDispatchedRate, &signal.ReviewCompletedRate, &signal.AvgCostUSD, &signal.SampleCount,
+			&signal.BaselineID, &signal.ConfidenceSampleCount, &signal.LowConfidenceCount, &signal.DecisionReasons); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(distribution, &signal.CriterionDistribution); err != nil {
 			return nil, err
 		}
 		signal.MetricKey = "pass_rate"
+		signal.Unit = "ratio"
+		signal.LowConfidenceRate = evaluationFraction(signal.LowConfidenceCount, signal.ConfidenceSampleCount)
+		switch {
+		case signal.ConfigUnknown:
+			signal.ComparisonStatus = "configuration_unknown"
+		case signal.SampleCount == 0:
+			signal.ComparisonStatus = "insufficient_data"
+		case signal.BaselineID == nil:
+			signal.ComparisonStatus = "baseline_pending"
+		default:
+			signal.ComparisonStatus = "comparable"
+		}
 		if signal.Provider == "routing" {
 			signal.MetricKey = "escalation_requested_rate"
 		}

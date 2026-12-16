@@ -13,6 +13,13 @@ type productionObservation struct {
 	Rate float64
 }
 
+type ProductionDetectorRules struct {
+	Allowance float64 `json:"cusum_allowance"`
+	Threshold float64 `json:"cusum_threshold"`
+}
+
+var defaultProductionDetectorRules = ProductionDetectorRules{Allowance: .05, Threshold: .25}
+
 type productionChangeWindow struct {
 	Up, Down      float64
 	UpStart       *time.Time
@@ -25,6 +32,10 @@ type productionChangeWindow struct {
 // Replay the canonical observations in date order. A correction to a prior
 // day's counts changes the next calculation without consuming a day twice.
 func replayProductionObservations(observations []productionObservation, baseline float64) productionChangeWindow {
+	return replayProductionWithRules(observations, baseline, defaultProductionDetectorRules)
+}
+
+func replayProductionWithRules(observations []productionObservation, baseline float64, rules ProductionDetectorRules) productionChangeWindow {
 	var result productionChangeWindow
 	var lastDay time.Time
 	var lastDelta float64
@@ -38,7 +49,7 @@ func replayProductionObservations(observations []productionObservation, baseline
 			result.PreviousDelta = &previous
 		}
 		delta := observation.Rate - baseline
-		up, down := advanceProductionCUSUM(result.Up, result.Down, delta)
+		up, down := maxFloat(0, result.Up+delta-rules.Allowance), maxFloat(0, result.Down-delta-rules.Allowance)
 		switch {
 		case up <= 1e-10:
 			result.UpStart = nil
@@ -53,7 +64,7 @@ func replayProductionObservations(observations []productionObservation, baseline
 			day := observation.Day
 			result.DownStart = &day
 		}
-		if math.Abs(delta) < .05 {
+		if math.Abs(delta) < rules.Allowance {
 			day := observation.Day
 			result.LastNormal = &day
 		}
@@ -61,6 +72,26 @@ func replayProductionObservations(observations []productionObservation, baseline
 		lastDay, lastDelta = observation.Day, delta
 	}
 	return result
+}
+
+func classifyProductionObservation(delta float64, window productionChangeWindow, rules ProductionDetectorRules) (string, string) {
+	const epsilon = 1e-10
+	switch {
+	case delta <= -.20+epsilon:
+		return "pass_rate_large_shift", "down"
+	case delta >= .20-epsilon:
+		return "pass_rate_large_shift", "up"
+	case window.PreviousDelta != nil && delta >= .10-epsilon && *window.PreviousDelta >= .10-epsilon:
+		return "pass_rate_shift", "up"
+	case window.PreviousDelta != nil && delta <= -.10+epsilon && *window.PreviousDelta <= -.10+epsilon:
+		return "pass_rate_shift", "down"
+	case window.Down >= rules.Threshold-epsilon:
+		return "pass_rate_cusum", "down"
+	case window.Up >= rules.Threshold-epsilon:
+		return "pass_rate_cusum", "up"
+	default:
+		return "", ""
+	}
 }
 
 func productionObservations(ctx context.Context, tx pgx.Tx, user, kind, provider, model, fingerprint, periodEnd, observedDay string, minimum int) ([]productionObservation, error) {

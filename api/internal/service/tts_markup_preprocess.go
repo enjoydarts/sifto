@@ -227,6 +227,8 @@ func (s *TTSMarkupPreprocessService) loadProviderKey(ctx context.Context, userID
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetFireworksAPIKeyEncrypted, s.cipher, userID, "fireworks api key is not configured")
 	case "openai":
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOpenAIAPIKeyEncrypted, s.cipher, userID, "openai api key is not configured")
+	case "otari":
+		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOtariAPIKeyEncrypted, s.cipher, userID, "otari api key is not configured")
 	case "openrouter":
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOpenRouterAPIKeyEncrypted, s.cipher, userID, "openrouter api key is not configured")
 	case "poe":
@@ -293,6 +295,8 @@ func hasFishPreprocessProviderKey(settings *model.UserSettings, provider string)
 		return settings.HasOpenAIAPIKey
 	case "openrouter":
 		return settings.HasOpenRouterAPIKey
+	case "otari":
+		return settings.HasOtariAPIKey
 	case "poe":
 		return settings.HasPoeAPIKey
 	case "siliconflow":

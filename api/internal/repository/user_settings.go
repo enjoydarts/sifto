@@ -92,6 +92,7 @@ func (r *UserSettingsRepo) GetByUserID(ctx context.Context, userID string) (*mod
 	var siliconflowAPIKeyEnc *string
 	var azureSpeechAPIKeyEnc *string
 	var openrouterAPIKeyEnc *string
+	var otariAPIKeyEnc *string
 	var aivisAPIKeyEnc *string
 	var fishAPIKeyEnc *string
 	var elevenLabsAPIKeyEnc *string
@@ -147,6 +148,8 @@ func (r *UserSettingsRepo) GetByUserID(ctx context.Context, userID string) (*mod
 		       azure_speech_region,
 		       openrouter_api_key_enc,
 		       openrouter_api_key_last4,
+		       otari_api_key_enc,
+		       otari_api_key_last4,
 		       aivis_api_key_enc,
 		       aivis_api_key_last4,
 		       fish_api_key_enc,
@@ -263,6 +266,8 @@ func (r *UserSettingsRepo) GetByUserID(ctx context.Context, userID string) (*mod
 		&v.AzureSpeechRegion,
 		&openrouterAPIKeyEnc,
 		&v.OpenRouterAPIKeyLast4,
+		&otariAPIKeyEnc,
+		&v.OtariAPIKeyLast4,
 		&aivisAPIKeyEnc,
 		&v.AivisAPIKeyLast4,
 		&fishAPIKeyEnc,
@@ -354,6 +359,7 @@ func (r *UserSettingsRepo) GetByUserID(ctx context.Context, userID string) (*mod
 	v.HasSiliconFlowAPIKey = siliconflowAPIKeyEnc != nil && *siliconflowAPIKeyEnc != ""
 	v.HasAzureSpeechAPIKey = azureSpeechAPIKeyEnc != nil && *azureSpeechAPIKeyEnc != ""
 	v.HasOpenRouterAPIKey = openrouterAPIKeyEnc != nil && *openrouterAPIKeyEnc != ""
+	v.HasOtariAPIKey = otariAPIKeyEnc != nil && *otariAPIKeyEnc != ""
 	v.HasAivisAPIKey = aivisAPIKeyEnc != nil && *aivisAPIKeyEnc != ""
 	v.HasFishAudioAPIKey = fishAPIKeyEnc != nil && *fishAPIKeyEnc != ""
 	v.HasElevenLabsAPIKey = elevenLabsAPIKeyEnc != nil && *elevenLabsAPIKeyEnc != ""
@@ -1061,6 +1067,26 @@ func (r *UserSettingsRepo) GetOpenRouterAPIKeyEncrypted(ctx context.Context, use
 	return v, nil
 }
 
+func (r *UserSettingsRepo) GetOtariAPIKeyEncrypted(ctx context.Context, userID string) (*string, error) {
+	var v *string
+	err := r.db.QueryRow(ctx, `
+		SELECT otari_api_key_enc
+		FROM user_settings
+		WHERE user_id = $1`,
+		userID,
+	).Scan(&v)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if v == nil || *v == "" {
+		return nil, nil
+	}
+	return v, nil
+}
+
 func (r *UserSettingsRepo) GetPoeAPIKeyEncrypted(ctx context.Context, userID string) (*string, error) {
 	var v *string
 	err := r.db.QueryRow(ctx, `
@@ -1677,6 +1703,22 @@ func (r *UserSettingsRepo) SetOpenRouterAPIKey(ctx context.Context, userID, encr
 	return r.GetByUserID(ctx, userID)
 }
 
+func (r *UserSettingsRepo) SetOtariAPIKey(ctx context.Context, userID, encryptedKey, last4 string) (*model.UserSettings, error) {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO user_settings (user_id, otari_api_key_enc, otari_api_key_last4)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (user_id) DO UPDATE
+		SET otari_api_key_enc = EXCLUDED.otari_api_key_enc,
+		    otari_api_key_last4 = EXCLUDED.otari_api_key_last4,
+		    updated_at = NOW()`,
+		userID, encryptedKey, last4,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetByUserID(ctx, userID)
+}
+
 func (r *UserSettingsRepo) SetAivisAPIKey(ctx context.Context, userID, encryptedKey, last4 string) (*model.UserSettings, error) {
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO user_settings (user_id, aivis_api_key_enc, aivis_api_key_last4)
@@ -2139,6 +2181,22 @@ func (r *UserSettingsRepo) ClearOpenRouterAPIKey(ctx context.Context, userID str
 		ON CONFLICT (user_id) DO UPDATE
 		SET openrouter_api_key_enc = NULL,
 		    openrouter_api_key_last4 = NULL,
+		    updated_at = NOW()`,
+		userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetByUserID(ctx, userID)
+}
+
+func (r *UserSettingsRepo) ClearOtariAPIKey(ctx context.Context, userID string) (*model.UserSettings, error) {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO user_settings (user_id, otari_api_key_enc, otari_api_key_last4)
+		VALUES ($1, NULL, NULL)
+		ON CONFLICT (user_id) DO UPDATE
+		SET otari_api_key_enc = NULL,
+		    otari_api_key_last4 = NULL,
 		    updated_at = NOW()`,
 		userID,
 	)

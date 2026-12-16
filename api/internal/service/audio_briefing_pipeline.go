@@ -56,11 +56,13 @@ type audioBriefingTurnBatchResult struct {
 
 func selectAudioBriefingOpenAICompatibleKey(
 	provider string,
-	openAIKey, openRouterKey, togetherKey, moonshotKey, minimaxKey, xiaomiMiMoKey, poeKey, siliconFlowKey, featherlessKey, deepinfraKey, cerebrasKey *string,
+	openAIKey, openRouterKey, togetherKey, moonshotKey, minimaxKey, xiaomiMiMoKey, poeKey, siliconFlowKey, featherlessKey, deepinfraKey, cerebrasKey, otariKey *string,
 ) *string {
 	switch provider {
 	case "openrouter":
 		return openRouterKey
+	case "otari":
+		return otariKey
 	case "together":
 		return togetherKey
 	case "moonshot":
@@ -507,6 +509,7 @@ func (o *AudioBriefingOrchestrator) buildSingleDraft(
 	deepinfraKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetDeepInfraAPIKeyEncrypted, o.cipher, userID, "")
 	cerebrasKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetCerebrasAPIKeyEncrypted, o.cipher, userID, "")
 	openAIKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOpenAIAPIKeyEncrypted, o.cipher, userID, "")
+	otariKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOtariAPIKeyEncrypted, o.cipher, userID, "")
 
 	normalizedPersona := normalizeAudioBriefingPersona(persona)
 	introContext := buildAudioBriefingIntroContext(slotStartedAt, briefingSettings.ProgramName)
@@ -557,6 +560,7 @@ func (o *AudioBriefingOrchestrator) buildSingleDraft(
 					featherlessKey,
 					deepinfraKey,
 					cerebrasKey,
+					otariKey,
 				)
 				resp, err := generateAudioBriefingScriptWithRetry(workerCtx, func(callCtx context.Context) (*AudioBriefingScriptResponse, error) {
 					return o.worker.GenerateAudioBriefingScriptWithModel(
@@ -746,6 +750,7 @@ func (o *AudioBriefingOrchestrator) buildDuoDraft(
 	deepinfraKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetDeepInfraAPIKeyEncrypted, o.cipher, job.UserID, "")
 	cerebrasKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetCerebrasAPIKeyEncrypted, o.cipher, job.UserID, "")
 	openAIKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOpenAIAPIKeyEncrypted, o.cipher, job.UserID, "")
+	otariKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOtariAPIKeyEncrypted, o.cipher, job.UserID, "")
 
 	introContext := buildAudioBriefingIntroContext(job.SlotStartedAtJST, briefingSettings.ProgramName)
 	workerArticles := make([]AudioBriefingScriptArticle, 0, len(items))
@@ -790,6 +795,7 @@ func (o *AudioBriefingOrchestrator) buildDuoDraft(
 				featherlessKey,
 				deepinfraKey,
 				cerebrasKey,
+				otariKey,
 			)
 			resp, err := generateAudioBriefingScriptWithRetry(workerCtx, func(callCtx context.Context) (*AudioBriefingScriptResponse, error) {
 				return o.worker.GenerateAudioBriefingScriptWithModel(
@@ -2083,6 +2089,8 @@ func hasAudioBriefingProviderKey(settings *model.UserSettings, provider string) 
 		return settings.HasOpenAIAPIKey
 	case "openrouter":
 		return settings.HasOpenRouterAPIKey
+	case "otari":
+		return settings.HasOtariAPIKey
 	case "poe":
 		return settings.HasPoeAPIKey
 	case "siliconflow":

@@ -67,6 +67,7 @@ func NewHandler(db *pgxpool.Pool, worker *service.WorkerClient, resend *service.
 	register(exportObsidianFavoritesFn(client, db, obsidianExport))
 	register(trackProviderModelUpdatesFn(client, db, oneSignal))
 	register(syncOpenRouterModelsFn(client, db, resend, oneSignal))
+	register(syncOtariModelsFn(client, db, resend, oneSignal))
 	register(syncPoeUsageHistoryFn(client, db, keyProvider))
 	register(generateAudioBriefingsFn(client, db, worker, cache))
 	register(runAudioBriefingPipelineFn(client, db, worker, cache))

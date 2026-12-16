@@ -245,6 +245,10 @@ func (s *SourceSuggestionService) BuildSourceRecommendations(ctx context.Context
 	// Feed affinity and reading/favorite counts stay on the server.
 	var positiveExamples, negativeExamples []RankFeedSuggestionsExample
 
+	if LLMProviderForModel(anthropicSourceSuggestionModel) == "otari" && allKeys["otari"] != nil {
+		resolved = resolvedProviderKeys{SelectedModel: anthropicSourceSuggestionModel, OtariAPIKey: allKeys["otari"]}
+	}
+
 	registered := map[string]bool{}
 	startAt := time.Now()
 	isOverBudget := func() bool { return time.Since(startAt) >= sourceSuggestionMaxLatency }
@@ -275,7 +279,7 @@ func (s *SourceSuggestionService) BuildSourceRecommendations(ctx context.Context
 	}
 
 	cands := map[string]*sourceSuggestionAgg{}
-	aiReady := (resolved.AnthropicAPIKey != nil || resolved.GoogleAPIKey != nil || resolved.GroqAPIKey != nil || resolved.FireworksAPIKey != nil || resolved.DeepseekAPIKey != nil || resolved.AlibabaAPIKey != nil || resolved.MistralAPIKey != nil || resolved.TogetherAPIKey != nil || resolved.MoonshotAPIKey != nil || resolved.MiniMaxAPIKey != nil || resolved.XiaomiMiMoAPIKey != nil || resolved.XAIAPIKey != nil || resolved.ZAIAPIKey != nil || resolved.OpenAIAPIKey != nil || resolved.OpenRouterAPIKey != nil || resolved.PoeAPIKey != nil || resolved.SiliconFlowAPIKey != nil || resolved.FeatherlessAPIKey != nil || resolved.DeepInfraAPIKey != nil) && s.worker != nil
+	aiReady := (resolved.AnthropicAPIKey != nil || resolved.GoogleAPIKey != nil || resolved.GroqAPIKey != nil || resolved.FireworksAPIKey != nil || resolved.DeepseekAPIKey != nil || resolved.AlibabaAPIKey != nil || resolved.MistralAPIKey != nil || resolved.TogetherAPIKey != nil || resolved.MoonshotAPIKey != nil || resolved.MiniMaxAPIKey != nil || resolved.XiaomiMiMoAPIKey != nil || resolved.XAIAPIKey != nil || resolved.ZAIAPIKey != nil || resolved.OpenAIAPIKey != nil || resolved.OpenRouterAPIKey != nil || resolved.OtariAPIKey != nil || resolved.PoeAPIKey != nil || resolved.SiliconFlowAPIKey != nil || resolved.FeatherlessAPIKey != nil || resolved.DeepInfraAPIKey != nil) && s.worker != nil
 	var seedLLMMeta map[string]any
 	timedOutInAiStep := false
 	if aiReady {
@@ -299,6 +303,7 @@ func (s *SourceSuggestionService) BuildSourceRecommendations(ctx context.Context
 			resolved.MoonshotAPIKey,
 			resolved.MiniMaxAPIKey,
 			resolved.OpenRouterAPIKey,
+			resolved.OtariAPIKey,
 			resolved.PoeAPIKey,
 			resolved.SiliconFlowAPIKey,
 			resolved.FeatherlessAPIKey,
@@ -378,6 +383,7 @@ func (s *SourceSuggestionService) BuildSourceRecommendations(ctx context.Context
 		resolved.MoonshotAPIKey,
 		resolved.MiniMaxAPIKey,
 		resolved.OpenRouterAPIKey,
+		resolved.OtariAPIKey,
 		resolved.PoeAPIKey,
 		resolved.SiliconFlowAPIKey,
 		resolved.FeatherlessAPIKey,
@@ -430,6 +436,7 @@ func (s *SourceSuggestionService) rankSourceSuggestionsWithLLM(
 	moonshotAPIKey *string,
 	minimaxAPIKey *string,
 	openRouterAPIKey *string,
+	otariAPIKey *string,
 	poeAPIKey *string,
 	siliconFlowAPIKey *string,
 	featherlessAPIKey *string,
@@ -469,7 +476,7 @@ func (s *SourceSuggestionService) rankSourceSuggestionsWithLLM(
 	hasXAI := xaiAPIKey != nil && strings.TrimSpace(*xaiAPIKey) != ""
 	hasZAI := zaiAPIKey != nil && strings.TrimSpace(*zaiAPIKey) != ""
 	hasOpenAI := openAIAPIKey != nil && strings.TrimSpace(*openAIAPIKey) != ""
-	if !hasAnthropic && !hasGoogle && !hasGroq && !hasFireworks && !hasDeepSeek && !hasAlibaba && !hasMistral && !hasTogether && !hasMoonshot && !hasOpenRouter && !hasPoe && !hasSiliconFlow && !hasFeatherless && !hasCerebras && !hasXAI && !hasZAI && !hasOpenAI {
+	if !hasAnthropic && !hasGoogle && !hasGroq && !hasFireworks && !hasDeepSeek && !hasAlibaba && !hasMistral && !hasTogether && !hasMoonshot && !hasOpenRouter && otariAPIKey == nil && !hasPoe && !hasSiliconFlow && !hasFeatherless && !hasCerebras && !hasXAI && !hasZAI && !hasOpenAI {
 		return nil
 	}
 	existing := make([]RankFeedSuggestionsExistingSource, 0, len(sources))
@@ -518,6 +525,7 @@ func (s *SourceSuggestionService) rankSourceSuggestionsWithLLM(
 		moonshotAPIKey,
 		minimaxAPIKey,
 		openRouterAPIKey,
+		otariAPIKey,
 		poeAPIKey,
 		siliconFlowAPIKey,
 		featherlessAPIKey,
@@ -668,6 +676,7 @@ type resolvedProviderKeys struct {
 	XAIAPIKey         *string
 	ZAIAPIKey         *string
 	OpenRouterAPIKey  *string
+	OtariAPIKey       *string
 	PoeAPIKey         *string
 	SiliconFlowAPIKey *string
 	FeatherlessAPIKey *string
@@ -848,6 +857,7 @@ func (s *SourceSuggestionService) expandSourceSuggestionsWithLLMSeeds(
 	moonshotAPIKey *string,
 	minimaxAPIKey *string,
 	openRouterAPIKey *string,
+	otariAPIKey *string,
 	poeAPIKey *string,
 	siliconFlowAPIKey *string,
 	featherlessAPIKey *string,
@@ -895,6 +905,7 @@ func (s *SourceSuggestionService) expandSourceSuggestionsWithLLMSeeds(
 		moonshotAPIKey,
 		minimaxAPIKey,
 		openRouterAPIKey,
+		otariAPIKey,
 		poeAPIKey,
 		siliconFlowAPIKey,
 		featherlessAPIKey,

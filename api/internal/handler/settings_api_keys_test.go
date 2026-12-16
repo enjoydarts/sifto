@@ -568,3 +568,34 @@ func TestSettingsHandlerDeleteCartesiaAPIKey(t *testing.T) {
 		t.Fatalf("cartesia_api_key_last4 = %#v, want nil", resp.CartesiaAPIKeyLast4)
 	}
 }
+
+func TestSettingsHandlerOtariKeySaveAndDelete(t *testing.T) {
+	handler := newSettingsHandlerForAPIKeyTest(t)
+	const userID = "00000000-0000-4000-8000-000000000051"
+	const key = "otari-test-value-abcd"
+	setReq := httptest.NewRequest(http.MethodPost, "/api/settings/otari-key", bytes.NewBufferString(`{"api_key":"`+key+`"}`))
+	setReq = setReq.WithContext(context.WithValue(setReq.Context(), middleware.UserIDKey, userID))
+	rec := httptest.NewRecorder()
+	handler.SetOtariAPIKey(rec, setReq)
+	if rec.Code != http.StatusOK || bytes.Contains(rec.Body.Bytes(), []byte(key)) {
+		t.Fatalf("unexpected key save response: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var status struct {
+		HasKey bool    `json:"has_otari_api_key"`
+		Last4  *string `json:"otari_api_key_last4"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil || !status.HasKey || status.Last4 == nil || *status.Last4 != "abcd" {
+		t.Fatalf("unexpected saved key status %+v: %v", status, err)
+	}
+
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/settings/otari-key", nil)
+	delReq = delReq.WithContext(context.WithValue(delReq.Context(), middleware.UserIDKey, userID))
+	rec = httptest.NewRecorder()
+	handler.DeleteOtariAPIKey(rec, delReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected delete response: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil || status.HasKey || status.Last4 != nil {
+		t.Fatalf("unexpected cleared key status %+v: %v", status, err)
+	}
+}

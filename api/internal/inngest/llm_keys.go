@@ -98,7 +98,7 @@ func llmKeysTuple(provider string, key, model *string) (*llmRuntime, error) {
 		rt.FireworksKey = key
 	case "openai":
 		rt.OpenAIKey = key
-	case "openrouter":
+	case "openrouter", "otari":
 		rt.OpenAIKey = key
 	case "poe":
 		rt.OpenAIKey = key

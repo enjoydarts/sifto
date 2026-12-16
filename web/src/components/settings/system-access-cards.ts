@@ -23,6 +23,7 @@ export type AccessProviderID =
   | "poe"
   | "siliconflow"
   | "openrouter"
+  | "otari"
   | "deepinfra"
   | "featherless"
   | "azure_speech"
@@ -275,6 +276,14 @@ const ACCESS_CARD_METADATA: AccessCardMetadata[] = [
     notSetKey: "settings.openrouterNotSet",
     placeholder: "sk-or-v1-...",
     selectStatus: (settings) => ({ configured: settings.has_openrouter_api_key, last4: settings.openrouter_api_key_last4 }),
+  },
+  {
+    id: "otari",
+    titleKey: "settings.otariTitle",
+    descriptionKey: "settings.otariDescription",
+    notSetKey: "settings.otariNotSet",
+    placeholder: "otk_...",
+    selectStatus: (settings) => ({ configured: Boolean(settings.has_otari_api_key), last4: settings.otari_api_key_last4 ?? null }),
   },
   {
     id: "deepinfra",

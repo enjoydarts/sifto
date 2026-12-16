@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"reflect"
 	"regexp"
@@ -28,6 +29,7 @@ type SettingsService struct {
 	obsidianRepo            *repository.ObsidianExportRepo
 	llmUsageRepo            *repository.LLMUsageLogRepo
 	openRouterOverrideRepo  *repository.OpenRouterModelOverrideRepo
+	otariModels             *OtariModelSyncService
 	notificationRuleRepo    *repository.NotificationPriorityRepo
 	uiFontCatalog           *UIFontCatalogService
 	cipher                  *SecretCipher
@@ -125,6 +127,8 @@ type SettingsGetPayload struct {
 	SiliconFlowAPIKeyLast4 *string `json:"siliconflow_api_key_last4,omitempty"`
 	HasOpenRouterAPIKey    bool    `json:"has_openrouter_api_key"`
 	OpenRouterAPIKeyLast4  *string `json:"openrouter_api_key_last4,omitempty"`
+	HasOtariAPIKey         bool    `json:"has_otari_api_key"`
+	OtariAPIKeyLast4       *string `json:"otari_api_key_last4,omitempty"`
 	HasDeepInfraAPIKey     bool    `json:"has_deepinfra_api_key"`
 	DeepInfraAPIKeyLast4   *string `json:"deepinfra_api_key_last4,omitempty"`
 	HasFeatherlessAPIKey   bool    `json:"has_featherless_api_key"`
@@ -1000,14 +1004,32 @@ func validateCatalogChatModel(catalog *LLMCatalog, model *string, settingKey str
 
 func (s *SettingsService) LLMCatalog(ctx context.Context, userID string) (*LLMCatalog, error) {
 	catalog := LLMCatalogData()
-	if s.openRouterOverrideRepo == nil || strings.TrimSpace(userID) == "" {
+	if strings.TrimSpace(userID) == "" {
 		return catalog, nil
 	}
-	overrides, err := s.openRouterOverrideRepo.ListByUser(ctx, userID)
-	if err != nil {
-		return nil, err
+	if s.openRouterOverrideRepo != nil {
+		overrides, err := s.openRouterOverrideRepo.ListByUser(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		catalog = ApplyUserOpenRouterOverridesToCatalog(catalog, overrides)
 	}
-	return ApplyUserOpenRouterOverridesToCatalog(catalog, overrides), nil
+	if s.otariModels != nil {
+		snapshot, err := s.otariModels.Get(ctx, userID)
+		switch {
+		case err == nil && len(snapshot.Models) > 0:
+			userCatalog := *catalog
+			userCatalog.ChatModels = append(append([]LLMModelCatalog(nil), catalog.ChatModels...), OtariModelsToCatalogModels(snapshot.Models)...)
+			catalog = &userCatalog
+		case err != nil && !errors.Is(err, ErrOtariAPIKeyRequired):
+			log.Printf("failed to load Otari model catalog: %v", err)
+		}
+	}
+	return catalog, nil
+}
+
+func (s *SettingsService) SetOtariModelSyncService(models *OtariModelSyncService) {
+	s.otariModels = models
 }
 
 func (s *SettingsService) UpdateLLMModels(ctx context.Context, userID string, in UpdateLLMModelsInput) (*model.UserSettings, error) {
@@ -1429,6 +1451,8 @@ func (s *SettingsService) SetAPIKey(ctx context.Context, userID, provider, apiKe
 		return s.repo.SetAzureSpeechAPIKey(ctx, userID, enc, last4)
 	case "openrouter":
 		return s.repo.SetOpenRouterAPIKey(ctx, userID, enc, last4)
+	case "otari":
+		return s.repo.SetOtariAPIKey(ctx, userID, enc, last4)
 	case "aivis":
 		return s.repo.SetAivisAPIKey(ctx, userID, enc, last4)
 	case "fish":
@@ -1492,6 +1516,8 @@ func (s *SettingsService) DeleteAPIKey(ctx context.Context, userID, provider str
 		return s.repo.ClearAzureSpeechAPIKey(ctx, userID)
 	case "openrouter":
 		return s.repo.ClearOpenRouterAPIKey(ctx, userID)
+	case "otari":
+		return s.repo.ClearOtariAPIKey(ctx, userID)
 	case "aivis":
 		return s.repo.ClearAivisAPIKey(ctx, userID)
 	case "fish":

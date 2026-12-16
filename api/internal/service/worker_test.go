@@ -59,6 +59,7 @@ func TestSelectOpenAICompatibleKeyPrefersProviderSpecificKey(t *testing.T) {
 	featherlessKey := workerTestStringPtr("featherless-key")
 	deepinfraKey := workerTestStringPtr("deepinfra-key")
 	cerebrasKey := workerTestStringPtr("cerebras-key")
+	otariKey := workerTestStringPtr("otari-key")
 	openAIKey := workerTestStringPtr("openai-key")
 
 	tests := []struct {
@@ -69,6 +70,7 @@ func TestSelectOpenAICompatibleKeyPrefersProviderSpecificKey(t *testing.T) {
 		{name: "together", model: workerTestStringPtr("together::openai/gpt-oss-20b"), want: togetherKey},
 		{name: "moonshot", model: workerTestStringPtr("kimi-k2-turbo-preview"), want: moonshotKey},
 		{name: "openrouter", model: workerTestStringPtr("openrouter::openai/gpt-5.4-mini"), want: openRouterKey},
+		{name: "otari", model: workerTestStringPtr("otari::nebius:vendor/model"), want: otariKey},
 		{name: "poe", model: workerTestStringPtr("poe::claude-sonnet-4"), want: poeKey},
 		{name: "siliconflow", model: workerTestStringPtr("siliconflow::Qwen/Qwen3-Next-80B-A3B-Instruct"), want: siliconFlowKey},
 		{name: "minimax", model: workerTestStringPtr("MiniMax-M2.5"), want: minimaxKey},
@@ -82,7 +84,7 @@ func TestSelectOpenAICompatibleKeyPrefersProviderSpecificKey(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := selectOpenAICompatibleKey(tt.model, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, openAIKey)
+			got := selectOpenAICompatibleKey(tt.model, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, otariKey, openAIKey)
 			if got == nil || tt.want == nil || *got != *tt.want {
 				t.Fatalf("got %v, want %v", workerTestDerefString(got), workerTestDerefString(tt.want))
 			}

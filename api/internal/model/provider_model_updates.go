@@ -4,7 +4,7 @@ import "time"
 
 func ExcludeFromProviderModelSnapshots(provider string) bool {
 	switch provider {
-	case "aivis", "openrouter", "poe", "featherless", "deepinfra":
+	case "aivis", "openrouter", "otari", "poe", "featherless", "deepinfra":
 		return true
 	default:
 		return false

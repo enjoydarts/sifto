@@ -99,6 +99,9 @@ def provider_for_model(model: str | None) -> str:
                 return str(item.get("provider") or "").strip()
     lower = m.lower()
     for provider in catalog.get("providers", []):
+        alias_prefix = str(provider.get("alias_prefix") or "").strip()
+        if alias_prefix and m.startswith(alias_prefix):
+            return str(provider.get("id") or "").strip()
         for exact in provider.get("match_exact", []):
             if lower == str(exact or "").strip().lower():
                 return str(provider.get("id") or "").strip()

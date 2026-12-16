@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { buildOptionsForChatModel, buildOptionsForPurpose, buildUnavailableSelectedModelWarnings } from "./llm-model-options.ts";
+import { inferProviderLabelFromModelID } from "./llm-provider-metadata.ts";
 
 const t = (key, fallback) => fallback ?? key;
 
@@ -29,6 +30,28 @@ test("long-context pricing inherits omitted base rates and allows models without
   assert.match(options[0].note, /Above 100: in \$3 \/ out \$2 \/ cached in \$0\.1/);
   assert.match(options[1].note, /Above 100: in \$3 \/ out \$4 \/ cached in -/);
   assert.match(options[2].note, /Above 100: in \$1 \/ out \$2 \/ cached in \$0/);
+});
+
+test("Otari catalog IDs retain provider identity and show fetched prices", () => {
+  const catalog = {
+    chat_models: [{
+      id: "otari::openai/gpt-oss-120b",
+      provider: "otari",
+      available_purposes: ["summary"],
+      pricing: {
+        input_per_mtok_usd: 0.15,
+        output_per_mtok_usd: 0.6,
+        cache_read_per_mtok_usd: 0.05,
+      },
+    }],
+    embedding_models: [],
+  };
+  const [option] = buildOptionsForPurpose(catalog, "summary", undefined, t);
+  assert.equal(option.value, "otari::openai/gpt-oss-120b");
+  assert.match(option.note, /cached in \$0\.05/);
+  assert.match(option.note, /in \$0\.15/);
+  assert.match(option.note, /out \$0\.6/);
+  assert.equal(inferProviderLabelFromModelID(option.value, t), "Otari.ai");
 });
 
 test("buildOptionsForPurpose keeps featherless unavailable and removed models visible but disabled", () => {

@@ -19,7 +19,7 @@ export const jaDict: Dict = {
   "nav.llmAnalysis": "LLM分析",
   "nav.providerModelSnapshots": "モデル一覧",
   "nav.openrouterModels": "OpenRouter",
-  "nav.otariModels": "Otari.ai モデル",
+  "nav.otariModels": "Otari.ai",
   "otariModels.description": "登録したAPIキーで利用できるモデルと、100万トークンあたりのUSD単価。",
   "otariModels.refresh": "再取得",
   "otariModels.refreshing": "更新中…",

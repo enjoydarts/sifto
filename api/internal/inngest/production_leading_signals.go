@@ -32,7 +32,7 @@ func aggregateProductionLeadingSignalsFn(client inngestgo.Client, db *pgxpool.Po
 				if err := repo.BackfillSignalsAsOf(ctx, userID, day.AddDate(0, 0, -2), day, at); err != nil {
 					failed++
 					log.Printf("aggregate production signals user=%s day=%s: %v", userID, day.Format("2006-01-02"), err)
-				} else if err := repo.DetectChanges(ctx, userID, day); err != nil {
+				} else if err := repo.DetectChangesAsOf(ctx, userID, day, at); err != nil {
 					failed++
 					log.Printf("detect production changes user=%s day=%s: %v", userID, day.Format("2006-01-02"), err)
 				}

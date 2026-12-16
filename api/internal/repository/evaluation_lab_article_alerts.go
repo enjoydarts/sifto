@@ -120,7 +120,9 @@ func (r *EvaluationLabProductionRepo) EvaluateArticleTaskCostAlerts(ctx context.
 			if signal.ReasonCode == "task_cost_large_shift" || signal.ReasonCode == "task_metric_large_shift" {
 				severity = "critical"
 			}
-			evidence := map[string]any{"observed_day": row.LocalDate, "as_of": row.AsOf, "baseline_id": row.BaselineID, "metric_key": signal.MetricKey, "value": signal.Value, "baseline_value": signal.BaselineValue, "delta_pct": signal.DeltaPct, "articles": row.Articles, "reached_articles": row.ReachedArticles, "price_coverage": row.PriceCoverage, "token_coverage": row.TokenCoverage, "runtime_coverage": row.RuntimeCoverage, "completion_rate": row.CompletionRate, "pricing_sources": row.PricingSources}
+			evidence := map[string]any{"observed_day": row.LocalDate, "as_of": row.AsOf, "baseline_id": row.BaselineID, "metric_key": signal.MetricKey, "value": signal.Value, "baseline_value": signal.BaselineValue, "delta_pct": signal.DeltaPct, "articles": row.Articles, "reached_articles": row.ReachedArticles, "reached_rate": row.ReachedRate, "price_coverage": row.PriceCoverage, "token_coverage": row.TokenCoverage, "runtime_coverage": row.RuntimeCoverage, "completion_rate": row.CompletionRate, "pricing_sources": row.PricingSources,
+				"known_cost_usd": row.KnownCostUSD, "cost_per_article_usd": row.CostPerArticleUSD, "calls": row.Calls, "detailed_review_logs": row.DetailedReviewLogs, articleTaskDetailedReviewMetric: row.DetailedReviewLogsPer100,
+				"article_completion_coverage": row.ArticleCompletionCoverage, "article_completion_p50_ms": row.ArticleCompletionP50MS, "article_completion_p95_ms": row.ArticleCompletionP95MS, "article_completion_source": row.ArticleCompletionSource}
 			encoded, e := json.Marshal(evidence)
 			if e != nil {
 				return e
@@ -170,6 +172,9 @@ func persistArticleTaskCostSnapshot(ctx context.Context, tx pgx.Tx, user string,
 		"input_tokens": row.InputTokens, "input_tokens_per_article": row.InputTokensPerItem, "output_tokens": row.OutputTokens, "output_tokens_per_article": row.OutputTokensPerItem,
 		"token_observed_calls": row.TokenObservedCalls, "token_coverage": row.TokenCoverage, "priced_calls": row.PricedCalls, "unpriced_calls": row.UnpricedCalls, "price_coverage": row.PriceCoverage, "pricing_sources": row.PricingSources,
 		"runtime_observed_articles": row.RuntimeObservedArticles, "runtime_coverage": row.RuntimeCoverage, "completed_articles": row.CompletedArticles, "completion_rate": row.CompletionRate, "runtime_p50_ms": row.RuntimeP50MS, "runtime_p95_ms": row.RuntimeP95MS,
+		"detailed_review_logs": row.DetailedReviewLogs, articleTaskDetailedReviewMetric: row.DetailedReviewLogsPer100,
+		"article_completion_observed_articles": row.ArticleCompletionObservedArticles, "article_completion_coverage": row.ArticleCompletionCoverage,
+		"article_completion_p50_ms": row.ArticleCompletionP50MS, "article_completion_p95_ms": row.ArticleCompletionP95MS, "article_completion_source": row.ArticleCompletionSource,
 	}
 	signature := pricingSourceSignature(row.PricingSources)
 	var asOf time.Time

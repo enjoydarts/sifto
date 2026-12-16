@@ -10,10 +10,11 @@ import { api, EvalAlert, EvalDataset, EvalItem, EvalLabAlertChannelSettings, Eva
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { EvalLabAnalyticsPanels } from "./analytics-panels";
 import { AlertNotifications } from "./alert-notifications";
-import { evalLabFieldLabel, evalLabMetricLabel, evalLabValueLabel } from "./analytics-labels";
+import { evalLabFieldLabel, evalLabMetricLabel, evalLabValueLabel, formatReviewWorkloadRate } from "./analytics-labels";
 
 type Tab = "overview" | "datasets" | "runs" | "compare" | "insights" | "alerts";
 const tabs: Tab[] = ["overview", "datasets", "runs", "compare", "insights", "alerts"];
+const reviewWorkloadVersion = "review-workload-v1";
 const runHashFields = ["dataset_hash", "case_set_hash", "prompt_hash", "rubric_hash", "format_hash", "decision_rules_hash", "execution_config_hash", "request_hash", "comparison_fingerprint"] as const;
 const getProductionSeriesKey = (signal: EvalSignal) => [signal.evaluation_type, signal.provider, signal.model_id, signal.comparison_fingerprint].join("|");
 const initialSchedule: EvalSchedule = { enabled: false, target_version_ids: [], case_limit: 100, call_limit: 200, group_cost_limit: 1, daily_cost_limit: 2, cron: "0 3 * * *", timezone: "Asia/Tokyo" };
@@ -59,6 +60,7 @@ export default function EvalLabPage() {
   const [workload, setWorkload] = useState<Awaited<ReturnType<typeof api.getEvalEscalationWorkload>>>([]);
   const [productionBaselines, setProductionBaselines] = useState<Awaited<ReturnType<typeof api.getEvalLeadingBaselines>>>([]);
   const [period, setPeriod] = useState({ start: "", end: "" });
+  const [workloadBaselineType, setWorkloadBaselineType] = useState("facts");
   const [baselines, setBaselines] = useState<Awaited<ReturnType<typeof api.getEvalBaselines>>>([]);
   const [upgradeReviews, setUpgradeReviews] = useState<Awaited<ReturnType<typeof api.getEvalUpgradeReviews>>>([]);
   const [baselineFingerprint, setBaselineFingerprint] = useState("");
@@ -363,10 +365,39 @@ export default function EvalLabPage() {
               void act(() => api.createEvalLeadingBaseline(period.start, period.end, { evaluation_type, provider, model_id, comparison_fingerprint }), "evalLab.saved");
             }}>{t("evalLab.createBaselineCandidate")}</button>
           </div>
-          <ul className="mt-4 space-y-2">{productionBaselines.map((baseline) => <li key={baseline.id} className="flex flex-wrap items-center gap-2 text-sm"><strong>{baseline.model_id}</strong><span>{baseline.period_start.slice(0, 10)} – {baseline.period_end.slice(0, 10)} · {baseline.day_count} · {evalValue(baseline.status, t)}</span>{baseline.config_unknown && <span className="chip">{t("evalLab.unknownConfig")}</span>}{baseline.status === "pending" && <button disabled={busy} className="button-secondary" onClick={() => {
-            const reason = window.prompt(t("evalLab.baselineReason"));
-            if (reason?.trim()) void act(() => api.approveEvalLeadingBaseline(baseline.id, reason), "evalLab.saved");
-          }}>{t("evalLab.activateBaseline")}</button>}</li>)}</ul>
+          <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-700">
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-sm">
+                {t("evalLab.col.evaluation_type")}
+                <select className="field" value={workloadBaselineType} onChange={(event) => setWorkloadBaselineType(event.target.value)}>
+                  <option value="facts">{evalLabValueLabel("facts", t)}</option>
+                  <option value="faithfulness">{evalLabValueLabel("faithfulness", t)}</option>
+                </select>
+              </label>
+              <button type="button" className="button-secondary" disabled={busy || !period.start || !period.end || period.start > period.end} onClick={() => void act(() => api.createEvalLeadingBaseline(period.start, period.end, {
+                evaluation_type: workloadBaselineType,
+                provider: "review_workload",
+                model_id: reviewWorkloadVersion,
+                comparison_fingerprint: reviewWorkloadVersion,
+              }), "evalLab.saved")}>
+                {t("evalLab.createReviewWorkloadBaseline")}
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">{t("evalLab.reviewWorkloadBaselineHelp")}</p>
+          </div>
+          <ul className="mt-4 space-y-2">{productionBaselines.map((baseline) => {
+            const isWorkload = baseline.provider === "review_workload";
+            return <li key={baseline.id} id={`eval-production-baseline-${baseline.id}`} className="flex scroll-mt-20 flex-wrap items-center gap-2 text-sm">
+              <strong>{isWorkload ? `${t("evalLab.historicalWorkload")} · ${evalLabValueLabel(baseline.evaluation_type, t)}` : baseline.model_id}</strong>
+              <span>{baseline.period_start.slice(0, 10)} – {baseline.period_end.slice(0, 10)} · {baseline.day_count} · {evalValue(baseline.status, t)}</span>
+              {isWorkload && <span>{t("evalLab.col.logs_per_100")} {formatReviewWorkloadRate(baseline.logs_per_100_articles)}</span>}
+              {baseline.config_unknown && <span className="chip">{t("evalLab.unknownConfig")}</span>}
+              {baseline.status === "pending" && <button disabled={busy} className="button-secondary" onClick={() => {
+                const reason = window.prompt(t("evalLab.baselineReason"));
+                if (reason?.trim()) void act(() => api.approveEvalLeadingBaseline(baseline.id, reason), "evalLab.saved");
+              }}>{t("evalLab.activateBaseline")}</button>}
+            </li>;
+          })}</ul>
         </Panel>
         <Panel title={t("evalLab.targetSettings")} icon={Beaker}>
           <div className="mb-4 grid gap-2 rounded-xl border border-dashed border-slate-300 p-3 dark:border-slate-700 md:grid-cols-2"><input className="field" placeholder={t("evalLab.targetName")} value={newTarget.name} onChange={(e) => setNewTarget({ ...newTarget, name: e.target.value })} /><select className="field" value={newTarget.provider} onChange={(e) => setNewTarget({ ...newTarget, provider: e.target.value })}><option value="jev">Jev</option><option value="d1">Liquid D1</option></select><input className="field" placeholder={t("evalLab.modelId")} value={newTarget.model_id} onChange={(e) => setNewTarget({ ...newTarget, model_id: e.target.value })} /><textarea className="field min-h-20 font-mono text-xs" value={newTarget.config} onChange={(e) => setNewTarget({ ...newTarget, config: e.target.value })} /><button disabled={busy || !newTarget.name.trim() || !newTarget.model_id.trim()} onClick={() => void createTarget()} className="button-primary md:col-span-2">{t("evalLab.addTarget")}</button></div>
@@ -381,12 +412,19 @@ export default function EvalLabPage() {
           {selectedSignals.length ? <div className="h-72 w-full"><ResponsiveContainer width="100%" height="100%"><LineChart data={selectedSignals.slice(-30)} margin={{ top: 8, right: 16, bottom: 4, left: 0 }}><CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" /><XAxis dataKey="local_date" tick={{ fontSize: 11 }} /><YAxis domain={[0, 1]} tickFormatter={(value) => `${Math.round(Number(value) * 100)}%`} tick={{ fontSize: 11 }} /><Tooltip formatter={(value) => value == null ? "—" : `${(Number(value) * 100).toFixed(1)}%`} /><Legend /><Line type="monotone" dataKey="pass_rate" name={t("evalLab.productionPassRate")} stroke="#2563eb" connectNulls={false} dot={false} /><Line type="monotone" dataKey="review_requested_rate" name={t("evalLab.col.requested")} stroke="#dc2626" connectNulls={false} dot={false} /><Line type="monotone" dataKey="review_dispatched_rate" name={t("evalLab.col.dispatched")} stroke="#d97706" connectNulls={false} dot={false} /><Line type="monotone" dataKey="review_completed_rate" name={t("evalLab.col.completed")} stroke="#059669" connectNulls={false} dot={false} /></LineChart></ResponsiveContainer></div> : <Empty text={t("evalLab.emptyState")} />}
         </Panel>
         {workload.length > 0 && <Panel title={t("evalLab.historicalWorkload")} icon={BarChart3}>
-          <div className="overflow-x-auto"><table className="w-full min-w-[520px] text-left text-sm">
-            <thead><tr>{["date", "evaluation_type", "summarized_articles", "detail_logs", "logs_per_100"].map((key) => <th key={key} className="border-b px-3 py-2">{t(`evalLab.col.${key}`)}</th>)}</tr></thead>
-            <tbody>{workload.slice(-14).reverse().map((row) => <tr key={`${row.local_date}-${row.evaluation_type}`} className="border-b last:border-0">
+          <p className="mb-3 text-sm text-slate-500">{t("evalLab.reviewWorkloadHelp")}</p>
+          <div className="max-h-96 overflow-auto"><table className="w-full min-w-[860px] text-left text-sm">
+            <thead><tr>{["date", "evaluation_type", "summarized_articles", "detail_logs", "logs_per_100"].map((key) => <th scope="col" key={key} className="border-b px-3 py-2">{t(`evalLab.col.${key}`)}</th>)}
+              {["baseline_id", "baseline_logs_per_100_articles", "delta_logs_per_100_articles", "comparison_status"].map((key) => <th scope="col" key={key} className="border-b px-3 py-2">{evalLabFieldLabel(key, t)}</th>)}
+            </tr></thead>
+            <tbody>{[...workload].reverse().map((row) => <tr key={`${row.local_date}-${row.evaluation_type}`} className="border-b last:border-0">
               <td className="px-3 py-2">{row.local_date}</td><td className="px-3 py-2">{evalValue(row.evaluation_type, t)}</td>
               <td className="px-3 py-2">{row.summarized_articles}</td><td className="px-3 py-2">{row.detailed_review_logs}</td>
-              <td className="px-3 py-2">{row.logs_per_100_articles?.toFixed(1) ?? "—"}</td>
+              <td className="px-3 py-2">{formatReviewWorkloadRate(row.logs_per_100_articles)}</td>
+              <td className="px-3 py-2">{row.baseline_id ? <a className="font-mono text-blue-700 underline dark:text-blue-300" href={`#eval-production-baseline-${row.baseline_id}`} title={row.baseline_id}>{row.baseline_id.slice(0, 8)}</a> : "—"}</td>
+              <td className="px-3 py-2">{formatReviewWorkloadRate(row.baseline_logs_per_100_articles)}</td>
+              <td className="px-3 py-2">{formatReviewWorkloadRate(row.delta_logs_per_100_articles, true)}</td>
+              <td className="px-3 py-2">{evalLabValueLabel(row.comparison_status, t)}{row.comparison_status === "insufficient_articles" && ` (${t("evalLab.minimumDailyArticles").replace("{count}", String(row.minimum_daily_articles))})`}</td>
             </tr>)}</tbody>
           </table></div>
         </Panel>}
@@ -419,10 +457,26 @@ export default function EvalLabPage() {
       </Panel><Panel title={t("evalLab.upgradeReviews")} icon={ShieldCheck}><ul className="space-y-2">{upgradeReviews.map((review) => <li key={review.id} className="text-sm">{evalValue(review.review_status, t)} · {review.baseline_run_id.slice(0, 8)} → {review.candidate_run_id.slice(0, 8)} · {review.reason}</li>)}</ul>{!upgradeReviews.length && <Empty text={t("evalLab.emptyState")} />}</Panel></section>}
       {tab === "alerts" && <section className="mt-5"><Panel title={t("evalLab.alerts")} icon={AlertTriangle}>
         {alertChannels ? <AlertNotifications settings={alertChannels} saving={busy} onToggle={setAlertChannel} t={t} /> : <p className="mb-3 text-sm text-slate-500">{t("evalLab.alertChannelsUnavailable")}</p>}
-        <div className="space-y-2">{alerts.map((alert) => <div key={alert.id} id={`eval-alert-${alert.id}`} className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700 ${alert.id === linkedAlertId ? "ring-2 ring-blue-500" : ""}`}><div><div className="flex flex-wrap items-center gap-2"><span className={`chip ${alert.severity === "critical" ? "bg-red-100 text-red-800" : ""}`}>{evalValue(alert.severity, t)}</span><strong>{alert.metric_key.split(" · ").map((part) => evalLabMetricLabel(part, t)).join(" · ")}</strong><span className="chip">{evalValue(alert.signal_source, t)}</span><span className="text-xs text-slate-500">{evalValue(alert.status, t)} · {fmtDate(alert.first_detected_at)}</span></div><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{evalValue(alert.reason ?? alert.reason_code, t)} · {t("evalLab.observed")}: {alert.observed_value ?? "—"} · {t("evalLab.baseline")}: {alert.baseline_value ?? "—"} · n={alert.sample_count ?? "—"}</p><p className="mt-1 text-xs text-slate-500">{t("evalLab.deliveryStatus")}: {alertDeliverySummary(alert, alertDeliveries, t)}</p></div><div className="flex flex-wrap gap-2"><button className="button-secondary" onClick={() => inspectAlert(alert)}>{t("evalLab.inspectAlert")}</button>{alert.status === "open" && <button disabled={busy} className="button-secondary" onClick={() => { const reason = window.prompt(t("evalLab.ackReason")); if (reason) void act(() => api.acknowledgeEvalAlert(alert.id, reason), "evalLab.acknowledged"); }}>{t("evalLab.acknowledge")}</button>}{alert.status === "acknowledged" && <button disabled={busy} className="button-secondary" onClick={() => {
-        const reason = window.prompt(t("evalLab.ackReason"));
-        if (reason?.trim()) void act(() => api.resolveEvalAlert(alert.id, reason), "evalLab.saved");
-      }}>{t("evalLab.resolve")}</button>}</div></div>)}{!alerts.length && <Empty text={t("evalLab.noAlerts")} />}</div></Panel></section>}
+        <div className="space-y-2">{alerts.map((alert) => {
+          const workloadEvidence = alert.evidence?.metric_unit === "logs_per_100_articles" ? alert.evidence : null;
+          const observed = workloadEvidence ? formatReviewWorkloadRate(workloadEvidence.current_logs_per_100_articles) : alert.observed_value ?? "—";
+          const baseline = workloadEvidence ? formatReviewWorkloadRate(workloadEvidence.baseline_logs_per_100_articles) : alert.baseline_value ?? "—";
+          return <div key={alert.id} id={`eval-alert-${alert.id}`} className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700 ${alert.id === linkedAlertId ? "ring-2 ring-blue-500" : ""}`}>
+            <div>
+              <div className="flex flex-wrap items-center gap-2"><span className={`chip ${alert.severity === "critical" ? "bg-red-100 text-red-800" : ""}`}>{evalValue(alert.severity, t)}</span><strong>{alert.metric_key.split(" · ").map((part) => evalLabMetricLabel(part, t)).join(" · ")}</strong><span className="chip">{evalValue(alert.signal_source, t)}</span><span className="text-xs text-slate-500">{evalValue(alert.status, t)} · {fmtDate(alert.first_detected_at)}</span></div>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{evalValue(alert.reason ?? alert.reason_code, t)} · {t("evalLab.observed")} {observed} · {t("evalLab.baseline")} {baseline} · n={alert.sample_count ?? "—"}</p>
+              <p className="mt-1 text-xs text-slate-500">{t("evalLab.deliveryStatus")}: {alertDeliverySummary(alert, alertDeliveries, t)}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button className="button-secondary" onClick={() => inspectAlert(alert)}>{t("evalLab.inspectAlert")}</button>
+              {alert.status === "open" && <button disabled={busy} className="button-secondary" onClick={() => { const reason = window.prompt(t("evalLab.ackReason")); if (reason) void act(() => api.acknowledgeEvalAlert(alert.id, reason), "evalLab.acknowledged"); }}>{t("evalLab.acknowledge")}</button>}
+              {alert.status === "acknowledged" && <button disabled={busy} className="button-secondary" onClick={() => {
+                const reason = window.prompt(t("evalLab.ackReason"));
+                if (reason?.trim()) void act(() => api.resolveEvalAlert(alert.id, reason), "evalLab.saved");
+              }}>{t("evalLab.resolve")}</button>}
+            </div>
+          </div>;
+        })}{!alerts.length && <Empty text={t("evalLab.noAlerts")} />}</div></Panel></section>}
     </>}
   </PageTransition>;
 }

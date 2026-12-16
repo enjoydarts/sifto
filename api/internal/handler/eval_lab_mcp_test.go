@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -25,11 +26,20 @@ func (evalLabMCPAnalyticsTestProduction) ListSignals(context.Context, string, ti
 func (evalLabMCPAnalyticsTestProduction) ListChangePoints(context.Context, string, time.Time, time.Time) ([]repository.ProductionChangePoint, error) {
 	return nil, nil
 }
+func (evalLabMCPAnalyticsTestProduction) ListChangePointsByDetectionDate(context.Context, string, time.Time, time.Time) ([]repository.ProductionChangePoint, error) {
+	return nil, nil
+}
 func (evalLabMCPAnalyticsTestProduction) ListEscalationWorkload(context.Context, string, time.Time, time.Time) ([]repository.ProductionWorkloadDay, error) {
 	return nil, nil
 }
 func (evalLabMCPAnalyticsTestProduction) ListArticleTaskCosts(context.Context, string, time.Time, time.Time) ([]repository.ArticleTaskCostDay, error) {
-	return nil, nil
+	logCount, observedArticles := int64(25), int64(80)
+	rate, coverage, p95 := 25.0, 0.8, 90000.0
+	return []repository.ArticleTaskCostDay{{
+		Purpose: "faithfulness_check", Articles: 100, DetailedReviewLogs: &logCount, DetailedReviewLogsPer100: &rate,
+		ArticleCompletionObservedArticles: &observedArticles, ArticleCompletionCoverage: &coverage,
+		ArticleCompletionP95MS: &p95, ArticleCompletionSource: "item_summaries.summarized_at",
+	}}, nil
 }
 func (evalLabMCPAnalyticsTestProduction) ListArticleTaskCostAlerts(context.Context, string, time.Time, time.Time) ([]repository.ArticleTaskCostAlert, error) {
 	return nil, nil
@@ -108,6 +118,64 @@ func TestRequireEvalLabMCPAdminNeedsAdminAndUser(t *testing.T) {
 				t.Fatal("expected access to be denied")
 			}
 		})
+	}
+}
+
+type evalLabMCPDetectionDateProduction struct {
+	evalLabMCPAnalyticsTestProduction
+	userID string
+	point  repository.ProductionChangePoint
+}
+
+func (p evalLabMCPDetectionDateProduction) ListChangePointsByDetectionDate(_ context.Context, userID string, from, until time.Time) ([]repository.ProductionChangePoint, error) {
+	detectionDate := p.point.DetectedAt.In(evalJST).Format(time.DateOnly)
+	if userID != p.userID || detectionDate < from.Format(time.DateOnly) || detectionDate > until.Format(time.DateOnly) {
+		return nil, nil
+	}
+	return []repository.ProductionChangePoint{p.point}, nil
+}
+
+func TestEvaluationLabMCPDriftAlertsIncludeEarlierChangesOnDetectionDay(t *testing.T) {
+	ctx := context.Background()
+	userID := "00000000-0000-4000-8000-000000000001"
+	production := evalLabMCPDetectionDateProduction{
+		userID: userID,
+		point: repository.ProductionChangePoint{
+			ID: "workload-alert", MetricKey: "review_workload_shift", State: "open",
+			SuspectedStartDay: time.Date(2026, 11, 10, 0, 0, 0, 0, evalJST),
+			DetectedAt:        time.Date(2026, 11, 11, 18, 0, 0, 0, time.UTC),
+		},
+	}
+	handler := NewLLMSpendMCPHandler(nil, EvalLabMCPDependencies{
+		Store: &evalLabMCPTestStore{}, Production: production, Users: evalLabMCPTestUsers{email: "admin@example.com"},
+		Auth: service.NewPromptAdminAuthService([]string{"admin@example.com"}),
+	})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, userID)))
+	}))
+	defer endpoint.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "eval-lab-test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_eval_drift_alerts", Arguments: map[string]any{
+		"from": "2026-11-12", "to": "2026-11-12", "alert_type": "review_workload_shift",
+	}})
+	if err != nil || result.IsError {
+		t.Fatalf("call result=%+v, err=%v", result, err)
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var alerts evalLabMCPListResult
+	if err := json.Unmarshal(raw, &alerts); err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts.Items) != 1 || alerts.Items[0]["id"] != "workload-alert" || alerts.Items[0]["detection_date_jst"] != "2026-11-12" || alerts.Items[0]["suspected_start_day"] != "2026-11-10" {
+		t.Fatalf("wrong alerts for one detection day: %s", raw)
 	}
 }
 
@@ -197,6 +265,23 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 	}
 	if _, exists := rollingRow["excluded"]; exists {
 		t.Fatal("MCP rolling metadata exposed excluded article references")
+	}
+
+	costs, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_article_task_costs", Arguments: map[string]any{}})
+	if err != nil || costs.IsError {
+		t.Fatalf("article task metrics read failed: result=%#v err=%v", costs, err)
+	}
+	costItems := costs.StructuredContent.(map[string]any)["items"].([]any)
+	costRow := costItems[0].(map[string]any)
+	for key, want := range map[string]any{
+		"detailed_review_logs": json.Number("25"), "detailed_review_logs_per_100_articles": json.Number("25"),
+		"article_completion_observed_articles": json.Number("80"), "article_completion_coverage": json.Number("0.8"),
+		"article_completion_p50_ms": nil, "article_completion_p95_ms": json.Number("90000"),
+		"article_completion_source": "item_summaries.summarized_at",
+	} {
+		if got, ok := costRow[key]; !ok || got != want {
+			t.Errorf("%s = %v (%T), want %v (%T)", key, got, got, want, want)
+		}
 	}
 }
 

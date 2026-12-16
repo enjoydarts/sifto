@@ -29,6 +29,7 @@ type EvalLabMCPStore interface {
 type EvalLabMCPProductionReader interface {
 	ListSignals(context.Context, string, time.Time, time.Time) ([]repository.ProductionDailySignal, error)
 	ListChangePoints(context.Context, string, time.Time, time.Time) ([]repository.ProductionChangePoint, error)
+	ListChangePointsByDetectionDate(context.Context, string, time.Time, time.Time) ([]repository.ProductionChangePoint, error)
 	ListEscalationWorkload(context.Context, string, time.Time, time.Time) ([]repository.ProductionWorkloadDay, error)
 }
 
@@ -231,7 +232,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			}
 			return nil, evalLabMCPListResult{Items: items}, err
 		})
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_article_task_costs", Description: "Read production task and article cohort cost aggregates for a JST date range.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPDateRangeInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_article_task_costs", Description: "Read JST article-creation cohort costs, detailed-review log counts, and time from article creation to saved summary.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPDateRangeInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 			userID, err := requireEvalLabMCPAdmin(ctx)
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
@@ -243,7 +244,24 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			rows, err := analytics.ListArticleTaskCosts(ctx, userID, from, until)
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
-				items = append(items, evaluationlab.Document{"local_date": row.LocalDate, "purpose": row.Purpose, "articles": row.Articles, "reached_articles": row.ReachedArticles, "reached_rate": row.ReachedRate, "calls": row.Calls, "call_count_is_proxy": row.CallCountIsProxy, "retries": row.Retries, "input_tokens": row.InputTokens, "output_tokens": row.OutputTokens, "known_cost_usd": row.KnownCostUSD, "priced_calls": row.PricedCalls, "unpriced_calls": row.UnpricedCalls, "price_coverage": row.PriceCoverage, "cost_per_article_usd": row.CostPerArticleUSD, "cost_per_reached_article_usd": row.CostPerReachedUSD, "input_tokens_per_article": row.InputTokensPerItem, "output_tokens_per_article": row.OutputTokensPerItem, "input_tokens_per_reached_article": row.InputTokensPerReached, "output_tokens_per_reached_article": row.OutputTokensPerReached, "calls_per_article": row.CallsPerItem, "retries_per_article": row.RetriesPerItem, "mature": row.Mature, "as_of": row.AsOf})
+				items = append(items, evaluationlab.Document{
+					"local_date": row.LocalDate, "purpose": row.Purpose, "articles": row.Articles,
+					"reached_articles": row.ReachedArticles, "reached_rate": row.ReachedRate,
+					"calls": row.Calls, "call_count_is_proxy": row.CallCountIsProxy, "retries": row.Retries,
+					"input_tokens": row.InputTokens, "output_tokens": row.OutputTokens,
+					"known_cost_usd": row.KnownCostUSD, "priced_calls": row.PricedCalls,
+					"unpriced_calls": row.UnpricedCalls, "price_coverage": row.PriceCoverage,
+					"cost_per_article_usd": row.CostPerArticleUSD, "cost_per_reached_article_usd": row.CostPerReachedUSD,
+					"input_tokens_per_article": row.InputTokensPerItem, "output_tokens_per_article": row.OutputTokensPerItem,
+					"input_tokens_per_reached_article": row.InputTokensPerReached, "output_tokens_per_reached_article": row.OutputTokensPerReached,
+					"calls_per_article": row.CallsPerItem, "retries_per_article": row.RetriesPerItem,
+					"detailed_review_logs": row.DetailedReviewLogs, "detailed_review_logs_per_100_articles": row.DetailedReviewLogsPer100,
+					"runtime_p50_ms": row.RuntimeP50MS, "runtime_p95_ms": row.RuntimeP95MS,
+					"article_completion_observed_articles": row.ArticleCompletionObservedArticles,
+					"article_completion_coverage":          row.ArticleCompletionCoverage, "article_completion_source": row.ArticleCompletionSource,
+					"article_completion_p50_ms": row.ArticleCompletionP50MS, "article_completion_p95_ms": row.ArticleCompletionP95MS,
+					"metric_eligibility": row.MetricEligibility, "mature": row.Mature, "as_of": row.AsOf,
+				})
 			}
 			return nil, evalLabMCPListResult{Items: items}, err
 		})
@@ -255,7 +273,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			rows, err := analytics.ListArticleTaskCostBaselines(ctx, userID)
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
-				items = append(items, evaluationlab.Document{"id": row.ID, "purpose": row.Purpose, "period_start": row.PeriodStart, "period_end": row.PeriodEnd, "eligible_day_count": row.EligibleDayCount, "baseline_cost_per_article_usd": row.BaselineCostPerArticleUSD, "status": row.Status, "created_at": row.CreatedAt, "reviewed_at": row.ReviewedAt, "review_reason": row.ReviewReason})
+				items = append(items, evaluationlab.Document{"id": row.ID, "purpose": row.Purpose, "period_start": row.PeriodStart, "period_end": row.PeriodEnd, "eligible_day_count": row.EligibleDayCount, "baseline_cost_per_article_usd": row.BaselineCostPerArticleUSD, "baseline_metrics": row.BaselineMetrics, "status": row.Status, "created_at": row.CreatedAt, "reviewed_at": row.ReviewedAt, "review_reason": row.ReviewReason})
 			}
 			return nil, evalLabMCPListResult{Items: items}, err
 		})
@@ -365,7 +383,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		golden := filterEvalLabAlerts(sanitizeEvalLabDocuments(items), input, from, until)
 		combined := append([]evaluationlab.Document{}, golden...)
 		if deps.Production != nil {
-			points, err := deps.Production.ListChangePoints(ctx, userID, from, until)
+			points, err := deps.Production.ListChangePointsByDetectionDate(ctx, userID, from, until)
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
 			}
@@ -398,7 +416,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		return nil, evalLabMCPProductionResult{Source: "production_and_golden", Timezone: "Asia/Tokyo", Signals: signals, GoldenRuns: sanitizeEvalLabDocuments(goldenRuns)}, err
 	})
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "get_eval_escalation_metrics", Description: "Read actual detailed-review request, dispatch, completion, and follow-up coverage rates from production routing records.", Annotations: readOnly,
+		Name: "get_eval_escalation_metrics", Description: "Read actual production routing rates and historical proxy workload measured in detailed-review logs per 100 summarized articles.", Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPDateRangeInput) (*mcp.CallToolResult, evalLabMCPProductionResult, error) {
 		userID, err := requireEvalLabMCPAdmin(ctx)
 		if err != nil {
@@ -648,7 +666,7 @@ func productionChangePointAlerts(points []repository.ProductionChangePoint) []ev
 		if reason == "" {
 			reason = point.MetricKey
 		}
-		alerts = append(alerts, evaluationlab.Document{
+		alert := evaluationlab.Document{
 			"id": point.ID, "signal_source": "production", "alert_type": reason,
 			"reason_code": reason, "severity": level, "status": point.State,
 			"metric_key": point.MetricKey, "provider": evalLabAnyString(point.Evidence["provider"]),
@@ -658,7 +676,14 @@ func productionChangePointAlerts(points []repository.ProductionChangePoint) []ev
 			"detection_date_jst": point.DetectedAt.In(location).Format(time.DateOnly), "detected_at": point.DetectedAt,
 			"observed_value": point.PostRate, "baseline_value": point.PreRate,
 			"delta_pp": point.DeltaPP, "sample_count": point.SampleCount, "evidence": point.Evidence,
-		})
+		}
+		if unit := evalLabAnyString(point.Evidence["metric_unit"]); unit == "logs_per_100_articles" {
+			alert["metric_unit"] = unit
+			alert["observed_value"] = point.Evidence["current_logs_per_100_articles"]
+			alert["baseline_value"] = point.Evidence["baseline_logs_per_100_articles"]
+			alert["delta_logs_per_100_articles"] = point.Evidence["delta_logs_per_100_articles"]
+		}
+		alerts = append(alerts, alert)
 	}
 	return alerts
 }

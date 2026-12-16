@@ -271,6 +271,7 @@ func (s *AINavigatorBriefService) RunQueuedBrief(ctx context.Context, userID, br
 	deepinfraKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetDeepInfraAPIKeyEncrypted, s.cipher, userID, "")
 	cerebrasKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetCerebrasAPIKeyEncrypted, s.cipher, userID, "")
 	openAIKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetOpenAIAPIKeyEncrypted, s.cipher, userID, "")
+	otariKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetOtariAPIKeyEncrypted, s.cipher, userID, "")
 	modelNames := resolveAINavigatorBriefRunModels(brief.Model, settings)
 	if len(modelNames) == 0 {
 		return nil, fmt.Errorf("ai navigator brief model not configured")
@@ -298,7 +299,7 @@ func (s *AINavigatorBriefService) RunQueuedBrief(ctx context.Context, userID, br
 	}
 	workerCtx := WithWorkerTraceMetadata(ctx, "ai_navigator_brief", &userID, nil, nil, nil)
 	resp, usedModel, err := composeAINavigatorBriefWithFallback(workerCtx, userID, modelNames, func(modelName *string) (*AINavigatorBriefResponse, error) {
-		effectiveOpenAIKey := selectOpenAICompatibleKey(modelName, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, openAIKey)
+		effectiveOpenAIKey := selectOpenAICompatibleKey(modelName, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, otariKey, openAIKey)
 		return s.worker.ComposeAINavigatorBriefWithModel(
 			workerCtx,
 			brief.Persona,
@@ -449,6 +450,7 @@ func (s *AINavigatorBriefService) GenerateBriefForSlot(ctx context.Context, user
 	deepinfraKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetDeepInfraAPIKeyEncrypted, s.cipher, userID, "")
 	cerebrasKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetCerebrasAPIKeyEncrypted, s.cipher, userID, "")
 	openAIKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetOpenAIAPIKeyEncrypted, s.cipher, userID, "")
+	otariKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetOtariAPIKeyEncrypted, s.cipher, userID, "")
 	xiaomiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetXiaomiMiMoAPIKeyEncrypted, s.cipher, userID, "")
 	workerCandidates := make([]BriefingNavigatorCandidate, 0, len(candidates))
 	candidateByID := make(map[string]model.BriefingNavigatorCandidate, len(candidates))
@@ -472,7 +474,7 @@ func (s *AINavigatorBriefService) GenerateBriefForSlot(ctx context.Context, user
 	}
 	workerCtx := WithWorkerTraceMetadata(ctx, "ai_navigator_brief", &userID, nil, nil, nil)
 	resp, usedModel, err := composeAINavigatorBriefWithFallback(workerCtx, userID, modelNames, func(attemptModel *string) (*AINavigatorBriefResponse, error) {
-		effectiveOpenAIKey := selectOpenAICompatibleKey(attemptModel, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, openAIKey)
+		effectiveOpenAIKey := selectOpenAICompatibleKey(attemptModel, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, otariKey, openAIKey)
 		return s.worker.ComposeAINavigatorBriefWithModel(
 			workerCtx,
 			persona,
@@ -664,6 +666,8 @@ func resolveAINavigatorBriefExecutionModel(savedModel string) string {
 	switch provider {
 	case "openrouter":
 		return OpenRouterAliasModelID(modelID)
+	case "otari", "otari.ai":
+		return OtariAliasModelID(modelID)
 	case "poe":
 		return PoeAliasModelID(modelID)
 	case "siliconflow":
@@ -953,6 +957,8 @@ func hasAINavigatorBriefProviderKey(settings *model.UserSettings, provider strin
 		return settings.HasOpenAIAPIKey
 	case "openrouter":
 		return settings.HasOpenRouterAPIKey
+	case "otari":
+		return settings.HasOtariAPIKey
 	case "poe":
 		return settings.HasPoeAPIKey
 	case "siliconflow":

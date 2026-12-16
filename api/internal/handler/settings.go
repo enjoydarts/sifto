@@ -117,6 +117,7 @@ func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SettingsHandler) GetLLMCatalog(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	catalog, err := h.settings.LLMCatalog(r.Context(), middleware.GetUserID(r))
 	if err != nil {
 		writeRepoError(w, err)
@@ -1279,10 +1280,28 @@ func (h *SettingsHandler) SetOpenRouterAPIKey(w http.ResponseWriter, r *http.Req
 	})
 }
 
+func (h *SettingsHandler) SetOtariAPIKey(w http.ResponseWriter, r *http.Request) {
+	h.setAPIKey(w, r, "otari", map[string]func(*model.UserSettings) any{
+		"has_otari_api_key":   func(s *model.UserSettings) any { return s.HasOtariAPIKey },
+		"otari_api_key_last4": func(s *model.UserSettings) any { return s.OtariAPIKeyLast4 },
+	})
+}
+
+func (h *SettingsHandler) SetOtariModelSyncService(models *service.OtariModelSyncService) {
+	h.settings.SetOtariModelSyncService(models)
+}
+
 func (h *SettingsHandler) DeleteOpenRouterAPIKey(w http.ResponseWriter, r *http.Request) {
 	h.deleteAPIKey(w, r, "openrouter", map[string]func(*model.UserSettings) any{
 		"has_openrouter_api_key":   func(s *model.UserSettings) any { return s.HasOpenRouterAPIKey },
 		"openrouter_api_key_last4": func(s *model.UserSettings) any { return s.OpenRouterAPIKeyLast4 },
+	})
+}
+
+func (h *SettingsHandler) DeleteOtariAPIKey(w http.ResponseWriter, r *http.Request) {
+	h.deleteAPIKey(w, r, "otari", map[string]func(*model.UserSettings) any{
+		"has_otari_api_key":   func(s *model.UserSettings) any { return s.HasOtariAPIKey },
+		"otari_api_key_last4": func(s *model.UserSettings) any { return s.OtariAPIKeyLast4 },
 	})
 }
 

@@ -36,6 +36,9 @@ export function formatModelOptionNote(item: LLMCatalogModel, t: Translate): stri
 }
 
 export function inferProviderLabelFromModelID(modelID: string, t: Translate): string | null {
+  if (modelID.startsWith("otari::")) {
+    return t("settings.modelGuide.provider.otari", "Otari.ai");
+  }
   if (modelID.startsWith("openrouter::")) {
     return t("settings.modelGuide.provider.openrouter", "OpenRouter");
   }

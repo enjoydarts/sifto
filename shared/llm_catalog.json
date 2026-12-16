@@ -411,6 +411,17 @@
       "settings_field_base": "OpenRouter"
     },
     {
+      "id": "otari",
+      "label": "Otari.ai",
+      "api_key_header": "x-openai-api-key",
+      "service_module": "otari_service",
+      "alias_prefix": "otari::",
+      "match_exact": [],
+      "match_prefixes": [],
+      "default_models": {},
+      "settings_field_base": "Otari"
+    },
+    {
       "id": "poe",
       "api_key_header": "x-openai-api-key",
       "alias_prefix": "poe::",

@@ -797,6 +797,8 @@ func (h *InternalHandler) DebugBackfillTranslatedTitles(w http.ResponseWriter, r
 				fireworksKey, err = h.loadFireworksAPIKey(r.Context(), t.UserID)
 			case "openai":
 				openAIKey, err = h.loadOpenAIAPIKey(r.Context(), t.UserID)
+			case "otari":
+				openAIKey, err = h.loadOtariAPIKey(r.Context(), t.UserID)
 			case "poe":
 				openAIKey, err = h.loadPoeAPIKey(r.Context(), t.UserID)
 			case "siliconflow":
@@ -1187,6 +1189,24 @@ func (h *InternalHandler) loadFeatherlessAPIKey(ctx context.Context, userID stri
 
 func (h *InternalHandler) loadCerebrasAPIKey(ctx context.Context, userID string) (*string, error) {
 	enc, err := h.settings.GetCerebrasAPIKeyEncrypted(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if enc == nil || *enc == "" {
+		return nil, fmt.Errorf("cerebras api key is not set")
+	}
+	if !h.cipher.Enabled() {
+		return nil, fmt.Errorf("secret cipher is not configured")
+	}
+	plain, err := h.cipher.DecryptString(*enc)
+	if err != nil {
+		return nil, err
+	}
+	return &plain, nil
+}
+
+func (h *InternalHandler) loadOtariAPIKey(ctx context.Context, userID string) (*string, error) {
+	enc, err := h.settings.GetOtariAPIKeyEncrypted(ctx, userID)
 	if err != nil {
 		return nil, err
 	}

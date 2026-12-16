@@ -217,11 +217,16 @@ func buildSettingsModule(d *appDeps) appModule {
 	obsidianExportSvc := service.NewObsidianExportService(d.itemRepo, repository.NewItemExportRepo(db), obsidianExportRepo, d.githubApp)
 
 	settingsH := handler.NewSettingsHandler(userSettingsRepo, userRepo, audioBriefingRepo, summaryAudioRepo, aivisModelRepo, obsidianExportRepo, notificationPriorityRepo, prefProfileRepo, llmUsageRepo, openRouterModelOverrideRepo, d.secretCipher, d.githubApp, obsidianExportSvc, d.worker, d.cache)
+	otariModelsSvc := service.NewOtariModelSyncService(userSettingsRepo, repository.NewOtariModelRepo(db), userRepo, d.secretCipher, d.oneSignal, d.resend)
+	settingsH.SetOtariModelSyncService(otariModelsSvc)
+	otariModelsH := handler.NewOtariModelsHandler(otariModelsSvc)
 	readingGoalsH := handler.NewReadingGoalsHandler(readingGoalRepo)
 	promptAdminH := handler.NewPromptAdminHandler(promptTemplateRepo, promptAdminAuth, userRepo)
 
 	return appModule{
 		registerAPI: func(r chi.Router) {
+			r.Get("/otari/models", otariModelsH.List)
+			r.Post("/otari/models/sync", otariModelsH.Sync)
 			r.Route("/settings", func(r chi.Router) {
 				r.Get("/", settingsH.Get)
 				r.Get("/navigator-personas", settingsH.GetNavigatorPersonas)
@@ -298,6 +303,8 @@ func buildSettingsModule(d *appDeps) appModule {
 				r.Delete("/azure-speech-config", settingsH.DeleteAzureSpeechConfig)
 				r.Post("/openrouter-key", settingsH.SetOpenRouterAPIKey)
 				r.Delete("/openrouter-key", settingsH.DeleteOpenRouterAPIKey)
+				r.Post("/otari-key", settingsH.SetOtariAPIKey)
+				r.Delete("/otari-key", settingsH.DeleteOtariAPIKey)
 				r.Post("/aivis-key", settingsH.SetAivisAPIKey)
 				r.Delete("/aivis-key", settingsH.DeleteAivisAPIKey)
 				r.Post("/fish-key", settingsH.SetFishAudioAPIKey)

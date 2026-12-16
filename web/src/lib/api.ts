@@ -65,6 +65,7 @@ import type {
   OpenAITTSVoicesResponse,
   OpenRouterModelsResponse,
   OpenRouterSyncStatusResponse,
+  OtariModelsResponse,
   PlaybackMode,
   PlaybackSession,
   PlaybackSessionStatus,
@@ -977,6 +978,9 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getLLMCatalog: () => apiFetch<LLMCatalog>("/settings/llm-catalog"),
+  getOtariModels: () => apiFetch<OtariModelsResponse>("/otari/models"),
+  syncOtariModels: () =>
+    apiFetch<OtariModelsResponse>("/otari/models/sync", { method: "POST" }),
   getUIFontCatalog: () => apiFetch<UIFontCatalogResponse>("/settings/ui-font-catalog"),
   updateSettings: (body: {
     monthly_budget_usd: number | null;

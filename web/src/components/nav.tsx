@@ -56,6 +56,7 @@ const secondaryLinks = [
   { href: "/provider-model-snapshots", labelKey: "nav.providerModelSnapshots", icon: Link2 },
   { href: "/poe-models", labelKey: "nav.poeModels", icon: Link2 },
   { href: "/openrouter-models", labelKey: "nav.openrouterModels", icon: Link2 },
+  { href: "/otari-models", labelKey: "nav.otariModels", icon: Link2 },
   { href: "/deepinfra-models", labelKey: "nav.deepinfraModels", icon: Link2 },
   { href: "/featherless-models", labelKey: "nav.featherlessModels", icon: Link2 },
   { href: "/aivis-models", labelKey: "nav.aivisModels", icon: Link2 },
@@ -135,7 +136,7 @@ function NavShell({ displayName, hasSignedInUser, userId, onSignOut }: SharedNav
     {
       labelKey: "nav.group.llm",
       items: visibleSecondaryLinks.filter((link) =>
-        ["/llm-usage", "/llm-analysis", "/provider-model-snapshots", "/poe-models", "/openrouter-models", "/deepinfra-models", "/featherless-models", "/aivis-models", "/fish-models", "/prompt-admin"].includes(link.href),
+        ["/llm-usage", "/llm-analysis", "/provider-model-snapshots", "/poe-models", "/openrouter-models", "/otari-models", "/deepinfra-models", "/featherless-models", "/aivis-models", "/fish-models", "/prompt-admin"].includes(link.href),
       ),
     },
   ];

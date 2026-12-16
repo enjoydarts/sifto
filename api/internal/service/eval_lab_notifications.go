@@ -48,6 +48,10 @@ func retryAfterDelay(value string, now time.Time) time.Duration {
 // SendEvalLabAlert uses the same verified sender configuration as Sifto's
 // existing email delivery. The caller reuses the outbox UUID for every retry.
 func (r *ResendClient) SendEvalLabAlert(ctx context.Context, to, subject, text, idempotencyKey string) (string, error) {
+	return r.sendIdempotentText(ctx, to, subject, text, idempotencyKey)
+}
+
+func (r *ResendClient) sendIdempotentText(ctx context.Context, to, subject, text, idempotencyKey string) (string, error) {
 	if !r.Enabled() {
 		return "", &EvalLabDeliveryError{Code: "channel_unavailable", Retry: true}
 	}

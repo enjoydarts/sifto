@@ -17,6 +17,7 @@ from app.services.minimax_service import _p as minimax_provider
 from app.services.moonshot_service import _p as moonshot_provider
 from app.services.openai_service import _p as openai_provider
 from app.services.openrouter_service import _p as openrouter_provider
+from app.services.otari_service import _p as otari_provider
 from app.services.poe_service import _p as poe_provider
 from app.services.prompt_template_defaults import get_default_prompt_template, render_prompt_template
 from app.services.siliconflow_service import _p as siliconflow_provider
@@ -97,6 +98,7 @@ class TTSMarkupPreprocessService:
             "fireworks": lambda key: self._preprocess_openai_compat(fireworks_provider._chat_json, fireworks_provider._llm_meta, model_name, key, system_instruction, prompt, purpose),
             "openai": lambda key: self._preprocess_openai_compat(openai_chat_json, openai_llm_meta, model_name, key, system_instruction, prompt, purpose),
             "openrouter": lambda key: self._preprocess_openai_compat(openrouter_chat_json, openrouter_llm_meta, model_name, key, system_instruction, prompt, purpose),
+            "otari": lambda key: self._preprocess_openai_compat(otari_provider._chat_json, otari_provider._llm_meta, model_name, key, system_instruction, prompt, purpose),
             "poe": lambda key: self._preprocess_openai_compat(poe_provider._chat_json, poe_provider._llm_meta, model_name, key, system_instruction, prompt, purpose),
             "siliconflow": lambda key: self._preprocess_openai_compat(siliconflow_provider._chat_json, siliconflow_provider._llm_meta, model_name, key, system_instruction, prompt, purpose),
             "deepinfra": lambda key: self._preprocess_openai_compat(deepinfra_provider._chat_json, deepinfra_provider._llm_meta, model_name, key, system_instruction, prompt, purpose),

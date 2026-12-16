@@ -8,6 +8,7 @@ import {
   LLMUsageModelSummary,
 } from "@/lib/api";
 import { useI18n } from "@/components/i18n-provider";
+import { formatModelDisplayName, providerLabel } from "@/lib/model-display";
 import { normalizeProvider } from "@/lib/model-display";
 import { settingsQueryOptions } from "@/lib/settings-query";
 
@@ -459,14 +460,19 @@ export function useLLMUsageData() {
       mergedModelRows
         .slice()
         .reverse()
-        .map((r) => ({
-          key: `${r.provider}:${r.model}:${r.pricing_source}`,
-          label: `${r.provider}/${r.model}`,
-          shortLabel: `${r.provider}:${r.model.length > 28 ? `${r.model.slice(0, 28)}…` : r.model}`,
-          cost: r.estimated_cost_usd,
-          calls: r.calls,
-          pricingSource: r.pricing_source,
-        })),
+        .map((row) => {
+          const provider = providerLabel(row.provider);
+          const model = formatModelDisplayName(row.model);
+          const shortModel = model.length > 28 ? `${model.slice(0, 28)}…` : model;
+          return {
+            key: `${row.provider}:${row.model}:${row.pricing_source}`,
+            label: `${provider}/${model}`,
+            shortLabel: `${provider}:${shortModel}`,
+            cost: row.estimated_cost_usd,
+            calls: row.calls,
+            pricingSource: row.pricing_source,
+          };
+        }),
     [mergedModelRows]
   );
 

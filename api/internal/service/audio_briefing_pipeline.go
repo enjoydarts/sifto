@@ -1757,6 +1757,8 @@ func audioBriefingProviderLabel(provider string) string {
 		return "OpenAI"
 	case "openrouter":
 		return "OpenRouter"
+	case "otari":
+		return "Otari.ai"
 	case "poe":
 		return "Poe"
 	case "siliconflow":

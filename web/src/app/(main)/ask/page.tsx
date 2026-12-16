@@ -10,7 +10,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { PageTransition } from "@/components/page-transition";
 import { PageHeader } from "@/components/ui/page-header";
 import { api, AskNavigator, AskResponse, ReadingGoal } from "@/lib/api";
-import { formatModelDisplayName } from "@/lib/model-display";
+import { formatModelDisplayName, providerLabel } from "@/lib/model-display";
 import { settingsQueryOptions } from "@/lib/settings-query";
 import { useToast } from "@/components/toast-provider";
 
@@ -245,7 +245,7 @@ export default function AskPage() {
                     {t("ask.answerLabel")}
                   </div>
                   <div className="mt-2 text-xs text-[var(--color-editorial-ink-faint)]">
-                    {result.ask_llm ? `${result.ask_llm.provider} / ${formatModelDisplayName(result.ask_llm.model)} · ` : ""}
+                    {result.ask_llm ? `${providerLabel(result.ask_llm.provider)} / ${formatModelDisplayName(result.ask_llm.model)} · ` : ""}
                     {scopeLabel}
                   </div>
                 </div>

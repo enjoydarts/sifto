@@ -10,6 +10,7 @@ import { useSharedAudioPlayer } from "@/components/shared-audio-player/provider"
 import { useToast } from "@/components/toast-provider";
 import { Tag } from "@/components/ui/tag";
 import { api } from "@/lib/api";
+import { formatModelDisplayName } from "@/lib/model-display";
 import { getSummaryAudioReadiness } from "@/lib/summary-audio-readiness";
 import { settingsQueryOptions } from "@/lib/settings-query";
 
@@ -126,7 +127,7 @@ export default function AINavigatorBriefDetailPage() {
               <div className="mt-5 flex flex-wrap gap-2 text-xs">
                 <MetaPill>{t("aiNavigatorBriefs.generatedAt")} {formatDateTime(brief.generated_at ?? brief.created_at, locale)}</MetaPill>
                 <MetaPill>{t("aiNavigatorBriefs.persona")} {t(`settings.navigator.persona.${brief.persona}`, brief.persona)}</MetaPill>
-                <MetaPill>{t("aiNavigatorBriefs.model")} {brief.model || "—"}</MetaPill>
+                <MetaPill>{t("aiNavigatorBriefs.model")} {brief.model ? formatModelDisplayName(brief.model) : "—"}</MetaPill>
                 {brief.notification_sent_at ? (
                   <MetaPill>{t("aiNavigatorBriefs.notificationSentAt")} {formatDateTime(brief.notification_sent_at, locale)}</MetaPill>
                 ) : null}

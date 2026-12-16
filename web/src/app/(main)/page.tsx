@@ -6,7 +6,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Bell, BookOpen, Flame, Sparkles, X } from "lucide-react";
 import { api, BriefingCluster, Item, NavigatorLLM, ProviderModelChangeEvent, ReadingGoal, ReviewQueueItem, TodayQueueItem, WeeklyReviewSnapshot } from "@/lib/api";
-import { providerLabel } from "@/lib/model-display";
+import { formatModelDisplayName, providerLabel } from "@/lib/model-display";
 import { queryKeys } from "@/lib/query-keys";
 import { settingsQueryOptions } from "@/lib/settings-query";
 import { usePrimaryContentTiming } from "@/lib/use-primary-content-timing";
@@ -22,7 +22,6 @@ import { AINavigatorAvatar } from "@/components/briefing/ai-navigator-avatar";
 import { useToast } from "@/components/toast-provider";
 import { SectionCard } from "@/components/ui/section-card";
 import { Tag } from "@/components/ui/tag";
-import { formatModelDisplayName } from "@/lib/model-display";
 
 const EMPTY_ITEMS: Item[] = [];
 const EMPTY_CLUSTERS: BriefingCluster[] = [];
@@ -35,9 +34,9 @@ const MODEL_UPDATES_DISMISSED_AT_KEY = "provider-model-updates:dismissed-at";
 function navigatorResolvedModelLabel(llm?: NavigatorLLM | null) {
   const provider = (llm?.provider ?? "").trim();
   const resolved = (llm?.resolved_model ?? "").trim();
-  if (resolved) return provider ? `${provider} / ${formatModelDisplayName(resolved)}` : formatModelDisplayName(resolved);
+  if (resolved) return provider ? `${providerLabel(provider)} / ${formatModelDisplayName(resolved)}` : formatModelDisplayName(resolved);
   const model = (llm?.model ?? "").trim();
-  if (model) return provider ? `${provider} / ${formatModelDisplayName(model)}` : formatModelDisplayName(model);
+  if (model) return provider ? `${providerLabel(provider)} / ${formatModelDisplayName(model)}` : formatModelDisplayName(model);
   return "";
 }
 

@@ -228,7 +228,7 @@ func (s *TTSMarkupPreprocessService) loadProviderKey(ctx context.Context, userID
 	case "openai":
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOpenAIAPIKeyEncrypted, s.cipher, userID, "openai api key is not configured")
 	case "otari":
-		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOtariAPIKeyEncrypted, s.cipher, userID, "otari api key is not configured")
+		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOtariAPIKeyEncrypted, s.cipher, userID, "Otari.ai API key is not configured")
 	case "openrouter":
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOpenRouterAPIKeyEncrypted, s.cipher, userID, "openrouter api key is not configured")
 	case "poe":

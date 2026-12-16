@@ -8,6 +8,7 @@ import { useModelCatalog } from "@/components/model-catalog/use-model-catalog";
 import { PageTransition } from "@/components/page-transition";
 import { PageHeader } from "@/components/ui/page-header";
 import { api } from "@/lib/api";
+import { formatModelDisplayName } from "@/lib/model-display";
 
 export default function OtariModelsPage() {
   const { t } = useI18n();
@@ -67,7 +68,7 @@ export default function OtariModelsPage() {
                     className="max-w-full break-all rounded-full border border-[var(--color-editorial-line)] px-3 py-1 text-xs text-[var(--color-editorial-ink-soft)]"
                   >
                     {t(`otariModels.change.${change.change_type}`)}
-                    <span className="ml-2 font-mono">{change.model_id}</span>
+                    <span className="ml-2 font-mono">{formatModelDisplayName(change.model_id)}</span>
                   </li>
                 ))}
               </ul>
@@ -103,8 +104,8 @@ export default function OtariModelsPage() {
                     {models.map((model) => (
                       <tr key={model.id} className="border-b border-[var(--color-editorial-line)] last:border-0">
                         <th scope="row" className="p-4 font-medium">
-                          {model.name || model.id}
-                          {model.name ? <span className="mt-1 block break-all font-mono text-xs text-[var(--color-editorial-ink-faint)]">{model.id}</span> : null}
+                          {model.name || formatModelDisplayName(model.id)}
+                          {model.name ? <span className="mt-1 block break-all font-mono text-xs text-[var(--color-editorial-ink-faint)]">{formatModelDisplayName(model.id)}</span> : null}
                         </th>
                         {columns.map(({ key }) => (
                           <td key={key} className="whitespace-nowrap px-3 py-4 tabular-nums">

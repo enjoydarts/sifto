@@ -14,7 +14,7 @@ import (
 	"github.com/enjoydarts/sifto/api/internal/repository"
 )
 
-var ErrOtariAPIKeyRequired = errors.New("otari api key is required")
+var ErrOtariAPIKeyRequired = errors.New("Otari.ai API key is required")
 
 type OtariModelChange struct {
 	ModelID    string `json:"model_id"`

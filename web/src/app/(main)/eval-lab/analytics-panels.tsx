@@ -4,13 +4,14 @@ import { useEffect, useState } from "react";
 import { BarChart3, RefreshCw } from "lucide-react";
 import { api, EvalLabAnalyticsRow } from "@/lib/api";
 import { EvalLabLifecyclePanels } from "./lifecycle-panels";
-import { evalLabFieldLabel, evalLabMetricLabel, evalLabValueLabel } from "./analytics-labels";
+import { evalLabFieldLabel, evalLabMetricLabel, evalLabValueLabel, formatReviewWorkloadRate } from "./analytics-labels";
 import { useEvalLabAnalytics } from "./use-eval-lab-analytics";
 import { EvalAlert, EvalSignal } from "@/types/api";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 type CriterionDistribution = { count?: number; histogram?: number[]; mean?: number; p10?: number; median?: number; iqr?: number; missing_count?: number; threshold?: number; low_rate?: number; scale?: string; rubric_hash?: string };
 const hiddenField = /raw_response|article_text|source_snapshot|candidate_snapshot|facts_snapshot|response_body|private/i;
+const articleCompletionColumns = ["local_date", "articles", "article_completion_observed_articles", "article_completion_coverage", "article_completion_p50_ms", "article_completion_p95_ms", "article_completion_source"];
 
 function DisplayValue({ value, column, details, t }: { value: unknown; column: string; details: string; t: (key: string) => string }) {
   if (value == null) return <>—</>;
@@ -34,8 +35,11 @@ function DisplayValue({ value, column, details, t }: { value: unknown; column: s
   if (typeof value === "number" && /(?:_rate|_coverage)$/.test(column)) {
     return <>{(value * 100).toFixed(1)}%</>;
   }
+  if (column === "detailed_review_logs_per_100_articles") return <>{formatReviewWorkloadRate(value)}</>;
+  if (typeof value === "number" && /^article_completion_p(?:50|95)_ms$/.test(column)) return <>{Math.round(value)}</>;
   if (typeof value === "string") {
     if (column === "metric_key" || column === "metric") return <>{evalLabMetricLabel(value, t)}</>;
+    if (column === "article_completion_source") return <span title={value}>{evalLabValueLabel(value, t)}</span>;
     return <>{/model|provider|(?:^|_)id$|fingerprint|hash/.test(column) ? value : evalLabValueLabel(value, t)}</>;
   }
   if (typeof value === "boolean") {
@@ -44,12 +48,13 @@ function DisplayValue({ value, column, details, t }: { value: unknown; column: s
   return <>{String(value)}</>;
 }
 
-function DataTable({ title, rows, preferred, empty, details, onRestore, restoreLabel, t }: { title: string; rows: EvalLabAnalyticsRow[]; preferred: string[]; empty: string; details: string; onRestore?: (row: EvalLabAnalyticsRow) => void; restoreLabel?: string; t: (key: string) => string }) {
+function DataTable({ title, description, rows, preferred, empty, details, onRestore, restoreLabel, t }: { title: string; description?: string; rows: EvalLabAnalyticsRow[]; preferred: string[]; empty: string; details: string; onRestore?: (row: EvalLabAnalyticsRow) => void; restoreLabel?: string; t: (key: string) => string }) {
   const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((key) => !hiddenField.test(key));
   const columns = preferred.filter((key) => keys.includes(key));
   const remaining = keys.filter((key) => !columns.includes(key));
   return <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5">
-    <h3 className="mb-4 flex items-center gap-2 text-base font-semibold"><BarChart3 size={17} className="text-slate-500" />{title}</h3>
+    <h3 className={`flex items-center gap-2 text-base font-semibold ${description ? "mb-1" : "mb-4"}`}><BarChart3 size={17} className="text-slate-500" />{title}</h3>
+    {description && <p className="mb-4 text-sm text-slate-500">{description}</p>}
     {!rows.length ? <p className="text-sm text-slate-500">{empty}</p> : <div className="max-h-96 overflow-auto">
       <table className="w-full min-w-[640px] text-left text-sm">
         <thead><tr>
@@ -168,11 +173,30 @@ export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange,
     } catch (cause) { setError(String(cause)); }
   };
   const inputRows = Array.isArray(data.inputComposition?.dimensions) ? data.inputComposition.dimensions as EvalLabAnalyticsRow[] : [];
+  const articleTaskRows = data.articleTaskCosts.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !key.startsWith("article_completion_"))));
+  const articleCompletionRows = data.articleTaskCosts.filter((row) => row.purpose === "summary").map((row) => Object.fromEntries(articleCompletionColumns.map((key) => [key, row[key]])));
+  const workloadEvidence = alertContext?.evidence?.metric_unit === "logs_per_100_articles" ? alertContext.evidence : null;
+  const previousWorkloadDay = typeof workloadEvidence?.previous_local_date === "string" ? workloadEvidence.previous_local_date : "—";
   const empty = (title: string) => failedTitles.includes(title) ? t("evalLab.analyticsViewUnavailable") : t("evalLab.noAnalyticsData");
   const details = t("evalLab.analyticsDetails");
   return <div className="mt-5 space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900"><p className="text-sm text-slate-500">{t("evalLab.analyticsWindow")}: {start} – {end}. {t("evalLab.analyticsReadOnly")}</p><label className="inline-flex flex-wrap items-center gap-2 text-sm font-medium">{t("evalLab.reportingWindow")}<select className="field" value={lookback} onChange={(event) => onLookbackChange(Number(event.target.value))}><option value={7}>{t("evalLab.days").replace("{count}", "7")}</option><option value={30}>{t("evalLab.days").replace("{count}", "30")}</option><option value={90}>{t("evalLab.days").replace("{count}", "90")}</option></select></label></div>
-    {alertContext && <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm dark:border-amber-900 dark:bg-amber-950/20"><div className="flex flex-wrap items-center justify-between gap-2"><strong>{t("evalLab.alertInvestigation")} · {evalLabMetricLabel(alertContext.metric_key, t)}</strong><button className="button-secondary" onClick={onClearAlert}>{t("evalLab.clearAlertFocus")}</button></div><p className="mt-2">{alertContext.reason ?? evalLabValueLabel(alertContext.reason_code, t)} · {t("evalLab.observed")} {alertContext.observed_value ?? "—"} · {t("evalLab.baseline")} {alertContext.baseline_value ?? "—"} · {t("evalLab.sampleCount")} {alertContext.sample_count ?? "—"} · {alertContext.first_detected_at ?? "—"}</p><p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{t("evalLab.alertInvestigationHint")}</p></section>}
+    {alertContext && <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm dark:border-amber-900 dark:bg-amber-950/20">
+      <div className="flex flex-wrap items-center justify-between gap-2"><strong>{t("evalLab.alertInvestigation")} · {evalLabMetricLabel(alertContext.metric_key, t)}</strong><button className="button-secondary" onClick={onClearAlert}>{t("evalLab.clearAlertFocus")}</button></div>
+      {workloadEvidence ? <>
+        <p className="mt-2">{evalLabValueLabel(alertContext.reason_code, t)} · {evalLabValueLabel(String(workloadEvidence.evaluation_type ?? ""), t)}</p>
+        <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+          <div><dt className="text-xs text-slate-600 dark:text-slate-300">{t("evalLab.observed")} ({alertContext.observed_local_date ?? "—"})</dt><dd>{formatReviewWorkloadRate(workloadEvidence.current_logs_per_100_articles)}</dd></div>
+          <div><dt className="text-xs text-slate-600 dark:text-slate-300">{t("evalLab.previousWorkloadDay")} ({previousWorkloadDay})</dt><dd>{formatReviewWorkloadRate(workloadEvidence.previous_logs_per_100_articles)}</dd></div>
+          <div><dt className="text-xs text-slate-600 dark:text-slate-300">{t("evalLab.baseline")}</dt><dd>{formatReviewWorkloadRate(workloadEvidence.baseline_logs_per_100_articles)}</dd></div>
+          <div><dt className="text-xs text-slate-600 dark:text-slate-300">{t("evalLab.field.delta_logs_per_100_articles")}</dt><dd>{formatReviewWorkloadRate(workloadEvidence.delta_logs_per_100_articles, true)}</dd></div>
+        </dl>
+        <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">{t("evalLab.reviewWorkloadAlertHelp")}</p>
+      </> : <>
+        <p className="mt-2">{alertContext.reason ?? evalLabValueLabel(alertContext.reason_code, t)} · {t("evalLab.observed")} {alertContext.observed_value ?? "—"} · {t("evalLab.baseline")} {alertContext.baseline_value ?? "—"} · {t("evalLab.sampleCount")} {alertContext.sample_count ?? "—"} · {alertContext.first_detected_at ?? "—"}</p>
+        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{t("evalLab.alertInvestigationHint")}</p>
+      </>}
+    </section>}
     {error && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-100">{error}</p>}
     {failedTitles.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
       <div role="alert">
@@ -187,7 +211,8 @@ export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange,
         {alertContext && <CriterionHistograms signals={data.signals} baselines={criterionBaselines} t={t} />}
         {!alertContext && <CriterionHistory signals={data.signals} t={t} />}
         <DataTable title={t("evalLab.productionPairs")} rows={data.productionPairs} empty={empty("evalLab.productionPairs")} details={details} t={t} preferred={["local_date", "evaluation_type", "a_model", "b_model", "valid_pairs", "both_pass", "a_only_pass", "b_only_pass", "both_review", "disagreement_rate", "pair_coverage"]} />
-        <DataTable title={t("evalLab.articleTaskCosts")} rows={data.articleTaskCosts} empty={empty("evalLab.articleTaskCosts")} details={details} t={t} preferred={["local_date", "purpose", "articles", "reached_articles", "cost_per_article_usd", "cost_per_reached_article_usd", "price_coverage", "runtime_p95_ms", "cost_eligibility"]} />
+        <DataTable title={t("evalLab.articleTaskCosts")} rows={articleTaskRows} empty={empty("evalLab.articleTaskCosts")} details={details} t={t} preferred={["local_date", "purpose", "articles", "reached_articles", "cost_per_article_usd", "cost_per_reached_article_usd", "price_coverage", "runtime_p95_ms", "detailed_review_logs", "detailed_review_logs_per_100_articles", "cost_eligibility"]} />
+        <DataTable title={t("evalLab.articleCompletionTime")} description={t("evalLab.articleCompletionTimeHelp")} rows={articleCompletionRows} empty={empty("evalLab.articleTaskCosts")} details={details} t={t} preferred={articleCompletionColumns} />
         <DataTable title={t("evalLab.articleTaskCostAlerts")} rows={data.costAlerts} empty={empty("evalLab.articleTaskCostAlerts")} details={details} t={t} preferred={["last_seen_day", "purpose", "metric_key", "direction", "severity", "status"]} />
         <DataTable title={t("evalLab.inputComposition")} rows={inputRows} empty={empty("evalLab.inputComposition")} details={details} t={t} preferred={["name", "before_count", "after_count", "tvd", "raw_before_pass_rate", "raw_after_pass_rate", "common_layer_before_pass_rate", "common_layer_after_pass_rate", "comparable"]} />
         <DataTable title={t("evalLab.storedBacktests")} rows={data.backtests} empty={empty("evalLab.storedBacktests")} details={details} t={t} preferred={["period_start", "period_end", "source", "recorded_days", "reconstructed_days", "no_observation_days", "metrics"]} />

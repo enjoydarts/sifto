@@ -200,8 +200,10 @@ type ProductionBaseline struct {
 	PeriodEnd             time.Time      `json:"period_end"`
 	DayCount              int            `json:"day_count"`
 	SampleCount           int            `json:"sample_count"`
-	PassCount             int            `json:"pass_count"`
-	PassRate              float64        `json:"pass_rate"`
+	PassCount             *int           `json:"pass_count"`
+	PassRate              *float64       `json:"pass_rate"`
+	DetailedReviewLogs    *int64         `json:"detailed_review_logs,omitempty"`
+	LogsPer100Articles    *float64       `json:"logs_per_100_articles,omitempty"`
 	CriterionMetrics      map[string]any `json:"criterion_metrics"`
 	Status                string         `json:"status"`
 	Reason                *string        `json:"reason"`
@@ -228,14 +230,17 @@ func (r *EvaluationLabProductionRepo) CreateBaselineCandidate(ctx context.Contex
 	if criteria.MinDailyValidCount > 10000 {
 		return "", fmt.Errorf("min_daily_valid_count exceeds 10000")
 	}
+	start := since.In(evaluationReportingZone).Format(time.DateOnly)
+	end := until.In(evaluationReportingZone).Format(time.DateOnly)
+	if provider == reviewWorkloadProvider {
+		return r.createWorkloadBaselineCandidate(ctx, userID, evaluationType, modelID, fingerprint, start, end, actor, criteria.MinDailyValidCount)
+	}
 	if criteria.MinFollowupCoverage <= 0 {
 		criteria.MinFollowupCoverage = 0.90
 	}
 	if criteria.MinFollowupCoverage > 1 {
 		return "", fmt.Errorf("min_followup_coverage must be at most 1")
 	}
-	start := since.In(time.FixedZone("JST", 9*60*60)).Format("2006-01-02")
-	end := until.In(time.FixedZone("JST", 9*60*60)).Format("2006-01-02")
 	metricKey := "pass_rate"
 	minimumCountColumn := "valid_count"
 	numeratorColumn, denominatorSQL := "pass_count", "valid_count"
@@ -289,7 +294,7 @@ func (r *EvaluationLabProductionRepo) CreateBaselineCandidate(ctx context.Contex
 }
 
 func (r *EvaluationLabProductionRepo) ListProductionBaselines(ctx context.Context, userID string) ([]ProductionBaseline, error) {
-	rows, err := r.db.Query(ctx, `SELECT id::text,evaluation_type,provider,model_id,comparison_fingerprint,metric_key,config_unknown,baseline_kind,period_start,period_end,day_count,sample_count,pass_count,pass_rate,criterion_metrics,status,reason,created_at,activated_at
+	rows, err := r.db.Query(ctx, `SELECT id::text,evaluation_type,provider,model_id,comparison_fingerprint,metric_key,config_unknown,baseline_kind,period_start,period_end,day_count,sample_count,pass_count,pass_rate,detailed_review_logs,logs_per_100_articles,criterion_metrics,status,reason,created_at,activated_at
 	 FROM eval_production_baselines WHERE user_id=$1::uuid ORDER BY created_at DESC LIMIT 100`, userID)
 	if err != nil {
 		return nil, err
@@ -299,7 +304,7 @@ func (r *EvaluationLabProductionRepo) ListProductionBaselines(ctx context.Contex
 	for rows.Next() {
 		var item ProductionBaseline
 		var metrics []byte
-		if err := rows.Scan(&item.ID, &item.EvaluationType, &item.Provider, &item.ModelID, &item.ComparisonFingerprint, &item.MetricKey, &item.ConfigUnknown, &item.BaselineKind, &item.PeriodStart, &item.PeriodEnd, &item.DayCount, &item.SampleCount, &item.PassCount, &item.PassRate, &metrics, &item.Status, &item.Reason, &item.CreatedAt, &item.ActivatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.EvaluationType, &item.Provider, &item.ModelID, &item.ComparisonFingerprint, &item.MetricKey, &item.ConfigUnknown, &item.BaselineKind, &item.PeriodStart, &item.PeriodEnd, &item.DayCount, &item.SampleCount, &item.PassCount, &item.PassRate, &item.DetailedReviewLogs, &item.LogsPer100Articles, &metrics, &item.Status, &item.Reason, &item.CreatedAt, &item.ActivatedAt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(metrics, &item.CriterionMetrics); err != nil {
@@ -312,7 +317,11 @@ func (r *EvaluationLabProductionRepo) ListProductionBaselines(ctx context.Contex
 
 // DetectChanges compares daily production signals with the user-approved fixed baseline.
 func (r *EvaluationLabProductionRepo) DetectChanges(ctx context.Context, userID string, day time.Time) error {
-	localDay := day.In(time.FixedZone("JST", 9*60*60)).Format("2006-01-02")
+	return r.DetectChangesAsOf(ctx, userID, day, time.Now())
+}
+
+func (r *EvaluationLabProductionRepo) DetectChangesAsOf(ctx context.Context, userID string, day, cutoff time.Time) error {
+	localDay := day.In(evaluationReportingZone).Format(time.DateOnly)
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -484,7 +493,10 @@ func (r *EvaluationLabProductionRepo) DetectChanges(ctx context.Context, userID 
 	if err := detectProductionPairChanges(ctx, tx, userID, localDay); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return r.detectReviewWorkloadChanges(ctx, userID, day, cutoff)
 }
 
 func dateString(day *time.Time) *string {
@@ -613,9 +625,24 @@ func (r *EvaluationLabProductionRepo) ListChangePoints(ctx context.Context, user
 	if err := validateProductionSignalRange(since, until); err != nil {
 		return nil, err
 	}
+	return r.listProductionChangePoints(ctx, userID, since, until, `suspected_start_day >= $2::date AND suspected_start_day <= $3::date`)
+}
+
+// ListChangePointsByDetectionDate returns alerts detected during the inclusive JST date range.
+func (r *EvaluationLabProductionRepo) ListChangePointsByDetectionDate(ctx context.Context, userID string, since, until time.Time) ([]ProductionChangePoint, error) {
+	if err := validateProductionSignalRange(since, until); err != nil {
+		return nil, err
+	}
+	since, until = since.In(evaluationReportingZone), until.In(evaluationReportingZone)
+	start := time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, evaluationReportingZone)
+	endExclusive := time.Date(until.Year(), until.Month(), until.Day()+1, 0, 0, 0, 0, evaluationReportingZone)
+	return r.listProductionChangePoints(ctx, userID, start, endExclusive, `detected_at >= $2::timestamptz AND detected_at < $3::timestamptz`)
+}
+
+func (r *EvaluationLabProductionRepo) listProductionChangePoints(ctx context.Context, userID string, start, end time.Time, dateFilter string) ([]ProductionChangePoint, error) {
 	rows, err := r.db.Query(ctx, `SELECT id::text,series_key,metric_key,detector_version,algorithm,direction,state,confidence_status,signal_day_id::text,suspected_start_day,last_normal_day,detected_at,pre_rate,post_rate,delta_pp,sample_count,evidence_snapshot
-	 FROM eval_change_points WHERE user_id=$1::uuid AND signal_source='production' AND suspected_start_day >= $2::date AND suspected_start_day <= $3::date
-	 ORDER BY detected_at DESC LIMIT 500`, userID, since, until)
+	 FROM eval_change_points WHERE user_id=$1::uuid AND signal_source='production' AND `+dateFilter+`
+	 ORDER BY detected_at DESC LIMIT 500`, userID, start, end)
 	if err != nil {
 		return nil, err
 	}

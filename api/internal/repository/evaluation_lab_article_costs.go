@@ -7,53 +7,59 @@ import (
 )
 
 // ArticleTaskCostDay reports linked production work by article creation cohort.
-// A cost is nil when all applicable usage is unpriced; it is never represented
-// as zero in that case. Duration is intentionally omitted because the existing
-// usage log does not capture per-call elapsed time.
+// Costs come from usage logs, task runtime comes from execution events, and
+// article completion time comes from the persisted summary timestamp.
 type ArticleTaskCostDay struct {
-	LocalDate                 string                   `json:"local_date"`
-	Purpose                   string                   `json:"purpose"`
-	Articles                  int64                    `json:"articles"`         // N: all articles created in the JST cohort, including unrun articles
-	ReachedArticles           int64                    `json:"reached_articles"` // M: articles with at least one call for this purpose
-	ReachedRate               *float64                 `json:"reached_rate"`
-	Calls                     int64                    `json:"calls"` // request_count when known, otherwise one per usage row
-	CallCountIsProxy          bool                     `json:"call_count_is_proxy"`
-	Retries                   int64                    `json:"retries"`
-	InputTokens               int64                    `json:"input_tokens"`
-	OutputTokens              int64                    `json:"output_tokens"`
-	KnownCostUSD              *float64                 `json:"known_cost_usd"`
-	CostBasis                 string                   `json:"cost_basis"`
-	PricingSources            map[string]int64         `json:"pricing_sources"`
-	PricedCalls               int64                    `json:"priced_calls"`
-	UnpricedCalls             int64                    `json:"unpriced_calls"`
-	TokenObservedCalls        int64                    `json:"token_observed_calls"`
-	TokenCoverage             *float64                 `json:"token_coverage"`
-	PriceCoverage             *float64                 `json:"price_coverage"`
-	CostPerArticleUSD         *float64                 `json:"cost_per_article_usd"`
-	CostPerReachedUSD         *float64                 `json:"cost_per_reached_article_usd"`
-	InputTokensPerItem        *float64                 `json:"input_tokens_per_article"`
-	OutputTokensPerItem       *float64                 `json:"output_tokens_per_article"`
-	InputTokensPerReached     *float64                 `json:"input_tokens_per_reached_article"`
-	OutputTokensPerReached    *float64                 `json:"output_tokens_per_reached_article"`
-	RuntimeObservedArticles   int64                    `json:"runtime_observed_articles"`
-	RuntimeCoverage           *float64                 `json:"runtime_coverage"`
-	CompletedArticles         int64                    `json:"completed_articles"`
-	CompletionRate            *float64                 `json:"completion_rate"`
-	RuntimeP50MS              *float64                 `json:"runtime_p50_ms"`
-	RuntimeP95MS              *float64                 `json:"runtime_p95_ms"`
-	CallsPerItem              *float64                 `json:"calls_per_article"`
-	RetriesPerItem            *float64                 `json:"retries_per_article"`
-	Mature                    bool                     `json:"mature"`
-	AsOf                      string                   `json:"as_of"`
-	BaselineID                string                   `json:"baseline_id,omitempty"`
-	BaselineState             string                   `json:"baseline_state"`
-	BaselineCostPerArticleUSD *float64                 `json:"baseline_cost_per_article_usd"`
-	CostDeltaPct              *float64                 `json:"cost_delta_pct"`
-	CostAlertReasonCode       string                   `json:"cost_alert_reason_code,omitempty"`
-	CostEligibility           string                   `json:"cost_eligibility"`
-	CostEligibilityReason     string                   `json:"cost_eligibility_reason,omitempty"`
-	MetricAlerts              []ArticleTaskMetricAlert `json:"metric_alerts,omitempty"`
-	MetricEligibility         map[string]string        `json:"metric_eligibility"`
+	LocalDate                         string                   `json:"local_date"`
+	Purpose                           string                   `json:"purpose"`
+	Articles                          int64                    `json:"articles"`         // N: all articles created in the JST cohort, including unrun articles
+	ReachedArticles                   int64                    `json:"reached_articles"` // M: articles with at least one call for this purpose
+	ReachedRate                       *float64                 `json:"reached_rate"`
+	Calls                             int64                    `json:"calls"` // request_count when known, otherwise one per usage row
+	CallCountIsProxy                  bool                     `json:"call_count_is_proxy"`
+	DetailedReviewLogs                *int64                   `json:"detailed_review_logs"`
+	DetailedReviewLogsPer100          *float64                 `json:"detailed_review_logs_per_100_articles"`
+	Retries                           int64                    `json:"retries"`
+	InputTokens                       int64                    `json:"input_tokens"`
+	OutputTokens                      int64                    `json:"output_tokens"`
+	KnownCostUSD                      *float64                 `json:"known_cost_usd"`
+	CostBasis                         string                   `json:"cost_basis"`
+	PricingSources                    map[string]int64         `json:"pricing_sources"`
+	PricedCalls                       int64                    `json:"priced_calls"`
+	UnpricedCalls                     int64                    `json:"unpriced_calls"`
+	TokenObservedCalls                int64                    `json:"token_observed_calls"`
+	TokenCoverage                     *float64                 `json:"token_coverage"`
+	PriceCoverage                     *float64                 `json:"price_coverage"`
+	CostPerArticleUSD                 *float64                 `json:"cost_per_article_usd"`
+	CostPerReachedUSD                 *float64                 `json:"cost_per_reached_article_usd"`
+	InputTokensPerItem                *float64                 `json:"input_tokens_per_article"`
+	OutputTokensPerItem               *float64                 `json:"output_tokens_per_article"`
+	InputTokensPerReached             *float64                 `json:"input_tokens_per_reached_article"`
+	OutputTokensPerReached            *float64                 `json:"output_tokens_per_reached_article"`
+	RuntimeObservedArticles           int64                    `json:"runtime_observed_articles"`
+	RuntimeCoverage                   *float64                 `json:"runtime_coverage"`
+	CompletedArticles                 int64                    `json:"completed_articles"`
+	CompletionRate                    *float64                 `json:"completion_rate"`
+	RuntimeP50MS                      *float64                 `json:"runtime_p50_ms"`
+	RuntimeP95MS                      *float64                 `json:"runtime_p95_ms"`
+	ArticleCompletionObservedArticles *int64                   `json:"article_completion_observed_articles"`
+	ArticleCompletionCoverage         *float64                 `json:"article_completion_coverage"`
+	ArticleCompletionP50MS            *float64                 `json:"article_completion_p50_ms"`
+	ArticleCompletionP95MS            *float64                 `json:"article_completion_p95_ms"`
+	ArticleCompletionSource           string                   `json:"article_completion_source"`
+	CallsPerItem                      *float64                 `json:"calls_per_article"`
+	RetriesPerItem                    *float64                 `json:"retries_per_article"`
+	Mature                            bool                     `json:"mature"`
+	AsOf                              string                   `json:"as_of"`
+	BaselineID                        string                   `json:"baseline_id,omitempty"`
+	BaselineState                     string                   `json:"baseline_state"`
+	BaselineCostPerArticleUSD         *float64                 `json:"baseline_cost_per_article_usd"`
+	CostDeltaPct                      *float64                 `json:"cost_delta_pct"`
+	CostAlertReasonCode               string                   `json:"cost_alert_reason_code,omitempty"`
+	CostEligibility                   string                   `json:"cost_eligibility"`
+	CostEligibilityReason             string                   `json:"cost_eligibility_reason,omitempty"`
+	MetricAlerts                      []ArticleTaskMetricAlert `json:"metric_alerts,omitempty"`
+	MetricEligibility                 map[string]string        `json:"metric_eligibility"`
 }
 
 type ArticleTaskCostBaseline struct {
@@ -96,14 +102,23 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 	rows, err := r.db.Query(ctx, `
 		WITH days AS (
 		 SELECT generate_series($2::date,$3::date,'1 day'::interval)::date AS local_date
-		), articles AS (
-		 SELECT (i.created_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date,count(*)::bigint AS n
+		), cohort AS (
+		 SELECT i.id,i.created_at,(i.created_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date
 		 FROM items i JOIN sources s ON s.id=i.source_id
 		 WHERE s.user_id=$1::uuid
 		   AND i.created_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Tokyo')
 		   AND i.created_at < (($3::date+1)::timestamp AT TIME ZONE 'Asia/Tokyo')
 		   AND i.created_at <= $4::timestamptz
-		 GROUP BY 1
+		), articles AS (
+		 SELECT local_date,count(*) AS n FROM cohort GROUP BY local_date
+		), article_completion AS (
+		 SELECT c.local_date,count(*) AS observed_articles,
+		   percentile_cont(.50) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM sm.summarized_at-c.created_at)*1000) AS p50_ms,
+		   percentile_cont(.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM sm.summarized_at-c.created_at)*1000) AS p95_ms
+		 FROM cohort c JOIN item_summaries sm ON sm.item_id=c.id
+		 WHERE sm.summarized_at>=c.created_at AND sm.summarized_at<=$4::timestamptz
+		   AND NULLIF(BTRIM(sm.summary),'') IS NOT NULL
+		 GROUP BY c.local_date
 		), purposes AS (
 		 SELECT unnest(ARRAY['facts','facts_localization','facts_check','facts_check_precheck','faithfulness_check','faithfulness_check_precheck','summary']::text[]) AS purpose
 		 UNION SELECT DISTINCT l.purpose FROM llm_usage_logs l JOIN items i ON i.id=l.item_id JOIN sources s ON s.id=i.source_id
@@ -119,6 +134,7 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 		), logs AS (
 		 SELECT (i.created_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date,l.purpose,
 		   count(DISTINCT i.id)::bigint AS reached,
+		   count(*) FILTER (WHERE l.purpose IN ('facts_check','faithfulness_check')) AS detailed_review_logs,
 		   sum(COALESCE(l.request_count,1))::bigint AS calls,
 		   bool_or(l.request_count IS NULL) AS has_proxy_calls,
 		   sum(CASE WHEN l.request_count IS NULL THEN 0 ELSE greatest(l.request_count-1,0) END)::bigint AS retries,
@@ -161,10 +177,12 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 		   percentile_cont(.95) WITHIN GROUP (ORDER BY duration_ms) FILTER(WHERE duration_ms IS NOT NULL)::float8 AS p95_ms
 		 FROM item_runtime GROUP BY 1,2
 		)
-		SELECT d.local_date::text,p.purpose,coalesce(a.n,0),coalesce(l.reached,0),l.calls,
+		SELECT d.local_date::text,p.purpose,coalesce(a.n,0),coalesce(l.reached,0),l.calls,NULLIF(l.detailed_review_logs,0),
 		 coalesce(l.has_proxy_calls,false),l.retries,l.input_tokens,l.output_tokens,l.known_cost,
-		 coalesce(l.priced_calls,0),coalesce(l.unpriced_calls,0),coalesce(l.token_observed_calls,0),pricing.pricing_sources,coalesce(rt.observed_articles,0),rt.p50_ms,rt.p95_ms,coalesce(rt.completed_articles,0)
+		 coalesce(l.priced_calls,0),coalesce(l.unpriced_calls,0),coalesce(l.token_observed_calls,0),pricing.pricing_sources,coalesce(rt.observed_articles,0),rt.p50_ms,rt.p95_ms,coalesce(rt.completed_articles,0),
+		 ac.observed_articles,ac.p50_ms,ac.p95_ms
 		FROM days d CROSS JOIN purposes p LEFT JOIN articles a USING(local_date)
+		LEFT JOIN article_completion ac ON ac.local_date=d.local_date
 		LEFT JOIN logs l ON l.local_date=d.local_date AND l.purpose=p.purpose
 		LEFT JOIN pricing ON pricing.local_date=d.local_date AND pricing.purpose=p.purpose
 		LEFT JOIN runtime rt ON rt.local_date=d.local_date AND rt.purpose=p.purpose
@@ -181,7 +199,8 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 		var cost, runtimeP50, runtimeP95 *float64
 		var pricingSources []byte
 		var completed *int64
-		if err := rows.Scan(&x.LocalDate, &x.Purpose, &x.Articles, &x.ReachedArticles, &calls, &x.CallCountIsProxy, &retries, &inputTokens, &outputTokens, &cost, &priced, &unpriced, &tokenObserved, &pricingSources, &runtimeObserved, &runtimeP50, &runtimeP95, &completed); err != nil {
+		if err := rows.Scan(&x.LocalDate, &x.Purpose, &x.Articles, &x.ReachedArticles, &calls, &x.DetailedReviewLogs, &x.CallCountIsProxy, &retries, &inputTokens, &outputTokens, &cost, &priced, &unpriced, &tokenObserved, &pricingSources, &runtimeObserved, &runtimeP50, &runtimeP95, &completed,
+			&x.ArticleCompletionObservedArticles, &x.ArticleCompletionP50MS, &x.ArticleCompletionP95MS); err != nil {
 			return nil, err
 		}
 		x.Mature = articleCohortMature(x.LocalDate, asOf)
@@ -200,6 +219,7 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 		x.RuntimeP50MS = runtimeP50
 		x.RuntimeP95MS = runtimeP95
 		x.CompletedArticles = valI64(completed)
+		x.ArticleCompletionSource = "item_summaries.summarized_at"
 		x.PricedCalls = valI64(priced)
 		x.UnpricedCalls = valI64(unpriced)
 		x.TokenObservedCalls = valI64(tokenObserved)
@@ -210,6 +230,12 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 			x.OutputTokensPerItem = ptrFloat(float64(x.OutputTokens) / float64(x.Articles))
 			x.CallsPerItem = ptrFloat(float64(x.Calls) / float64(x.Articles))
 			x.RetriesPerItem = ptrFloat(float64(x.Retries) / float64(x.Articles))
+			if x.DetailedReviewLogs != nil {
+				x.DetailedReviewLogsPer100 = ptrFloat(100 * float64(*x.DetailedReviewLogs) / float64(x.Articles))
+			}
+			if x.ArticleCompletionObservedArticles != nil {
+				x.ArticleCompletionCoverage = ptrFloat(float64(*x.ArticleCompletionObservedArticles) / float64(x.Articles))
+			}
 		}
 		if x.ReachedArticles > 0 {
 			x.InputTokensPerReached = ptrFloat(float64(x.InputTokens) / float64(x.ReachedArticles))

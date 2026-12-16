@@ -166,6 +166,7 @@ func evalLabAlertMessage(snapshot []byte, target string) (string, string, string
 	var alert struct {
 		Severity      string   `json:"severity"`
 		Metric        string   `json:"metric"`
+		MetricUnit    string   `json:"metric_unit"`
 		Reason        string   `json:"reason_code"`
 		Date          string   `json:"observed_date"`
 		BaselineStart string   `json:"baseline_start"`
@@ -189,6 +190,9 @@ func evalLabAlertMessage(snapshot []byte, target string) (string, string, string
 	lines := []string{push}
 	if alert.Metric != "" {
 		lines = append(lines, "対象指標  "+alert.Metric)
+	}
+	if alert.MetricUnit == "logs_per_100_articles" {
+		lines = append(lines, "単位  要約記事100件あたりの詳細検証ログ件数")
 	}
 	if alert.Provider != "" || alert.Model != "" {
 		lines = append(lines, "評価器  "+strings.TrimSpace(alert.Provider+" "+alert.Model))

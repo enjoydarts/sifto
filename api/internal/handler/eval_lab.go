@@ -32,7 +32,7 @@ func serveEval(fn evalEndpoint) http.HandlerFunc {
 		}
 		var dbErr *pgconn.PgError
 		switch {
-		case errors.Is(err, evaluationlab.ErrInvalid):
+		case errors.Is(err, evaluationlab.ErrInvalid), errors.Is(err, repository.ErrReviewWorkloadBaselineInvalid):
 			http.Error(w, err.Error(), http.StatusBadRequest)
 		case errors.Is(err, evaluationlab.ErrConflict):
 			http.Error(w, err.Error(), http.StatusConflict)

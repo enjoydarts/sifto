@@ -13,11 +13,16 @@ import (
 )
 
 const (
-	articleTaskMinCohort           = int64(100)
-	articleTaskMinPriceCoverage    = .95
-	articleTaskMinTrackingCoverage = .90
-	articleTaskMinCompletionRate   = .90
+	articleTaskMinCohort            = int64(100)
+	articleTaskMinPriceCoverage     = .95
+	articleTaskMinTrackingCoverage  = .90
+	articleTaskMinCompletionRate    = .90
+	articleTaskDetailedReviewMetric = "detailed_review_logs_per_100_articles"
 )
+
+var articleTaskMetrics = []string{
+	"cost_per_article_usd", "calls_per_article", "input_tokens_per_article", "output_tokens_per_article", "retries_per_article", articleTaskDetailedReviewMetric,
+}
 
 // CreateArticleTaskCostBaselineCandidate snapshots seven consecutive eligible
 // JST days for administrator review. A candidate is never activated here.
@@ -46,34 +51,24 @@ func (r *EvaluationLabProductionRepo) CreateArticleTaskCostBaselineCandidate(ctx
 	if len(daily) != 7 {
 		return ArticleTaskCostBaseline{}, fmt.Errorf("baseline requires seven days with article data; got %d", len(daily))
 	}
-	values := make([]float64, 0, 7)
 	dailyEvidence := make([]map[string]any, 0, 7)
-	metrics := map[string][]float64{"cost_per_article_usd": {}, "calls_per_article": {}, "input_tokens_per_article": {}, "output_tokens_per_article": {}, "retries_per_article": {}}
+	metrics := make(map[string][]float64, len(articleTaskMetrics))
 	pricingSignature := map[string]bool{}
 	for _, row := range daily {
 		if reason := articleTaskEligibilityFailure(row); reason != "" {
 			return ArticleTaskCostBaseline{}, fmt.Errorf("baseline day %s is ineligible: %s", row.LocalDate, reason)
 		}
-		values = append(values, *row.CostPerArticleUSD)
-		metrics["cost_per_article_usd"] = append(metrics["cost_per_article_usd"], *row.CostPerArticleUSD)
-		if articleTaskMetricEligibilityFailure(row, "calls_per_article") == "" && row.CallsPerItem != nil {
-			metrics["calls_per_article"] = append(metrics["calls_per_article"], *row.CallsPerItem)
-		}
-		if articleTaskMetricEligibilityFailure(row, "input_tokens_per_article") == "" && row.InputTokensPerItem != nil {
-			metrics["input_tokens_per_article"] = append(metrics["input_tokens_per_article"], *row.InputTokensPerItem)
-		}
-		if articleTaskMetricEligibilityFailure(row, "output_tokens_per_article") == "" && row.OutputTokensPerItem != nil {
-			metrics["output_tokens_per_article"] = append(metrics["output_tokens_per_article"], *row.OutputTokensPerItem)
-		}
-		if articleTaskMetricEligibilityFailure(row, "retries_per_article") == "" {
-			metrics["retries_per_article"] = append(metrics["retries_per_article"], *ptrFloat(float64(row.Retries) / float64(row.Articles)))
+		for _, key := range articleTaskMetrics {
+			if value := articleTaskMetricValue(row, key); value != nil && articleTaskMetricEligibilityFailure(row, key) == "" {
+				metrics[key] = append(metrics[key], *value)
+			}
 		}
 		for source := range row.PricingSources {
 			pricingSignature[source] = true
 		}
-		dailyEvidence = append(dailyEvidence, map[string]any{"date": row.LocalDate, "articles": row.Articles, "reached_articles": row.ReachedArticles, "cost_per_article_usd": row.CostPerArticleUSD, "price_coverage": row.PriceCoverage, "pricing_sources": row.PricingSources, "tracking_coverage": row.RuntimeCoverage, "completion_rate": row.CompletionRate, "calls_per_article": row.CallsPerItem, "token_coverage": row.TokenCoverage, "input_tokens_per_article": row.InputTokensPerItem, "output_tokens_per_article": row.OutputTokensPerItem})
+		dailyEvidence = append(dailyEvidence, map[string]any{"date": row.LocalDate, "articles": row.Articles, "reached_articles": row.ReachedArticles, "cost_per_article_usd": row.CostPerArticleUSD, "price_coverage": row.PriceCoverage, "pricing_sources": row.PricingSources, "tracking_coverage": row.RuntimeCoverage, "completion_rate": row.CompletionRate, "calls_per_article": row.CallsPerItem, "token_coverage": row.TokenCoverage, "input_tokens_per_article": row.InputTokensPerItem, "output_tokens_per_article": row.OutputTokensPerItem,
+			"detailed_review_logs": row.DetailedReviewLogs, articleTaskDetailedReviewMetric: row.DetailedReviewLogsPer100})
 	}
-	median := medianFloat(values)
 	encoded, err := json.Marshal(dailyEvidence)
 	if err != nil {
 		return ArticleTaskCostBaseline{}, err
@@ -97,7 +92,7 @@ func (r *EvaluationLabProductionRepo) CreateArticleTaskCostBaselineCandidate(ctx
 	}
 	var id string
 	err = r.db.QueryRow(ctx, `INSERT INTO eval_article_task_cost_baselines(user_id,purpose,period_start,period_end,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,daily_values,created_by)
-	 VALUES($1::uuid,$2,$3::date,$4::date,7,$5,$6,$7,$8,$9::uuid) RETURNING id::text`, user, purpose, start.Format(time.DateOnly), end.Format(time.DateOnly), median, metricsJSON, signatureJSON, encoded, actor).Scan(&id)
+	 VALUES($1::uuid,$2,$3::date,$4::date,7,$5,$6,$7,$8,$9::uuid) RETURNING id::text`, user, purpose, start.Format(time.DateOnly), end.Format(time.DateOnly), baselineMetrics["cost_per_article_usd"], metricsJSON, signatureJSON, encoded, actor).Scan(&id)
 	if err != nil {
 		return ArticleTaskCostBaseline{}, err
 	}
@@ -235,6 +230,14 @@ func articleTaskEligibilityFailure(x ArticleTaskCostDay) string {
 }
 
 func articleTaskMetricEligibilityFailure(x ArticleTaskCostDay, key string) string {
+	if key == articleTaskDetailedReviewMetric {
+		if x.Purpose != "facts_check" && x.Purpose != "faithfulness_check" {
+			return "not_applicable"
+		}
+		if x.DetailedReviewLogsPer100 == nil {
+			return "detailed_review_logs_unavailable"
+		}
+	}
 	if !x.Mature {
 		return "day_not_mature"
 	}
@@ -280,6 +283,8 @@ func articleTaskMetricEligibilityFailure(x ArticleTaskCostDay, key string) strin
 		if x.CallCountIsProxy {
 			return "retry_count_is_proxy"
 		}
+	case articleTaskDetailedReviewMetric:
+		return ""
 	default:
 		return "unsupported_metric"
 	}
@@ -298,6 +303,8 @@ func articleTaskMetricValue(x ArticleTaskCostDay, key string) *float64 {
 		return x.OutputTokensPerItem
 	case "retries_per_article":
 		return ptrFloat(float64(x.Retries) / float64(max64(x.Articles, 1)))
+	case articleTaskDetailedReviewMetric:
+		return x.DetailedReviewLogsPer100
 	}
 	return nil
 }
@@ -355,7 +362,7 @@ func (r *EvaluationLabProductionRepo) applyArticleTaskCostBaselines(ctx context.
 	for i := range rows {
 		x := &rows[i]
 		x.MetricEligibility = map[string]string{}
-		for _, metric := range []string{"cost_per_article_usd", "calls_per_article", "input_tokens_per_article", "output_tokens_per_article", "retries_per_article"} {
+		for _, metric := range articleTaskMetrics {
 			reason := articleTaskMetricEligibilityFailure(*x, metric)
 			if reason == "" {
 				reason = "eligible"

@@ -14,3 +14,8 @@ export function evalLabMetricLabel(metric: string, t: (key: string) => string) {
   const translated = t(key);
   return translated === key ? evalLabFieldLabel(metric, t) : translated;
 }
+
+export function formatReviewWorkloadRate(value: unknown, signed = false) {
+  if (typeof value !== "number") return "—";
+  return `${signed && value > 0 ? "+" : ""}${value.toFixed(1)}`;
+}

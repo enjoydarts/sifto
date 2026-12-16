@@ -325,6 +325,36 @@ async function resolveClerkIdentityIfNeeded(): Promise<void> {
   await promise;
 }
 
+type EvalReviewWorkloadDay = {
+  local_date: string;
+  evaluation_type: string;
+  summarized_articles: number;
+  detailed_review_logs: number;
+  logs_per_100_articles: number | null;
+  cost_usd: number | null;
+  baseline_id: string | null;
+  baseline_logs_per_100_articles: number | null;
+  delta_logs_per_100_articles: number | null;
+  minimum_daily_articles: number;
+  comparison_status: string;
+};
+
+type EvalProductionBaseline = {
+  id: string;
+  evaluation_type: string;
+  provider: string;
+  model_id: string;
+  comparison_fingerprint: string;
+  metric_key: string;
+  config_unknown: boolean;
+  period_start: string;
+  period_end: string;
+  day_count: number;
+  status: string;
+  criterion_metrics?: Record<string, unknown>;
+  logs_per_100_articles?: number;
+};
+
 const evalLabDateQuery = (start?: string, end?: string) => {
   const query = new URLSearchParams();
   if (start) query.set("start_date", start);
@@ -1371,9 +1401,9 @@ export const api = {
   restoreEvalGoldenSeries: (id: string, reason: string) => apiFetch<EvalGoldenSeries>(`/admin/eval-lab/golden-series/${id}/restore`, { method: "POST", body: JSON.stringify({ reason }) }),
   createEvalRollingVersion: (datasetId: string, asOf: string, seed: string) => apiFetch<EvalLabAnalyticsRow>(`/admin/eval-lab/datasets/${datasetId}/rolling`, { method: "POST", body: JSON.stringify({ as_of: asOf, seed }) }),
   getEvalRollingVersions: (datasetId: string) => apiFetch<EvalLabAnalyticsRow[]>(`/admin/eval-lab/rolling-versions?dataset_id=${encodeURIComponent(datasetId)}`),
-  getEvalEscalationWorkload: (start?: string) => apiFetch<{ local_date: string; evaluation_type: string; summarized_articles: number; detailed_review_logs: number; logs_per_100_articles: number | null; cost_usd: number | null }[]>(`/admin/eval-lab/escalation-workload${start ? `?start_date=${encodeURIComponent(start)}` : ""}`),
+  getEvalEscalationWorkload: (start?: string) => apiFetch<EvalReviewWorkloadDay[]>(`/admin/eval-lab/escalation-workload${evalLabDateQuery(start)}`),
   resolveEvalAlert: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/alerts/${id}/resolve`, { method: "POST", body: JSON.stringify({ reason }) }),
-  getEvalLeadingBaselines: () => apiFetch<{ id: string; model_id: string; comparison_fingerprint: string; config_unknown: boolean; period_start: string; period_end: string; day_count: number; status: string; criterion_metrics?: Record<string, unknown> }[]>("/admin/eval-lab/leading-baselines"),
+  getEvalLeadingBaselines: () => apiFetch<EvalProductionBaseline[]>("/admin/eval-lab/leading-baselines"),
   createEvalLeadingBaseline: (start: string, end: string, body: { evaluation_type: string; provider: string; model_id: string; comparison_fingerprint: string }) => apiFetch<{ id: string; status: string }>(`/admin/eval-lab/leading-baselines?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`, { method: "POST", body: JSON.stringify(body) }),
   approveEvalLeadingBaseline: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/leading-baselines/${id}/approve`, { method: "POST", body: JSON.stringify({ reason }) }),
   restoreEvalLeadingBaseline: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/leading-baselines/${id}/restore`, { method: "POST", body: JSON.stringify({ reason }) }),

@@ -117,8 +117,12 @@ WITH sources AS (
  SELECT c.user_id,'production_change_point',c.id,c.detected_at,
         jsonb_build_object('severity',COALESCE(c.evidence_snapshot->>'severity',CASE WHEN abs(c.delta_pp)>=20 THEN 'critical' ELSE 'warning' END),
           'metric',c.metric_key,'reason_code',COALESCE(c.evidence_snapshot->>'reason_code',c.metric_key),
-          'provider',d.provider,'model',d.model_id,'observed_date',COALESCE((c.evidence_snapshot->>'observed_local_date')::date,c.suspected_start_day),
-          'observed_value',c.post_rate,'baseline_value',c.pre_rate,'delta',c.delta_pp,'sample_count',c.sample_count,
+          'provider',d.provider,'model',d.model_id,
+          'observed_date',COALESCE((c.evidence_snapshot->>'observed_local_date')::date,c.suspected_start_day),
+          'metric_unit',c.evidence_snapshot->'metric_unit',
+          'observed_value',COALESCE(to_jsonb(c.post_rate),c.evidence_snapshot->'current_logs_per_100_articles'),
+          'baseline_value',COALESCE(to_jsonb(c.pre_rate),c.evidence_snapshot->'baseline_logs_per_100_articles'),
+          'delta',COALESCE(to_jsonb(c.delta_pp),c.evidence_snapshot->'delta_logs_per_100_articles'),'sample_count',c.sample_count,
           'baseline_start',b.period_start,'baseline_end',b.period_end,'series_key',c.series_key)
  FROM eval_change_points c LEFT JOIN eval_daily_signals d ON d.id=c.signal_day_id AND d.user_id=c.user_id
  LEFT JOIN eval_production_baselines b ON b.id=c.baseline_id AND b.user_id=c.user_id

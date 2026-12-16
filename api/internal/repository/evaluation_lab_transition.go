@@ -137,12 +137,14 @@ func (r *EvaluationLabProductionRepo) activateProductionBaseline(ctx context.Con
 		return err
 	}
 	if restore {
-		var matching bool
-		if err := tx.QueryRow(ctx, `SELECT coalesce((
-			SELECT comparison_fingerprint=$5 AND NOT config_unknown FROM eval_daily_signals
-			WHERE user_id=$1 AND evaluation_type=$2 AND provider=$3 AND model_id=$4 ORDER BY local_date DESC,aggregated_at DESC LIMIT 1
-		),false)`, user, kind, provider, model, fingerprint).Scan(&matching); err != nil {
-			return err
+		matching := model == reviewWorkloadVersion && fingerprint == reviewWorkloadVersion
+		if provider != reviewWorkloadProvider {
+			if err := tx.QueryRow(ctx, `SELECT coalesce((
+				SELECT comparison_fingerprint=$5 AND NOT config_unknown FROM eval_daily_signals
+				WHERE user_id=$1 AND evaluation_type=$2 AND provider=$3 AND model_id=$4 ORDER BY local_date DESC,aggregated_at DESC LIMIT 1
+			),false)`, user, kind, provider, model, fingerprint).Scan(&matching); err != nil {
+				return err
+			}
 		}
 		if previous == nil || !matching {
 			return fmt.Errorf("only a retired baseline matching the current observed comparison series can be restored")

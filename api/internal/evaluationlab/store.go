@@ -201,6 +201,13 @@ func (s Store) CreateVersion(ctx context.Context, user, dataset, copyFrom string
 			return nil, err
 		}
 		if copyFrom != "" {
+			var rollingSource bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM eval_rolling_versions WHERE dataset_version_id=$1)`, copyFrom).Scan(&rollingSource); err != nil {
+				return nil, err
+			}
+			if rollingSource {
+				return nil, fmt.Errorf("%w: rolling versions cannot be copied into another dataset version", ErrConflict)
+			}
 			var exists bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM eval_dataset_versions WHERE id=$1 AND dataset_id=$2)`, copyFrom, dataset).Scan(&exists); err != nil {
 				return nil, err
@@ -245,6 +252,13 @@ func (s Store) WriteItems(ctx context.Context, user, version, itemID string, in 
 		if status != "draft" {
 			return nil, ErrConflict
 		}
+		var rolling bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM eval_rolling_versions WHERE dataset_version_id=$1)`, version).Scan(&rolling); err != nil {
+			return nil, err
+		}
+		if rolling && (itemID == "" || len(in) != 1) {
+			return nil, fmt.Errorf("%w: rolling candidates are immutable except for human label fields", ErrConflict)
+		}
 		var count int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM eval_dataset_items WHERE dataset_version_id=$1`, version).Scan(&count); err != nil {
 			return nil, err
@@ -273,6 +287,16 @@ func (s Store) WriteItems(ctx context.Context, user, version, itemID string, in 
 				out = append(out, Document{"case_key": item.CaseKey, "input_hash": item.inputHash(), "review_status": "draft"})
 				continue
 			}
+			if rolling {
+				var prior ItemInput
+				if err := tx.QueryRow(ctx, `SELECT snapshot FROM eval_dataset_items WHERE dataset_version_id=$1 AND id=$2 FOR UPDATE`, version, itemID).Scan(&prior); err != nil {
+					return nil, err
+				}
+				if prior.CaseKey != item.CaseKey || prior.SourceSnapshot != item.SourceSnapshot || hash(prior.FactsSnapshot) != hash(item.FactsSnapshot) ||
+					prior.CandidateSnapshot != item.CandidateSnapshot || hash(prior.ExtraContext) != hash(item.ExtraContext) || prior.EvaluationType != item.EvaluationType || prior.Origin != item.Origin || prior.OriginRef != item.OriginRef {
+					return nil, fmt.Errorf("%w: rolling sample inputs are fixed; only human labels can change", ErrConflict)
+				}
+			}
 			var doc Document
 			if itemID == "" {
 				doc, err = document(ctx, tx, `INSERT INTO eval_dataset_items AS i(dataset_version_id,case_key,snapshot,input_hash)
@@ -300,12 +324,19 @@ func (s Store) Approve(ctx context.Context, user, id string) (Document, error) {
 			JOIN eval_datasets d ON d.id=v.dataset_id WHERE d.user_id=$1 AND i.id=$2`, user, id).Scan(&version); err != nil {
 			return nil, err
 		}
-		status, _, err := lockVersion(ctx, tx, user, version)
+		status, kind, err := lockVersion(ctx, tx, user, version)
 		if err != nil {
 			return nil, err
 		}
 		if status != "draft" {
 			return nil, ErrConflict
+		}
+		var item ItemInput
+		if err := tx.QueryRow(ctx, `SELECT snapshot FROM eval_dataset_items WHERE id=$1 AND dataset_version_id=$2 FOR UPDATE`, id, version).Scan(&item); err != nil {
+			return nil, err
+		}
+		if err := item.normalize(kind); err != nil {
+			return nil, fmt.Errorf("%w: cannot approve a case without complete human labels", ErrConflict)
 		}
 		doc, err := document(ctx, tx, `UPDATE eval_dataset_items i SET reviewed_by=$1,reviewed_at=now()
 			WHERE id=$2 RETURNING `+itemDocument, user, id)
@@ -331,12 +362,22 @@ func (s Store) SetVersionStatus(ctx context.Context, user, version, next string)
 			if total == 0 || unapproved != 0 {
 				return nil, fmt.Errorf("%w: all cases need human approval", ErrConflict)
 			}
+			var rolling bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM eval_rolling_versions WHERE dataset_version_id=$1)`, version).Scan(&rolling); err != nil {
+				return nil, err
+			}
+			if rolling && total < 36 {
+				return nil, fmt.Errorf("%w: rolling datasets require at least 36 approved cases", ErrConflict)
+			}
 			items, err := documents(ctx, tx, `SELECT snapshot FROM eval_dataset_items WHERE dataset_version_id=$1 ORDER BY case_key`, version)
 			if err != nil {
 				return nil, err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE eval_dataset_versions SET status='published',published_at=now(),published_by=$2,content_hash=$3 WHERE id=$1`,
 				version, user, hash(items)); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE eval_rolling_versions SET status='published',published_at=now() WHERE dataset_version_id=$1`, version); err != nil {
 				return nil, err
 			}
 		} else if next == "archived" && status == "published" {
@@ -348,6 +389,9 @@ func (s Store) SetVersionStatus(ctx context.Context, user, version, next string)
 				return nil, fmt.Errorf("%w: dataset version has an enabled schedule", ErrConflict)
 			}
 			if _, err := tx.Exec(ctx, `UPDATE eval_dataset_versions SET status='archived',archived_at=now() WHERE id=$1`, version); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE eval_rolling_versions SET status='archived' WHERE dataset_version_id=$1`, version); err != nil {
 				return nil, err
 			}
 		} else {

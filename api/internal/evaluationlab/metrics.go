@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/enjoydarts/sifto/api/internal/service"
@@ -75,6 +76,10 @@ func summarize(a []float64, threshold float64) *distribution {
 }
 
 func valid(result caseResult) bool { return oneOf(result.Status, "pass", "review") }
+
+func frozenGoldenReady(planned, validCount int, coverage float64) bool {
+	return planned == 50 && validCount >= 45 && coverage >= .9
+}
 
 func resultRows(ctx context.Context, db queryer, run string) ([]caseResult, error) {
 	rows, err := db.Query(ctx, `SELECT x.case_key,x.manifest->>'request_hash',x.manifest->>'semantic_input_hash',x.status,
@@ -165,6 +170,10 @@ func aggregate(results []caseResult, threshold float64) Document {
 	if priced > 0 {
 		costPerCase = sumCost / float64(priced)
 	}
+	var costPerValidCase any
+	if validCount := pass + review; validCount > 0 && priced > 0 {
+		costPerValidCase = sumCost / float64(validCount)
+	}
 	var responseTime any
 	if d := summarize(latency, 0); d != nil {
 		responseTime = Document{"count": d.Count, "mean": d.Mean, "median": d.Median, "p10": d.P10, "p90": d.P90, "stddev": d.StdDev}
@@ -176,7 +185,8 @@ func aggregate(results []caseResult, threshold float64) Document {
 		"unsupported_pass_rate": ratio(unsafe, unsupported), "unsupported_pass_count": unsafe, "unsupported_count": unsupported,
 		"supported_review_rate": ratio(supportedReview, supported), "supported_count": supported,
 		"score_summary": summarize(score, threshold), "confidence_summary": summarize(confidence, .5),
-		"latency_ms_summary": responseTime, "priced_valid_count": priced, "cost_per_priced_case_usd": costPerCase, "criterion_distribution": distributions, "returned_models": models}
+		"latency_ms_summary": responseTime, "priced_valid_count": priced, "cost_per_priced_case_usd": costPerCase,
+		"cost_per_valid_case_usd": costPerValidCase, "criterion_distribution": distributions, "returned_models": models}
 }
 
 func updateRunMetrics(ctx context.Context, tx pgx.Tx, run string) error {
@@ -207,6 +217,13 @@ func updateRunMetrics(ctx context.Context, tx pgx.Tx, run string) error {
 }
 
 func finishRun(ctx context.Context, tx pgx.Tx, run string) error {
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM eval_runs WHERE id=$1 FOR UPDATE`, run).Scan(&status); err != nil {
+		return err
+	}
+	if status != "queued" && status != "running" {
+		return nil
+	}
 	var terminal bool
 	if err := tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM eval_run_results WHERE run_id=$1 AND status IN ('pending','running'))`, run).Scan(&terminal); err != nil || !terminal {
 		return err
@@ -222,6 +239,37 @@ func finishRun(ctx context.Context, tx pgx.Tx, run string) error {
 	return evaluateGolden(ctx, tx, run)
 }
 
+func updateGoldenSeriesState(ctx context.Context, tx pgx.Tx, user, fingerprint, day, runStatus string, coverage float64) error {
+	var seriesID string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM eval_golden_series WHERE user_id=$1 AND comparison_fingerprint=$2
+		AND status IN ('collecting','pending_review','active','degraded') ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, user, fingerprint).Scan(&seriesID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var predecessor string
+		_ = tx.QueryRow(ctx, `SELECT id::text FROM eval_golden_series WHERE user_id=$1 AND status='active' ORDER BY approved_at DESC LIMIT 1`, user).Scan(&predecessor)
+		err = tx.QueryRow(ctx, `INSERT INTO eval_golden_series(user_id,comparison_fingerprint,status,predecessor_id,predecessor_baseline_id,collecting_since,created_by)
+			SELECT $1,$2,'collecting',NULLIF($3,'')::uuid,
+			(SELECT baseline_id FROM eval_golden_series WHERE id=NULLIF($3,'')::uuid),$4::date,$1 RETURNING id::text`, user, fingerprint, predecessor, day).Scan(&seriesID)
+	}
+	if err != nil {
+		return err
+	}
+	if runStatus != "completed" || coverage < .9 {
+		_, err = tx.Exec(ctx, `UPDATE eval_golden_series SET status='degraded',degraded_reason=$3,updated_at=now()
+			WHERE id=$1 AND user_id=$2 AND status IN ('active','collecting')`, seriesID, user, fmt.Sprintf("daily run %s had status=%s coverage=%.3f", day, runStatus, coverage))
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE eval_golden_series g SET eligible_days=(SELECT count(DISTINCT scheduled_for) FROM eval_runs r
+		WHERE r.user_id=g.user_id AND r.run_mode='pinned_daily' AND r.status='completed' AND r.coverage>=.9
+		AND r.planned_count=50 AND r.valid_count>=45 AND r.rolling_version_id IS NULL
+		AND r.plan->'manifest'->>'comparison_fingerprint'=g.comparison_fingerprint),
+		status=CASE WHEN status='collecting' AND (SELECT count(DISTINCT scheduled_for) FROM eval_runs r
+			WHERE r.user_id=g.user_id AND r.run_mode='pinned_daily' AND r.status='completed' AND r.coverage>=.9
+			AND r.planned_count=50 AND r.valid_count>=45 AND r.rolling_version_id IS NULL
+			AND r.plan->'manifest'->>'comparison_fingerprint'=g.comparison_fingerprint)>=7 THEN 'pending_review' ELSE status END,
+		updated_at=now() WHERE g.id=$1 AND g.user_id=$2 AND g.status IN ('collecting','pending_review','active')`, seriesID, user)
+	return err
+}
+
 type baselineCase struct {
 	Count      int                  `json:"count"`
 	Passes     int                  `json:"passes"`
@@ -232,9 +280,100 @@ type baselineCase struct {
 }
 
 func (s Store) Baselines(ctx context.Context, user string) ([]Document, error) {
-	return documents(ctx, s.DB, `SELECT (to_jsonb(b)-'user_id'-'case_metrics') || jsonb_build_object('source_run_count',cardinality(source_run_ids),
-		'status', CASE WHEN retired_at IS NULL THEN 'active' ELSE 'retired' END)
+	return documents(ctx, s.DB, `SELECT (to_jsonb(b)-'user_id'-'case_metrics') || jsonb_build_object('source_run_count',cardinality(source_run_ids))
 		FROM eval_baselines b WHERE user_id=$1 ORDER BY activated_at DESC LIMIT 200`, user)
+}
+
+func (s Store) GoldenSeries(ctx context.Context, user string) ([]Document, error) {
+	return documents(ctx, s.DB, `SELECT (to_jsonb(g)-'user_id') || jsonb_build_object(
+		'baseline',CASE WHEN b.id IS NULL THEN NULL ELSE to_jsonb(b)-'user_id'-'case_metrics' END)
+		FROM eval_golden_series g LEFT JOIN eval_baselines b ON b.id=g.baseline_id
+		WHERE g.user_id=$1 ORDER BY g.created_at DESC LIMIT 200`, user)
+}
+
+type GoldenSeriesTransitionInput struct {
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+}
+
+// TransitionGoldenSeries is the explicit human approval point for a collected
+// Golden baseline. A candidate is never made active merely because seven days
+// elapsed or because its daily runs completed.
+func (s Store) TransitionGoldenSeries(ctx context.Context, user, seriesID string, in GoldenSeriesTransitionInput) (Document, error) {
+	if in.Action != "approve" || strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 4000 {
+		return nil, ErrInvalid
+	}
+	return transact(ctx, s.DB, func(tx pgx.Tx) (Document, error) {
+		if err := reserveLock(ctx, tx, user); err != nil {
+			return nil, err
+		}
+		var status, fingerprint, baselineID, storedPredecessor string
+		if err := tx.QueryRow(ctx, `SELECT status,comparison_fingerprint,coalesce(baseline_id::text,''),coalesce(predecessor_id::text,'')
+			FROM eval_golden_series WHERE id=$1 AND user_id=$2 FOR UPDATE`, seriesID, user).Scan(&status, &fingerprint, &baselineID, &storedPredecessor); err != nil {
+			return nil, err
+		}
+		if status != "pending_review" || baselineID == "" {
+			return nil, fmt.Errorf("%w: a reviewed baseline candidate is required", ErrConflict)
+		}
+		var predecessor string
+		_ = tx.QueryRow(ctx, `SELECT id::text FROM eval_golden_series WHERE user_id=$1 AND comparison_fingerprint=$2 AND id<>$3 AND status IN ('active','degraded') ORDER BY created_at DESC LIMIT 1`, user, fingerprint, seriesID).Scan(&predecessor)
+		if predecessor == "" {
+			predecessor = storedPredecessor
+		}
+		if _, err := tx.Exec(ctx, `UPDATE eval_golden_series SET status='retired',updated_at=now() WHERE user_id=$1 AND comparison_fingerprint=$2 AND id<>$3 AND status IN ('active','degraded')`, user, fingerprint, seriesID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE eval_baselines SET status='retired',retired_at=now() WHERE user_id=$1 AND comparison_fingerprint=$2 AND status='active' AND retired_at IS NULL`, user, fingerprint); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE eval_baselines SET status='active',activated_at=now(),retired_at=NULL WHERE id=$1 AND user_id=$2 AND status='pending_review'`, baselineID, user); err != nil {
+			return nil, err
+		}
+		doc, err := document(ctx, tx, `UPDATE eval_golden_series SET status='active',predecessor_id=coalesce(NULLIF($3,'')::uuid,predecessor_id),
+			predecessor_baseline_id=coalesce((SELECT baseline_id FROM eval_golden_series WHERE id=NULLIF($3,'')::uuid),predecessor_baseline_id),
+			reason=$4,approved_by=$1,approved_at=now(),updated_at=now() WHERE id=$2 AND user_id=$1
+			RETURNING to_jsonb(eval_golden_series)-'user_id'`, user, seriesID, predecessor, in.Reason)
+		if err != nil {
+			return nil, err
+		}
+		if err := audit(ctx, tx, user, "golden_series_approved", Document{"series_id": seriesID, "baseline_id": baselineID, "reason": in.Reason, "predecessor_id": predecessor}); err != nil {
+			return nil, err
+		}
+		return doc, nil
+	})
+}
+
+func (s Store) RestoreGoldenSeries(ctx context.Context, user, seriesID, reason string) (Document, error) {
+	if strings.TrimSpace(reason) == "" || len(reason) > 4000 {
+		return nil, ErrInvalid
+	}
+	return transact(ctx, s.DB, func(tx pgx.Tx) (Document, error) {
+		if err := reserveLock(ctx, tx, user); err != nil {
+			return nil, err
+		}
+		var fingerprint, baselineID string
+		var state string
+		if err := tx.QueryRow(ctx, `SELECT comparison_fingerprint,status,coalesce(baseline_id::text,'') FROM eval_golden_series WHERE id=$1 AND user_id=$2 FOR UPDATE`, seriesID, user).Scan(&fingerprint, &state, &baselineID); err != nil {
+			return nil, err
+		}
+		if state != "retired" && state != "degraded" || baselineID == "" {
+			return nil, fmt.Errorf("%w: only a retained baseline can be restored", ErrConflict)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE eval_golden_series SET status='retired',updated_at=now() WHERE user_id=$1 AND comparison_fingerprint=$2 AND status='active'`, user, fingerprint); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE eval_baselines SET status='retired',retired_at=now() WHERE user_id=$1 AND comparison_fingerprint=$2 AND status='active' AND retired_at IS NULL`, user, fingerprint); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE eval_baselines SET status='active',retired_at=NULL,activated_at=now() WHERE id=$1 AND user_id=$2`, baselineID, user); err != nil {
+			return nil, err
+		}
+		doc, err := document(ctx, tx, `UPDATE eval_golden_series SET status='active',reason=$3,approved_by=$1,approved_at=now(),updated_at=now() WHERE id=$2 AND user_id=$1 RETURNING to_jsonb(eval_golden_series)-'user_id'`, user, seriesID, reason)
+		if err != nil {
+			return nil, err
+		}
+		return doc, audit(ctx, tx, user, "golden_series_restored", Document{"series_id": seriesID, "baseline_id": baselineID, "reason": reason})
+	})
 }
 
 type BaselineInput struct {
@@ -253,7 +392,8 @@ func (s Store) ActivateBaseline(ctx context.Context, user string, in BaselineInp
 		}
 		rows, err := tx.Query(ctx, `SELECT DISTINCT ON (scheduled_for) id::text,scheduled_for::text,plan->'manifest'->>'comparison_fingerprint'
 			FROM eval_runs WHERE user_id=$1 AND run_mode='pinned_daily' AND status='completed' AND coverage>=.90 AND valid_count>=40
-			AND (plan->>'full')::boolean AND ($2='' OR plan->'manifest'->>'comparison_fingerprint'=$2)
+			AND (plan->>'full')::boolean AND planned_count=50 AND valid_count>=45 AND rolling_version_id IS NULL
+			AND ($2='' OR plan->'manifest'->>'comparison_fingerprint'=$2)
 			AND (NOT $3::boolean OR id=ANY($4::text[]::uuid[])) ORDER BY scheduled_for DESC,created_at DESC LIMIT 30`,
 			user, in.ComparisonFingerprint, len(in.RunIDs) > 0, in.RunIDs)
 		if err != nil {
@@ -310,15 +450,30 @@ func (s Store) ActivateBaseline(ctx context.Context, user string, in BaselineInp
 				}
 			}
 		}
-		if _, err = tx.Exec(ctx, `UPDATE eval_baselines SET retired_at=now() WHERE user_id=$1 AND comparison_fingerprint=$2 AND retired_at IS NULL`, user, key); err != nil {
-			return nil, err
+		var seriesID, existingSeriesStatus, existingBaselineID string
+		if err = tx.QueryRow(ctx, `SELECT id::text,status,coalesce(baseline_id::text,'') FROM eval_golden_series WHERE user_id=$1 AND comparison_fingerprint=$2
+			AND status IN ('collecting','pending_review','degraded') ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, user, key).Scan(&seriesID, &existingSeriesStatus, &existingBaselineID); err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return nil, err
+			}
+			if err = tx.QueryRow(ctx, `INSERT INTO eval_golden_series(user_id,comparison_fingerprint,status,collecting_since,eligible_days,created_by)
+				VALUES($1,$2,'pending_review',$3::date,7,$1) RETURNING id::text`, user, key, selected[len(selected)-1].Day).Scan(&seriesID); err != nil {
+				return nil, err
+			}
 		}
-		doc, err := document(ctx, tx, `INSERT INTO eval_baselines AS b(user_id,comparison_fingerprint,source_run_ids,case_metrics,reason)
-			VALUES ($1,$2,$3::text[]::uuid[],$4,$5) RETURNING (to_jsonb(b)-'user_id'-'case_metrics') || '{"status":"active"}'`, user, key, ids, cases, in.Reason)
+		if existingSeriesStatus == "pending_review" && existingBaselineID != "" {
+			return nil, fmt.Errorf("%w: a baseline candidate is already pending review", ErrConflict)
+		}
+		doc, err := document(ctx, tx, `INSERT INTO eval_baselines AS b(user_id,comparison_fingerprint,source_run_ids,case_metrics,reason,status,activated_at)
+			VALUES ($1,$2,$3::text[]::uuid[],$4,$5,'pending_review',NULL) RETURNING (to_jsonb(b)-'user_id'-'case_metrics')`, user, key, ids, cases, in.Reason)
 		if err != nil {
 			return nil, err
 		}
-		return doc, audit(ctx, tx, user, "baseline_activated", Document{"baseline_id": doc["id"], "source_run_ids": ids, "reason": in.Reason})
+		if _, err = tx.Exec(ctx, `UPDATE eval_golden_series SET status='pending_review',baseline_id=$3::uuid,eligible_days=$4,reason=$5,updated_at=now() WHERE id=$1 AND user_id=$2`, seriesID, user, doc["id"], len(selected), in.Reason); err != nil {
+			return nil, err
+		}
+		doc["series_id"] = seriesID
+		return doc, audit(ctx, tx, user, "golden_baseline_candidate_created", Document{"baseline_id": doc["id"], "series_id": seriesID, "source_run_ids": ids, "reason": in.Reason})
 	})
 }
 
@@ -327,6 +482,12 @@ func metricDirection(delta float64) string {
 		return "down"
 	}
 	return "up"
+}
+
+func cusumParametersReset(prior Document, allowance, threshold float64) bool {
+	priorAllowance, hasAllowance := prior["cusum_allowance"].(float64)
+	priorThreshold, hasThreshold := prior["cusum_threshold"].(float64)
+	return !hasAllowance || !hasThreshold || priorAllowance != allowance || priorThreshold != threshold
 }
 
 func goldenAlert(ctx context.Context, tx pgx.Tx, user, run, baseline, reason, level, metric, direction string, evidence Document) error {
@@ -352,13 +513,30 @@ func evaluateGolden(ctx context.Context, tx pgx.Tx, run string) error {
 	var user, day, mode, status string
 	var plan runPlan
 	var coverage float64
-	if err := tx.QueryRow(ctx, `SELECT user_id::text,scheduled_for::text,run_mode,status,plan,coalesce(coverage,0)
-		FROM eval_runs WHERE id=$1`, run).Scan(&user, &day, &mode, &status, &plan, &coverage); err != nil {
+	var rolling bool
+	if err := tx.QueryRow(ctx, `SELECT user_id::text,scheduled_for::text,run_mode,status,plan,coalesce(coverage,0),rolling_version_id IS NOT NULL
+		FROM eval_runs WHERE id=$1`, run).Scan(&user, &day, &mode, &status, &plan, &coverage, &rolling); err != nil {
 		return err
+	}
+	if mode == "pinned_daily" && plan.Full && !rolling {
+		if err := updateGoldenSeriesState(ctx, tx, user, plan.Manifest.ComparisonFingerprint, day, status, coverage); err != nil {
+			return err
+		}
+	}
+	if (mode == "pinned_daily" && !rolling) || rolling {
+		if err := persistGoldenPairDaily(ctx, tx, user, run); err != nil {
+			return err
+		}
 	}
 	results, err := resultRows(ctx, tx, run)
 	if err != nil {
 		return err
+	}
+	validCases := 0
+	for _, result := range results {
+		if valid(result) {
+			validCases++
+		}
 	}
 	var authFailed, preflightFailed bool
 	if err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(error_code='provider_authentication'),false),
@@ -380,9 +558,17 @@ func evaluateGolden(ctx context.Context, tx pgx.Tx, run string) error {
 			return err
 		}
 	}
+	if rolling {
+		eligibility := "insufficient_data"
+		if status == "completed" && coverage >= .9 && validCases >= 36 {
+			eligibility = "eligible_descriptive"
+		}
+		_, err := tx.Exec(ctx, `UPDATE eval_runs SET aggregate_metrics=aggregate_metrics||jsonb_build_object('rolling_comparison',jsonb_build_object('status',$2,'minimum_valid_count',36,'minimum_coverage',0.9,'valid_count',$3,'coverage',$4)) WHERE id=$1`, run, eligibility, validCases, coverage)
+		return err
+	}
 	var baseline string
 	var cases map[string]baselineCase
-	err = tx.QueryRow(ctx, `SELECT id::text,case_metrics FROM eval_baselines WHERE user_id=$1 AND comparison_fingerprint=$2 AND retired_at IS NULL`,
+	err = tx.QueryRow(ctx, `SELECT id::text,case_metrics FROM eval_baselines WHERE user_id=$1 AND comparison_fingerprint=$2 AND status='active' AND retired_at IS NULL`,
 		user, plan.Manifest.ComparisonFingerprint).Scan(&baseline, &cases)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -437,7 +623,7 @@ func evaluateGolden(ctx context.Context, tx pgx.Tx, run string) error {
 			}
 		}
 	}
-	if mode != "pinned_daily" || status != "completed" || coverage < .9 || matched < 40 {
+	if mode != "pinned_daily" || !plan.Full || status != "completed" || !frozenGoldenReady(len(results), validCases, coverage) || matched < 45 {
 		_, err := tx.Exec(ctx, `UPDATE eval_runs SET aggregate_metrics=aggregate_metrics||jsonb_build_object('baseline_comparison',jsonb_build_object('status','insufficient_data','matched_count',$2::int)) WHERE id=$1`, run, matched)
 		return err
 	}
@@ -513,18 +699,35 @@ func evaluateGolden(ctx context.Context, tx pgx.Tx, run string) error {
 			}
 		}
 	}
+	cusumAllowance, cusumThreshold := .05, .25
+	if err := tx.QueryRow(ctx, `SELECT cusum_allowance,cusum_threshold FROM eval_lab_production_settings WHERE user_id=$1`, user).Scan(&cusumAllowance, &cusumThreshold); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	priorAllowance, hasPriorAllowance := prior["cusum_allowance"].(float64)
+	priorThreshold, hasPriorThreshold := prior["cusum_threshold"].(float64)
+	cusumReset := cusumParametersReset(prior, cusumAllowance, cusumThreshold)
+	if hasPriorAllowance && hasPriorThreshold && (priorAllowance != cusumAllowance || priorThreshold != cusumThreshold) {
+		if err := goldenAlert(ctx, tx, user, run, baseline, "evaluation_config_changed", "info", "cusum_parameters", "changed",
+			Document{"old_allowance": priorAllowance, "old_threshold": priorThreshold, "new_allowance": cusumAllowance, "new_threshold": cusumThreshold,
+				"action": "CUSUM accumulator reset; parameter series are not mixed"}); err != nil {
+			return err
+		}
+	}
 	up, _ := prior["cusum_up"].(float64)
 	down, _ := prior["cusum_down"].(float64)
 	upStart, _ := prior["cusum_up_start"].(string)
 	downStart, _ := prior["cusum_down_start"].(string)
+	if cusumReset {
+		up, down, upStart, downStart = 0, 0, day, day
+	}
 	if up <= 0 {
 		upStart = day
 	}
 	if down <= 0 {
 		downStart = day
 	}
-	up = max(0, up+delta-.05)
-	down = max(0, down-delta-.05)
+	up = max(0, up+delta-cusumAllowance)
+	down = max(0, down-delta-cusumAllowance)
 	normalDays := 0.0
 	if math.Abs(delta) < .1 {
 		n, _ := prior["normal_days"].(float64)
@@ -541,7 +744,7 @@ func evaluateGolden(ctx context.Context, tx pgx.Tx, run string) error {
 			up, down = 0, 0
 		}
 	}
-	if math.Abs(delta) < .2 && (up+1e-10 >= .25 || down+1e-10 >= .25) {
+	if math.Abs(delta) < .2 && (up+1e-10 >= cusumThreshold || down+1e-10 >= cusumThreshold) {
 		direction, start := "up", upStart
 		if down >= up {
 			direction, start = "down", downStart
@@ -549,21 +752,23 @@ func evaluateGolden(ctx context.Context, tx pgx.Tx, run string) error {
 		at, _ := time.Parse(time.DateOnly, day)
 		from, _ := time.Parse(time.DateOnly, start)
 		d := Document{"local_date": day, "suspected_start_day": start, "detection_delay_days": int(at.Sub(from).Hours() / 24),
-			"direction": direction, "algorithm": "tabular-cusum-v1", "k": .05, "h": .25, "sample_count": matched, "delta_pp": delta * 100}
+			"direction": direction, "algorithm": "cusum-v1", "allowance": cusumAllowance, "threshold": cusumThreshold, "sample_count": matched, "delta_pp": delta * 100}
 		if err := goldenAlert(ctx, tx, user, run, baseline, "pass_rate_change_point", "warning", "pass_rate", direction, d); err != nil {
 			return err
 		}
 	}
 	evidence["status"], evidence["matched_count"], evidence["criterion_comparison"] = "comparable", matched, comparisons
 	evidence["rule_candidates"], evidence["normal_days"] = rules, normalDays
+	evidence["cusum_allowance"], evidence["cusum_threshold"], evidence["cusum_reset"] = cusumAllowance, cusumThreshold, cusumReset
 	evidence["cusum_up"], evidence["cusum_down"], evidence["cusum_up_start"], evidence["cusum_down_start"] = up, down, upStart, downStart
 	_, err = tx.Exec(ctx, `UPDATE eval_runs SET aggregate_metrics=aggregate_metrics||jsonb_build_object('baseline_comparison',$2::jsonb) WHERE id=$1`, run, evidence)
 	return err
 }
 
 func (s Store) Alerts(ctx context.Context, user string, limit int) ([]Document, error) {
-	return documents(ctx, s.DB, `SELECT (to_jsonb(a)-'user_id')||a.evidence||'{"signal_source":"golden"}'::jsonb
-		FROM eval_drift_alerts a WHERE user_id=$1 ORDER BY last_detected_at DESC LIMIT $2`, user, max(1, min(limit, 200)))
+	return documents(ctx, s.DB, `SELECT (to_jsonb(a)-'user_id')||a.evidence||jsonb_build_object('signal_source','golden',
+		'observed_local_date',coalesce(r.scheduled_for,(r.created_at AT TIME ZONE 'Asia/Tokyo')::date))
+		FROM eval_drift_alerts a JOIN eval_runs r ON r.id=a.run_id WHERE a.user_id=$1 ORDER BY a.last_detected_at DESC LIMIT $2`, user, max(1, min(limit, 200)))
 }
 
 func (s Store) AckAlert(ctx context.Context, user, id, reason string, resolve bool) (Document, error) {
@@ -599,10 +804,16 @@ func comparisonKind(old, new Document) (string, []string) {
 		switch changed[0] {
 		case "requested_model":
 			return "model_only", changed
+		case "prompt_hash":
+			return "prompt_only", changed
 		case "rubric_hash":
 			return "rubric_only", changed
+		case "format_hash":
+			return "format_only", changed
 		case "decision_rules_hash":
 			return "decision_rules_only", changed
+		case "execution_config_hash":
+			return "execution_config_only", changed
 		}
 	}
 	return "combined_change", changed
@@ -636,6 +847,110 @@ func pairResults(old, new []caseResult) ([]caseResult, []caseResult, map[string]
 	}
 	sort.Slice(pairs, func(i, j int) bool { return pairs[i]["case_key"].(string) < pairs[j]["case_key"].(string) })
 	return left, right, transitions, pairs, unsafe
+}
+
+// pairedSummary preserves A/B order supplied by the caller and keeps missing
+// sides out of agreement and disagreement denominators.
+func pairedSummary(a, b []caseResult) Document {
+	left := make(map[string]caseResult, len(a))
+	right := make(map[string]caseResult, len(b))
+	for _, x := range a {
+		left[x.Key] = x
+	}
+	for _, x := range b {
+		right[x.Key] = x
+	}
+	counts := map[string]int{"planned_pairs": 0, "common_valid": 0, "a_only_valid": 0, "b_only_valid": 0, "neither_valid": 0,
+		"a_pass_b_pass": 0, "a_pass_b_review": 0, "a_review_b_pass": 0, "a_review_b_review": 0,
+		"missing_a": 0, "missing_b": 0, "unverified_material": 0, "label_mismatch": 0, "unsupported_common": 0,
+		"unsupported_both_pass": 0, "unsafe_both_pass": 0, "expected_action_common": 0, "expected_review": 0, "expected_pass": 0,
+		"a_correct": 0, "b_correct": 0, "a_unexpected_pass": 0, "b_unexpected_pass": 0, "a_extra_review": 0, "b_extra_review": 0,
+		"both_wrong_expected_action": 0}
+	var aPass, bPass int
+	keys := make(map[string]bool, len(left)+len(right))
+	for key := range left {
+		keys[key] = true
+	}
+	for key := range right {
+		keys[key] = true
+	}
+	for key := range keys {
+		x, aok := left[key]
+		y, bok := right[key]
+		counts["planned_pairs"]++
+		if aok && bok && (x.Semantic == "" || x.Semantic != y.Semantic) {
+			counts["unverified_material"]++
+			continue
+		}
+		av, bv := aok && valid(x), bok && valid(y)
+		if !aok || !valid(x) {
+			counts["missing_a"]++
+		}
+		if !bok || !valid(y) {
+			counts["missing_b"]++
+		}
+		if av && bv {
+			counts["common_valid"]++
+			cell := x.Status + "_" + y.Status
+			keys := map[string]string{"pass_pass": "a_pass_b_pass", "pass_review": "a_pass_b_review", "review_pass": "a_review_b_pass", "review_review": "a_review_b_review"}
+			if name := keys[cell]; name != "" {
+				counts[name]++
+			}
+			if x.Status == "pass" {
+				aPass++
+			}
+			if y.Status == "pass" {
+				bPass++
+			}
+			if x.Truth != y.Truth || x.Action != y.Action {
+				counts["label_mismatch"]++
+			}
+			if x.Truth == "unsupported" && y.Truth == "unsupported" {
+				counts["unsupported_common"]++
+				if x.Status == "pass" && y.Status == "pass" {
+					counts["unsupported_both_pass"]++
+					if oneOf(x.Severity, "critical", "major") || oneOf(y.Severity, "critical", "major") {
+						counts["unsafe_both_pass"]++
+					}
+				}
+			}
+			if x.Action == y.Action && oneOf(x.Action, "pass", "review") {
+				counts["expected_action_common"]++
+				counts["expected_"+x.Action]++
+				for side, result := range map[string]caseResult{"a": x, "b": y} {
+					switch {
+					case result.Status == result.Action:
+						counts[side+"_correct"]++
+					case result.Status == "pass":
+						counts[side+"_unexpected_pass"]++
+					case result.Status == "review":
+						counts[side+"_extra_review"]++
+					}
+				}
+				if x.Status != x.Action && y.Status != x.Action {
+					counts["both_wrong_expected_action"]++
+				}
+			}
+		} else if av {
+			counts["a_only_valid"]++
+		} else if bv {
+			counts["b_only_valid"]++
+		} else {
+			counts["neither_valid"]++
+		}
+	}
+	common := counts["common_valid"]
+	var disagreement any
+	if common > 0 {
+		disagreement = float64(counts["a_pass_b_review"]+counts["a_review_b_pass"]) / float64(common)
+	}
+	return Document{"counts": counts, "a_pass_rate": ratio(aPass, common), "b_pass_rate": ratio(bPass, common), "disagreement_rate": disagreement,
+		"pair_coverage":           ratio(common, counts["planned_pairs"]),
+		"a_action_agreement_rate": ratio(counts["a_correct"], counts["expected_action_common"]), "b_action_agreement_rate": ratio(counts["b_correct"], counts["expected_action_common"]),
+		"a_unexpected_pass_rate": ratio(counts["a_unexpected_pass"], counts["expected_review"]), "b_unexpected_pass_rate": ratio(counts["b_unexpected_pass"], counts["expected_review"]),
+		"a_extra_review_rate": ratio(counts["a_extra_review"], counts["expected_pass"]), "b_extra_review_rate": ratio(counts["b_extra_review"], counts["expected_pass"]),
+		"unsupported_both_pass_rate":      ratio(counts["unsupported_both_pass"], counts["unsupported_common"]),
+		"both_wrong_expected_action_rate": ratio(counts["both_wrong_expected_action"], counts["expected_action_common"])}
 }
 
 func transitionBreakdown(left, right []caseResult) map[string]map[string]map[string]int {
@@ -682,12 +997,30 @@ func (s Store) Compare(ctx context.Context, user, oldID, newID string) (Document
 	if err != nil {
 		return nil, err
 	}
+	paired := Document{"comparison_status": "different_dataset_version"}
+	sameDataset := old["dataset_version_id"] == newRun["dataset_version_id"]
+	rolling := old["rolling_version_id"] != nil || newRun["rolling_version_id"] != nil
+	if sameDataset {
+		paired = pairedSummary(oldRows, newRows)
+	} else if rolling {
+		oldRows, newRows = nil, nil
+	}
 	left, right, transitions, pairs, unsafe := pairResults(oldRows, newRows)
 	n := len(left)
 	coverage := float64(n) / float64(max(1, len(oldRows), len(newRows)))
 	status := "pending"
 	flags := make([]string, 0)
-	if coverage < .9 || n < 40 || kind == "incompatible" || old["rubric_hash"] != newRun["rubric_hash"] {
+	minimum := 40
+	if rolling {
+		minimum = 36
+	}
+	if sameDataset {
+		paired["comparison_status"] = "insufficient_data"
+		if n >= minimum && coverage >= .90 {
+			paired["comparison_status"] = "comparable"
+		}
+	}
+	if coverage < .9 || n < minimum || kind == "incompatible" || old["rubric_hash"] != newRun["rubric_hash"] {
 		flags = append(flags, "insufficient_or_incompatible")
 		status = "inconclusive"
 	}
@@ -707,7 +1040,7 @@ func (s Store) Compare(ctx context.Context, user, oldID, newID string) (Document
 	}
 	oldThreshold, _ := old["criterion_threshold"].(float64)
 	newThreshold, _ := newRun["criterion_threshold"].(float64)
-	return Document{"comparison_kind": kind, "changed_fields": changed, "matched_count": n, "coverage": coverage,
+	return Document{"comparison_kind": kind, "changed_fields": changed, "matched_count": n, "coverage": coverage, "paired_summary": paired,
 		"calibration_delta_pp": delta, "transitions": transitions, "transition_breakdown": transitionBreakdown(left, right), "cases": pairs, "status": status, "policy_flags": flags,
 		"baseline": old, "candidate": newRun, "baseline_paired_metrics": aggregate(left, oldThreshold), "candidate_paired_metrics": aggregate(right, newThreshold)}, nil
 }

@@ -29,14 +29,18 @@ func aggregateProductionLeadingSignalsFn(client inngestgo.Client, db *pgxpool.Po
 			day := at.AddDate(0, 0, -1)
 			failed := 0
 			for _, userID := range users {
-				if err := repo.BackfillSignals(ctx, userID, day.AddDate(0, 0, -2), day); err != nil {
+				if err := repo.BackfillSignalsAsOf(ctx, userID, day.AddDate(0, 0, -2), day, at); err != nil {
 					failed++
 					log.Printf("aggregate production signals user=%s day=%s: %v", userID, day.Format("2006-01-02"), err)
-					continue
-				}
-				if err := repo.DetectChanges(ctx, userID, day); err != nil {
+				} else if err := repo.DetectChanges(ctx, userID, day); err != nil {
 					failed++
 					log.Printf("detect production changes user=%s day=%s: %v", userID, day.Format("2006-01-02"), err)
+				}
+				// Article cohorts mature 24 hours after their day ends.
+				matureDay := day.AddDate(0, 0, -1)
+				if err := repo.EvaluateArticleTaskCostAlerts(ctx, userID, matureDay.AddDate(0, 0, -2), matureDay, at); err != nil {
+					failed++
+					log.Printf("detect article task changes user=%s day=%s: %v", userID, matureDay.Format("2006-01-02"), err)
 				}
 			}
 			log.Printf("aggregated production evaluation signals day=%s users=%d failed=%d", day.Format("2006-01-02"), len(users), failed)

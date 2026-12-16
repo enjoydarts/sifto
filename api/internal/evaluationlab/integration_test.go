@@ -2,6 +2,7 @@ package evaluationlab
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -108,6 +109,118 @@ func TestPairResultsUsesOnlySharedSemanticInputs(t *testing.T) {
 	}
 	if transitions["pass_to_review"] != 1 || unsafe != 0 {
 		t.Fatalf("transitions=%v unsafe=%d", transitions, unsafe)
+	}
+}
+
+func TestRollingDatasetIsDeterministicDraftAndRequiresHumanReview(t *testing.T) {
+	databaseURL := os.Getenv("EVAL_LAB_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("EVAL_LAB_TEST_DATABASE_URL is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	db, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store := Store{DB: db}
+	userID := uuid.NewString()
+	if _, err := db.Exec(ctx, `INSERT INTO users(id,email) VALUES($1,$2)`, userID, "eval-lab-rolling-"+userID+"@example.invalid"); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID)
+	dataset, err := store.CreateDataset(ctx, userID, DatasetInput{Name: "rolling integration", EvaluationType: "faithfulness"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	datasetID := dataset["id"].(string)
+	frozen, err := store.CreateVersion(ctx, userID, datasetID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	title, fact, summary := "Duplicate story", "A company plans a release.", "The company plans a release."
+	items, err := store.WriteItems(ctx, userID, frozen["id"].(string), "", []ItemInput{{CaseKey: "frozen-duplicate", EvaluationType: "faithfulness", SourceSnapshot: "review-only", FactsSnapshot: []string{fact}, CandidateSnapshot: summary, ExtraContext: Document{"title": title}, ExpectedTruth: "supported", ExpectedAction: "pass", Severity: "normal", ExpectedReason: "The plan and timing are stated as source facts.", Origin: "manual"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Approve(ctx, userID, items[0]["id"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetVersionStatus(ctx, userID, frozen["id"].(string), "published"); err != nil {
+		t.Fatal(err)
+	}
+	var sourceID string
+	if err := db.QueryRow(ctx, `INSERT INTO sources(user_id,url,type,title) VALUES($1,$2,'manual','test source') RETURNING id::text`, userID, "https://example.invalid/rolling/"+userID).Scan(&sourceID); err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().In(time.FixedZone("Asia/Tokyo", 9*3600)).Truncate(24 * time.Hour).Add(-12 * time.Hour)
+	insertArticle := func(url, title, content string, facts []string, summary string) {
+		t.Helper()
+		var itemID string
+		if err := db.QueryRow(ctx, `INSERT INTO items(source_id,url,title,content_text,status,created_at) VALUES($1,$2,$3,$4,'summarized',$5) RETURNING id::text`, sourceID, url, title, content, created).Scan(&itemID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO item_facts(item_id,facts) VALUES($1,$2::jsonb)`, itemID, facts); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO item_summaries(item_id,summary) VALUES($1,$2)`, itemID, summary); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertArticle("https://example.invalid/rolling/duplicate", "Duplicate story", "Different reviewer source text.", []string{fact}, summary)
+	insertArticle("https://example.invalid/rolling/selected", "Unique story", "A different full article source.", []string{"A second company reports a result."}, "The second company reports a result.")
+	asOf := time.Now().In(time.FixedZone("Asia/Tokyo", 9*3600)).Format(time.DateOnly)
+	rolling, err := store.CreateRollingVersion(ctx, userID, datasetID, asOf, "seed-rolling-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rolling["item_count"] != 1 {
+		t.Fatalf("selected candidate count = %#v, want duplicate excluded", rolling["item_count"])
+	}
+	versionID := rolling["id"].(string)
+	candidates, err := store.Items(ctx, userID, versionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 1 || candidates[0]["review_status"] != "draft" || candidates[0]["expected_truth"] != "" {
+		t.Fatalf("rolling candidates should be blind drafts: %#v", candidates)
+	}
+	context := candidates[0]["extra_context"].(map[string]any)
+	if len(context) != 1 || context["title"] != "Unique story" {
+		t.Fatalf("non-evaluator metadata leaked into request context: %#v", context)
+	}
+	if _, err := store.Approve(ctx, userID, candidates[0]["id"].(string)); err == nil {
+		t.Fatal("blank labels must not be approvable")
+	}
+	var item ItemInput
+	b, _ := json.Marshal(candidates[0])
+	if err := json.Unmarshal(b, &item); err != nil {
+		t.Fatal(err)
+	}
+	changedInput := item
+	changedInput.CandidateSnapshot += " changed"
+	if _, err := store.WriteItems(ctx, userID, versionID, candidates[0]["id"].(string), []ItemInput{changedInput}, false); err == nil {
+		t.Fatal("rolling evaluator input must remain immutable during labeling")
+	}
+	item.ExpectedTruth = "supported"
+	item.ExpectedAction = "pass"
+	item.Severity = "normal"
+	item.ExpectedReason = "The summary matches the fixed facts."
+	if _, err := store.WriteItems(ctx, userID, versionID, candidates[0]["id"].(string), []ItemInput{item}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Approve(ctx, userID, candidates[0]["id"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetVersionStatus(ctx, userID, versionID, "published"); err == nil {
+		t.Fatal("a short rolling set must not be publishable")
+	}
+	if _, err := store.CreateRollingVersion(ctx, userID, datasetID, asOf, "seed-rolling-test"); err != nil {
+		t.Fatalf("same month+seed should be idempotent: %v", err)
 	}
 }
 
@@ -280,6 +393,15 @@ func TestStoreRegressionAndPairedComparison(t *testing.T) {
 				if result["status"] != "completed" || integer(result["pass_count"]) != 44 || integer(result["review_count"]) != 6 {
 					t.Fatalf("baseline run did not yield 44/6: %#v", result)
 				}
+				if dayIndex == 0 {
+					for _, saved := range []Document{result, other} {
+						metrics, _ := saved["aggregate_metrics"].(map[string]any)
+						pair, _ := metrics["evaluator_pair_daily"].(map[string]any)
+						if pair["a_provider"] != "d1" || pair["b_provider"] != "jev" || pair["status"] != "insufficient_baseline" {
+							t.Fatalf("daily paired evidence missing before baseline approval: %#v", pair)
+						}
+					}
+				}
 				break
 			}
 		}
@@ -290,6 +412,26 @@ func TestStoreRegressionAndPairedComparison(t *testing.T) {
 	baseline, err := store.ActivateBaseline(ctx, userID, BaselineInput{RunIDs: baselineIDs, Reason: "Integration test fixture"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if baseline["status"] != "pending_review" {
+		t.Fatalf("baseline candidate status=%v, want pending_review", baseline["status"])
+	}
+	seriesID, _ := baseline["series_id"].(string)
+	if _, err := store.TransitionGoldenSeries(ctx, userID, seriesID, GoldenSeriesTransitionInput{Action: "approve", Reason: "Integration test explicit approval"}); err != nil {
+		t.Fatalf("approve golden series: %v", err)
+	}
+	baselineRows, err := store.Baselines(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := false
+	for _, row := range baselineRows {
+		if row["id"] == baseline["id"] && row["status"] == "active" {
+			approved = true
+		}
+	}
+	if !approved {
+		t.Fatalf("explicitly approved baseline is not active: %#v", baselineRows)
 	}
 
 	candidateDay := startDay.AddDate(0, 0, 7).Format(time.DateOnly)
@@ -383,9 +525,6 @@ func TestStoreRegressionAndPairedComparison(t *testing.T) {
 	}
 	if productionRows != 0 {
 		t.Fatalf("Evaluation Lab wrote %d production usage rows", productionRows)
-	}
-	if baseline["status"] != "active" {
-		t.Fatalf("baseline status = %v", baseline["status"])
 	}
 	// Historical fixtures above share one real reservation date. Limit the next
 	// experiment to its first two calls, then verify the unrun cases stay skipped.

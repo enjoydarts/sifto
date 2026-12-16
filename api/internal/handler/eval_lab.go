@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/enjoydarts/sifto/api/internal/evaluationlab"
@@ -109,6 +110,57 @@ func evalDates(r *http.Request) (time.Time, time.Time, error) {
 	return since, until, nil
 }
 
+func evalAnalyticsDates(r *http.Request, startName, endName string) (time.Time, time.Time, error) {
+	query := r.URL.Query()
+	startRaw, endRaw := query.Get(startName), query.Get(endName)
+	if startRaw == "" && startName == "start_date" {
+		startRaw = query.Get("since")
+	}
+	if endRaw == "" && endName == "end_date" {
+		endRaw = query.Get("until")
+	}
+	today := time.Now().In(evalJST)
+	end := today.AddDate(0, 0, -1)
+	start := end.AddDate(0, 0, -29)
+	var err error
+	if startRaw != "" {
+		start, err = time.ParseInLocation(time.DateOnly, startRaw, evalJST)
+		if err != nil {
+			return start, end, evaluationlab.ErrInvalid
+		}
+	}
+	if endRaw != "" {
+		end, err = time.ParseInLocation(time.DateOnly, endRaw, evalJST)
+		if err != nil {
+			return start, end, evaluationlab.ErrInvalid
+		}
+	}
+	if start.After(end) || end.Sub(start) > 366*24*time.Hour || end.Format(time.DateOnly) > today.Format(time.DateOnly) {
+		return start, end, evaluationlab.ErrInvalid
+	}
+	return start, end, nil
+}
+
+func evalAnalyticsPeriod(r *http.Request, sinceKey, untilKey string) (time.Time, time.Time, error) {
+	query := r.URL.Query()
+	return evalAnalyticsRange(query.Get(sinceKey), query.Get(untilKey))
+}
+
+func evalAnalyticsRange(sinceRaw, untilRaw string) (time.Time, time.Time, error) {
+	if sinceRaw == "" || untilRaw == "" {
+		return time.Time{}, time.Time{}, evaluationlab.ErrInvalid
+	}
+	since, err := time.ParseInLocation(time.DateOnly, sinceRaw, evalJST)
+	if err != nil {
+		return time.Time{}, time.Time{}, evaluationlab.ErrInvalid
+	}
+	until, err := time.ParseInLocation(time.DateOnly, untilRaw, evalJST)
+	if err != nil || since.After(until) || until.Sub(since) > 366*24*time.Hour || until.Format(time.DateOnly) > time.Now().In(evalJST).Format(time.DateOnly) {
+		return time.Time{}, time.Time{}, evaluationlab.ErrInvalid
+	}
+	return since, until, nil
+}
+
 func RegisterEvalLabRoutes(r chi.Router, store evaluationlab.Store, production *repository.EvaluationLabProductionRepo,
 	users adminUserStore, auth *service.PromptAdminAuthService) {
 	allowed := func(r *http.Request) bool {
@@ -131,6 +183,7 @@ func RegisterEvalLabRoutes(r chi.Router, store evaluationlab.Store, production *
 			registerEvalDatasetRoutes(r, store)
 			registerEvalRunRoutes(r, store)
 			registerEvalProductionRoutes(r, store, production)
+			registerEvalLabAlertNotificationRoutes(r, repository.NewEvalLabAlertDeliveryRepo(store.DB))
 			r.Get("/overview", serveEval(func(user string, r *http.Request) (any, error) {
 				ctx := r.Context()
 				schedule, err := store.Schedule(ctx, user)
@@ -155,8 +208,75 @@ func RegisterEvalLabRoutes(r chi.Router, store evaluationlab.Store, production *
 				}
 				return evaluationlab.Document{"schedule": schedule, "last_run": last, "next_run_at": next, "runs": runs}, nil
 			}))
+			r.Get("/golden-series", evalRead(store.GoldenSeries))
+			r.Post("/golden-series/{id}/transition", serveEval(func(user string, r *http.Request) (any, error) {
+				in, err := evalBody[evaluationlab.GoldenSeriesTransitionInput](r)
+				if err != nil {
+					return nil, err
+				}
+				return store.TransitionGoldenSeries(r.Context(), user, chi.URLParam(r, "id"), in)
+			}))
+			r.Post("/golden-series/{id}/restore", serveEval(func(user string, r *http.Request) (any, error) {
+				in, err := evalBody[struct {
+					Reason string `json:"reason"`
+				}](r)
+				if err != nil {
+					return nil, err
+				}
+				return store.RestoreGoldenSeries(r.Context(), user, chi.URLParam(r, "id"), in.Reason)
+			}))
+			r.Post("/datasets/{id}/rolling", serveEval(func(user string, r *http.Request) (any, error) {
+				in, err := evalBody[struct {
+					AsOf string `json:"as_of"`
+					Seed string `json:"seed"`
+				}](r)
+				if err != nil {
+					return nil, err
+				}
+				return store.CreateRollingVersion(r.Context(), user, chi.URLParam(r, "id"), in.AsOf, in.Seed)
+			}))
+			r.Get("/rolling-versions", serveEval(func(user string, r *http.Request) (any, error) {
+				return store.RollingVersions(r.Context(), user, r.URL.Query().Get("dataset_id"))
+			}))
 		})
 	})
+}
+
+func registerEvalLabAlertNotificationRoutes(r chi.Router, repo *repository.EvalLabAlertDeliveryRepo) {
+	r.Get("/alert-channels", evalRead(func(ctx context.Context, user string) (repository.EvalLabAlertChannelSettings, error) {
+		return repo.GetEvalLabAlertChannelSettings(ctx, user)
+	}))
+	r.Patch("/alert-channels", evalWrite(func(ctx context.Context, user string, in struct {
+		Channel string `json:"channel"`
+		Enabled *bool  `json:"enabled"`
+	}) (repository.EvalLabAlertChannelSettings, error) {
+		if (in.Channel != "email" && in.Channel != "push") || in.Enabled == nil {
+			return repository.EvalLabAlertChannelSettings{}, evaluationlab.ErrInvalid
+		}
+		return repo.SetEvalLabAlertChannel(ctx, user, in.Channel, *in.Enabled)
+	}))
+	r.Get("/alert-deliveries", serveEval(func(user string, r *http.Request) (any, error) {
+		rows, err := repo.ListEvalLabAlertDeliveries(r.Context(), user, evalLimit(r))
+		if err != nil {
+			return nil, err
+		}
+		out := make([]evalLabAlertDeliveryView, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, evalLabAlertDeliveryView{Scope: row.Scope, AlertID: row.AlertID, Channel: row.Channel,
+				Status: row.Status, FailureCode: row.FailureCode, AttemptCount: row.AttemptCount, AcceptedAt: row.AcceptedAt})
+		}
+		return out, nil
+	}))
+}
+
+type evalLabAlertDeliveryView struct {
+	Scope        string     `json:"scope"`
+	AlertID      string     `json:"alert_id"`
+	Channel      string     `json:"channel"`
+	Status       string     `json:"status"`
+	FailureCode  *string    `json:"failure_code,omitempty"`
+	AttemptCount int        `json:"attempt_count"`
+	AcceptedAt   *time.Time `json:"accepted_at,omitempty"`
 }
 
 func registerEvalDatasetRoutes(r chi.Router, store evaluationlab.Store) {
@@ -298,18 +418,20 @@ func registerEvalRunRoutes(r chi.Router, store evaluationlab.Store) {
 }
 
 func registerEvalProductionRoutes(r chi.Router, store evaluationlab.Store, production *repository.EvaluationLabProductionRepo) {
-	r.Get("/leading-settings", evalRead(func(ctx context.Context, user string) (evaluationlab.Document, error) {
-		enabled, err := production.Enabled(ctx, user)
-		return evaluationlab.Document{"enabled": enabled}, err
+	r.Get("/leading-settings", evalRead(func(ctx context.Context, user string) (repository.ProductionMonitoringSettings, error) {
+		return production.ProductionMonitoringSettings(ctx, user)
 	}))
 	r.Patch("/leading-settings", evalWrite(func(ctx context.Context, user string, in struct {
-		Enabled *bool `json:"enabled"`
-	}) (evaluationlab.Document, error) {
-		if in.Enabled == nil {
-			return nil, evaluationlab.ErrInvalid
+		Enabled   *bool    `json:"enabled"`
+		Allowance *float64 `json:"cusum_allowance"`
+		Threshold *float64 `json:"cusum_threshold"`
+	}) (repository.ProductionMonitoringSettings, error) {
+		if in.Enabled == nil && in.Allowance == nil && in.Threshold == nil ||
+			in.Allowance != nil && !(*in.Allowance > 0 && *in.Allowance < 1) ||
+			in.Threshold != nil && !(*in.Threshold > 0 && *in.Threshold <= 10) {
+			return repository.ProductionMonitoringSettings{}, evaluationlab.ErrInvalid
 		}
-		err := production.SetEnabled(ctx, user, *in.Enabled, &user)
-		return evaluationlab.Document{"enabled": *in.Enabled}, err
+		return production.UpdateProductionMonitoringSettings(ctx, user, in.Enabled, in.Allowance, in.Threshold)
 	}))
 	r.Get("/leading-baselines", evalRead(production.ListProductionBaselines))
 	r.Post("/leading-baselines", serveEval(func(user string, r *http.Request) (any, error) {
@@ -347,6 +469,19 @@ func registerEvalProductionRoutes(r chi.Router, store evaluationlab.Store, produ
 		err = production.ApproveBaseline(r.Context(), user, chi.URLParam(r, "id"), &user, in.Reason)
 		return evaluationlab.Document{"ok": err == nil}, err
 	}))
+	r.Post("/leading-baselines/{id}/restore", serveEval(func(user string, r *http.Request) (any, error) {
+		in, err := evalBody[struct {
+			Reason string `json:"reason"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 4000 {
+			return nil, evaluationlab.ErrInvalid
+		}
+		err = production.RestoreProductionBaseline(r.Context(), user, chi.URLParam(r, "id"), &user, in.Reason)
+		return evaluationlab.Document{"ok": err == nil}, err
+	}))
 	r.Post("/leading-signals/backfill", serveEval(func(user string, r *http.Request) (any, error) {
 		since, until, err := evalDates(r)
 		if err != nil {
@@ -373,6 +508,111 @@ func registerEvalProductionRoutes(r chi.Router, store evaluationlab.Store, produ
 		}
 		return production.ListEscalationWorkload(r.Context(), user, since, until)
 	}))
+	r.Get("/article-task-costs", serveEval(func(user string, r *http.Request) (any, error) {
+		since, until, err := evalAnalyticsDates(r, "start_date", "end_date")
+		if err != nil {
+			return nil, err
+		}
+		return production.ListArticleTaskCosts(r.Context(), user, since, until)
+	}))
+	r.Get("/article-task-cost-alerts", serveEval(func(user string, r *http.Request) (any, error) {
+		since, until, err := evalAnalyticsDates(r, "start_date", "end_date")
+		if err != nil {
+			return nil, err
+		}
+		return production.ListArticleTaskCostAlerts(r.Context(), user, since, until)
+	}))
+	r.Get("/article-task-cost-revisions", serveEval(func(user string, r *http.Request) (any, error) {
+		since, until, err := evalAnalyticsDates(r, "start_date", "end_date")
+		if err != nil {
+			return nil, err
+		}
+		return production.ListArticleTaskCostSnapshots(r.Context(), user, since, until, r.URL.Query().Get("history") == "true")
+	}))
+	r.Get("/article-task-cost-baselines", evalRead(func(ctx context.Context, user string) ([]repository.ArticleTaskCostBaseline, error) {
+		return production.ListArticleTaskCostBaselines(ctx, user)
+	}))
+	r.Post("/article-task-cost-baselines", serveEval(func(user string, r *http.Request) (any, error) {
+		in, err := evalBody[struct {
+			Purpose string `json:"purpose"`
+			Start   string `json:"start_date"`
+			End     string `json:"end_date"`
+			AsOf    string `json:"as_of"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		since, until, err := evalAnalyticsRange(in.Start, in.End)
+		if err != nil {
+			return nil, err
+		}
+		asOf, err := time.Parse(time.RFC3339, in.AsOf)
+		if err != nil || asOf.After(time.Now()) {
+			return nil, evaluationlab.ErrInvalid
+		}
+		return production.CreateArticleTaskCostBaselineCandidate(r.Context(), user, in.Purpose, since, until, asOf, &user)
+	}))
+	for _, action := range []string{"approve", "reject"} {
+		r.Post("/article-task-cost-baselines/{id}/"+action, serveEval(func(user string, r *http.Request) (any, error) {
+			in, err := evalBody[struct {
+				Reason string `json:"reason"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 4000 {
+				return nil, evaluationlab.ErrInvalid
+			}
+			if action == "approve" {
+				err = production.ApproveArticleTaskCostBaseline(r.Context(), user, chi.URLParam(r, "id"), user, in.Reason)
+			} else {
+				err = production.RejectArticleTaskCostBaseline(r.Context(), user, chi.URLParam(r, "id"), user, in.Reason)
+			}
+			return evaluationlab.Document{"ok": err == nil}, err
+		}))
+	}
+	r.Get("/production-pairs", serveEval(func(user string, r *http.Request) (any, error) {
+		since, until, err := evalAnalyticsDates(r, "start_date", "end_date")
+		if err != nil {
+			return nil, err
+		}
+		return production.ListProductionPairs(r.Context(), user, since, until)
+	}))
+	r.Get("/input-composition", serveEval(func(user string, r *http.Request) (any, error) {
+		beforeSince, beforeUntil, err := evalAnalyticsPeriod(r, "before_since", "before_until")
+		if err != nil {
+			return nil, err
+		}
+		afterSince, afterUntil, err := evalAnalyticsPeriod(r, "after_since", "after_until")
+		if err != nil {
+			return nil, err
+		}
+		if !beforeUntil.Before(afterSince) && !afterUntil.Before(beforeSince) {
+			return nil, evaluationlab.ErrInvalid
+		}
+		return production.CompareInputComposition(r.Context(), user, beforeSince, beforeUntil, afterSince, afterUntil)
+	}))
+	r.Get("/backtests", serveEval(func(user string, r *http.Request) (any, error) {
+		since, until, err := evalAnalyticsDates(r, "start_date", "end_date")
+		if err != nil {
+			return nil, err
+		}
+		return production.ListBacktests(r.Context(), user, since, until)
+	}))
+	r.Get("/baseline-transitions", serveEval(func(user string, r *http.Request) (any, error) {
+		since, until, err := evalAnalyticsDates(r, "start_date", "end_date")
+		if err != nil {
+			return nil, err
+		}
+		return production.ListProductionTransitions(r.Context(), user, since, until)
+	}))
+	r.Post("/backtests", serveEval(func(user string, r *http.Request) (any, error) {
+		in, err := evalBody[repository.EvaluationBacktestSummary](r)
+		if err != nil {
+			return nil, err
+		}
+		return production.SaveBacktestSummary(r.Context(), user, in)
+	}))
 	r.Get("/change-points", serveEval(func(user string, r *http.Request) (any, error) {
 		since, until, err := evalDates(r)
 		if err != nil {
@@ -398,13 +638,32 @@ func registerEvalProductionRoutes(r chi.Router, store evaluationlab.Store, produ
 			if reason == "" {
 				reason = point.Algorithm
 			}
-			level := "warning"
-			if point.DeltaPP != nil && (*point.DeltaPP >= 20 || *point.DeltaPP <= -20) {
-				level = "critical"
+			level, _ := point.Evidence["severity"].(string)
+			if level == "" {
+				level = "warning"
+				if point.DeltaPP != nil && (*point.DeltaPP >= 20 || *point.DeltaPP <= -20) {
+					level = "critical"
+				}
+			}
+			observedDay, _ := point.Evidence["observed_local_date"].(string)
+			if observedDay == "" {
+				observedDay = point.SuspectedStartDay.Format(time.DateOnly)
 			}
 			alerts = append(alerts, evaluationlab.Document{"id": point.ID, "severity": level, "status": point.State,
 				"metric_key": point.MetricKey, "reason_code": reason, "observed_value": point.PostRate, "baseline_value": point.PreRate,
-				"delta": point.DeltaPP, "sample_count": point.SampleCount, "first_detected_at": point.DetectedAt, "signal_source": "production"})
+				"delta": point.DeltaPP, "sample_count": point.SampleCount, "first_detected_at": point.DetectedAt, "signal_source": "production",
+				"observed_local_date": observedDay, "evidence": point.Evidence})
+		}
+		costAlerts, err := production.ListArticleTaskCostAlerts(r.Context(), user, since, until)
+		if err != nil {
+			return nil, err
+		}
+		for _, alert := range costAlerts {
+			alerts = append(alerts, evaluationlab.Document{"id": alert.ID, "severity": alert.Severity, "status": alert.Status,
+				"metric_key": alert.Purpose + " · " + alert.MetricKey, "reason_code": alert.ReasonCode,
+				"observed_value": alert.Evidence["value"], "baseline_value": alert.Evidence["baseline_value"],
+				"delta": alert.Evidence["delta_pct"], "sample_count": alert.Evidence["articles"], "first_detected_at": alert.CreatedAt,
+				"signal_source": "article_cost", "observed_local_date": alert.LastSeenDay, "evidence": alert.Evidence})
 		}
 		return alerts, nil
 	}))
@@ -416,6 +675,10 @@ func registerEvalProductionRoutes(r chi.Router, store evaluationlab.Store, produ
 			if err != nil {
 				return nil, err
 			}
+			in.Reason = strings.TrimSpace(in.Reason)
+			if in.Reason == "" || len(in.Reason) > 4000 {
+				return nil, evaluationlab.ErrInvalid
+			}
 			doc, err := store.AckAlert(r.Context(), user, chi.URLParam(r, "id"), in.Reason, action == "resolve")
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return doc, err
@@ -425,6 +688,9 @@ func registerEvalProductionRoutes(r chi.Router, store evaluationlab.Store, produ
 				state = "resolved"
 			}
 			err = production.UpdateChangePointState(r.Context(), user, chi.URLParam(r, "id"), state, &in.Reason, &user)
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = production.ReviewArticleTaskCostAlert(r.Context(), user, chi.URLParam(r, "id"), in.Reason, action == "resolve")
+			}
 			return evaluationlab.Document{"ok": err == nil}, err
 		}))
 	}

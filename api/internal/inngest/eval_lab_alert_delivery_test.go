@@ -55,7 +55,11 @@ func (f evalLabAlertPusherFunc) SendEvalLabAlert(ctx context.Context, to, title,
 }
 
 func TestEvalLabAlertDispatcherTracksEachChannelAndRechecksPermission(t *testing.T) {
+	t.Setenv("NEXT_PUBLIC_APP_URL", " https://sifto.example.test/ ")
+	t.Setenv("NEXTAUTH_URL", "")
+	t.Setenv("APP_BASE_URL", "https://api.example.test")
 	alertID := "e17e4514-0383-4775-aaf1-21584ae74e49"
+	wantLink := "https://sifto.example.test/eval-lab?alert=" + alertID
 	snapshot := []byte(`{"severity":"critical","metric":"pass_rate","observed_value":0.60,"sample_count":120,"raw_article":"private string"}`)
 	store := &evalLabAlertDeliveryTestStore{results: make(map[string]repository.EvalLabDeliveryOutcome)}
 	for _, row := range []struct{ id, channel string }{{"email-1", "email"}, {"push-1", "push"}, {"push-2", "push"}, {"disabled", "email"}, {"removed-admin", "push"}} {
@@ -65,17 +69,17 @@ func TestEvalLabAlertDispatcherTracksEachChannelAndRechecksPermission(t *testing
 	}
 	mailCalls, pushCalls := 0, 0
 	dispatcher := evalLabAlertDispatcher{
-		store: store, admins: service.NewPromptAdminAuthService([]string{"admin@example.test"}), url: "https://sifto.example.test/eval-lab",
+		store: store, admins: service.NewPromptAdminAuthService([]string{"admin@example.test"}), url: evalLabAlertPageURL(),
 		mail: evalLabAlertMailerFunc(func(_ context.Context, to, title, body, key string) (string, error) {
 			mailCalls++
-			if to != "admin@example.test" || key != "email-1-key" || !strings.Contains(title, "重大") || !strings.Contains(body, "?alert="+alertID) || strings.Contains(body, "private string") {
+			if to != "admin@example.test" || key != "email-1-key" || !strings.Contains(title, "重大") || !strings.HasSuffix(body, "\n"+wantLink) || strings.Contains(body, "private string") {
 				t.Fatal("email must be tenant-bound, stable and use only the safe alert snapshot")
 			}
 			return "", &service.EvalLabDeliveryError{Code: "provider_rate_limited", Retry: true, RetryAfter: 2 * time.Minute}
 		}),
 		push: evalLabAlertPusherFunc(func(_ context.Context, to, _, body, link, key string) (*service.OneSignalSendResult, error) {
 			pushCalls++
-			if to != "admin@example.test" || !strings.Contains(link, "?alert="+alertID) || strings.Contains(body, "private string") {
+			if to != "admin@example.test" || link != wantLink || strings.Contains(body, "private string") {
 				t.Fatal("push must be tenant-bound, stable and use only the safe alert snapshot")
 			}
 			if key == "push-2-key" {
@@ -102,5 +106,60 @@ func TestEvalLabAlertDispatcherTracksEachChannelAndRechecksPermission(t *testing
 	}
 	if !store.results["disabled"].Skipped || store.results["removed-admin"].FailureCode != "administrator_access_required" {
 		t.Fatalf("delivery exclusions: %+v", store.results)
+	}
+}
+
+func TestEvalLabAlertPageURL(t *testing.T) {
+	t.Setenv("APP_BASE_URL", "https://api.example.test")
+	for _, test := range []struct{ name, publicURL, legacyURL, want string }{
+		{"public URL preferred", "https://sifto.example.test", "https://legacy.example.test", "https://sifto.example.test/eval-lab"},
+		{"legacy origin", "", "https://legacy.example.test/api/auth?old=1#auth", "https://legacy.example.test/eval-lab"},
+		{"malformed public URL", "https://[::1", "https://legacy.example.test", "https://legacy.example.test/eval-lab"},
+		{"HTTP public URL", "http://sifto.example.test", "https://legacy.example.test", "https://legacy.example.test/eval-lab"},
+		{"public URL with credentials", "https://user:pass@sifto.example.test", "https://legacy.example.test", "https://legacy.example.test/eval-lab"},
+		{"missing hostname", "https://:443", "https://legacy.example.test", "https://legacy.example.test/eval-lab"},
+		{"only API URL", "", "", ""},
+		{"no valid URL", "http://sifto.example.test", "https://user:pass@legacy.example.test", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("NEXT_PUBLIC_APP_URL", test.publicURL)
+			t.Setenv("NEXTAUTH_URL", test.legacyURL)
+			if got := evalLabAlertPageURL(); got != test.want {
+				t.Fatalf("URL = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestEvalLabAlertDispatcherRetriesWithoutPublicURL(t *testing.T) {
+	t.Setenv("NEXT_PUBLIC_APP_URL", "")
+	t.Setenv("NEXTAUTH_URL", "http://localhost:3000")
+	t.Setenv("APP_BASE_URL", "https://api.example.test")
+	store := &evalLabAlertDeliveryTestStore{
+		claimed: []repository.EvalLabAlertDelivery{
+			{ID: "email-1", Channel: "email", LeaseToken: "lease"},
+			{ID: "push-1", Channel: "push", LeaseToken: "lease"},
+		},
+		results: make(map[string]repository.EvalLabDeliveryOutcome),
+	}
+	dispatcher := evalLabAlertDispatcher{
+		store: store, admins: service.NewPromptAdminAuthService([]string{"admin@example.test"}), url: evalLabAlertPageURL(),
+		mail: evalLabAlertMailerFunc(func(context.Context, string, string, string, string) (string, error) {
+			t.Fatal("email provider called without a valid notification URL")
+			return "", nil
+		}),
+		push: evalLabAlertPusherFunc(func(context.Context, string, string, string, string, string) (*service.OneSignalSendResult, error) {
+			t.Fatal("push provider called without a valid notification URL")
+			return nil, nil
+		}),
+	}
+	summary, err := dispatcher.run(context.Background(), time.Now())
+	if err != nil || summary != (evalLabAlertDeliverySummary{Queued: 2, Retried: 2}) {
+		t.Fatalf("summary=%+v, err=%v", summary, err)
+	}
+	for _, id := range []string{"email-1", "push-1"} {
+		if outcome := store.results[id]; !outcome.Retry || outcome.FailureCode != "app_url_unavailable" {
+			t.Fatalf("attempt %s: %+v", id, outcome)
+		}
 	}
 }

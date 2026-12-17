@@ -23,11 +23,11 @@
 
 `/eval-lab` の **Alerts** でメールとPushを個別にオンにする。初期状態は両方オフ。オンにした後に発生した warning・critical を、そのアラートにつきチャネルごとに一度通知する。受信先は管理者本人のSiftoアカウント。Pushを受け取る端末では、通常のSifto設定でPushを許可する。
 
-- メールは既存のResend設定 `RESEND_API_KEY` と `RESEND_FROM_EMAIL` を使用。Pushは既存のOneSignal設定とSiftoの認証済みPush IDを使用。通知リンクは `NEXTAUTH_URL` のHTTPSオリジン上に作る。
+- メールは既存のResend設定 `RESEND_API_KEY` と `RESEND_FROM_EMAIL` を使用。Pushは既存のOneSignal設定とSiftoの認証済みPush IDを使用。Go APIの実行時環境に `NEXT_PUBLIC_APP_URL` としてWebの公開HTTPS URLを設定する。本番の値は `https://sifto.net`。従来の `NEXTAUTH_URL` も使用できる。
 - `deliver-evaluation-lab-alerts` が5分おきに配信キューを確認する。各チャネルで管理者1人あたりJSTの1日10件まで受け付ける。履歴には処理中、再試行待ち、配信サービス受付、失敗、配信対象外が出る。Pushの購読がない場合は配信対象外となる。
 - 一時的な配送障害は同じ配信キーで再試行する。初回を含め最大4回、初回処理から23時間以内。配信サービスの受付はメールの到着や端末への表示を確認した状態とは区別する。チャネルをオフにすると未送信分の配信を停止する。[Resendの冪等性キー](https://resend.com/docs/dashboard/emails/idempotency-keys) [OneSignalの冪等性キー](https://documentation.onesignal.com/reference/idempotent-notification-requests)
 
-配信は評価Runと別のジョブ。ローカルの送信テストにはResendとOneSignalのモックを使う。
+配信は評価Runと別のジョブ。両チャネルが再試行上限に達した場合は、Go APIのログで配信処理の失敗理由を確認する。公開URLが未設定の場合は、両チャネルとも配信サービスへのリクエスト前に停止する。設定を修正した後も、試行上限に達した配信は自動では再送されない。ローカルの送信テストにはResendとOneSignalのモックを使う。
 
 ## タスク単価と入力構成
 

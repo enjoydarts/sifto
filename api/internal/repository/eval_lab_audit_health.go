@@ -76,7 +76,7 @@ func (r *EvalLabAuditHealthRepo) AuditHealth(ctx context.Context, user string, w
 	}
 	defer tx.Rollback(ctx)
 	report.Limitations = []string{
-		"no_direct_job_heartbeat",
+		"job_execution_covers_observed_tenant_work_only",
 		"historical_configuration_requires_retained_audit_evidence",
 		"series_scope_is_observed_scheduled_or_has_an_active_production_baseline",
 		"current_snapshot_does_not_reconstruct_historical_state",
@@ -94,6 +94,7 @@ func (r *EvalLabAuditHealthRepo) AuditHealth(ctx context.Context, user string, w
 		{"queue_and_budget", "get_eval_run_history", evalLabAuditBudget},
 		{"replay_readiness", "get_eval_backtests", evalLabAuditReplay},
 		{"data_integrity", "get_eval_lab_job_history", evalLabAuditIntegrity},
+		{"job_execution", "get_eval_lab_job_history", evalLabAuditJobExecution},
 	}
 	var sourcesRead int
 	for _, section := range sections {

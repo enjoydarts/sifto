@@ -192,7 +192,7 @@ func TestEvalLabAuditMCPSourceErrors(t *testing.T) {
 		t.Fatalf("health source failure must keep delivery evidence: %+v %v", r, err)
 	}
 	checks = r.StructuredContent.(map[string]any)["checks"].([]any)
-	if len(checks) != 9 || checks[0].(map[string]any)["status"] != "unknown" {
+	if len(checks) != 10 || checks[0].(map[string]any)["status"] != "unknown" {
 		t.Fatalf("incorrect partial-source response: %#v", checks)
 	}
 }

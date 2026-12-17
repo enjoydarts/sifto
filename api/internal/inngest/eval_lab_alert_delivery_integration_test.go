@@ -85,8 +85,19 @@ func TestEvalLabAlertDeliveryOutboxWithMockProviders(t *testing.T) {
 		}),
 	}
 	now := time.Now()
-	if summary, err := dispatcher.run(ctx, now); err != nil || summary.Queued != 2 || summary.Accepted != 1 || summary.Retried != 1 {
+	t.Setenv("EVAL_LAB_JOB_TELEMETRY_DISABLED", "false")
+	observations := repository.NewEvalLabJobObservationRepo(pool)
+	invocation := repository.EvalLabJobInvocation{JobName: "deliver-evaluation-lab-alerts", RunID: uuid.NewString(), Segment: "dispatch"}
+	if summary, err := dispatcher.runObserved(ctx, now, repo, observations, invocation); err != nil || summary.Queued != 2 || summary.Accepted != 1 || summary.Retried != 1 {
 		t.Fatalf("initial dispatch: %+v %v", summary, err)
+	}
+	var observed, partial, otherObserved int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE user_id=$1),
+			count(*) FILTER (WHERE user_id=$1 AND status='partial' AND succeeded_targets=1 AND failed_targets=1 AND error_codes=ARRAY['delivery_retry']::text[]),
+			count(*) FILTER (WHERE user_id=$2)
+		FROM eval_lab_job_observations WHERE user_id IN ($1,$2) AND job_name='deliver-evaluation-lab-alerts'`, user, other).
+		Scan(&observed, &partial, &otherObserved); err != nil || observed != 2 || partial != 1 || otherObserved != 0 {
+		t.Fatalf("delivery observations=%d partial=%d other=%d err=%v", observed, partial, otherObserved, err)
 	}
 	if summary, err := dispatcher.run(ctx, now.Add(10*time.Minute)); err != nil || summary.Queued != 0 || summary.Accepted != 1 || emailCalls != 2 || pushCalls != 1 {
 		t.Fatalf("resumed dispatch: %+v %v email=%d push=%d", summary, err, emailCalls, pushCalls)

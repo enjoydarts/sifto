@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -45,7 +46,12 @@ func ValidEvalLabAuditJobName(name string) bool {
 }
 
 func ValidEvalLabAuditJobStatus(status string) bool {
-	return status == "" || status == "unknown"
+	switch status {
+	case "", "unknown", "running", "expired", "succeeded", "noop", "partial", "failed":
+		return true
+	default:
+		return false
+	}
 }
 
 type EvalLabAuditJobFilter struct {
@@ -78,6 +84,9 @@ type EvalLabAuditJobEntry struct {
 	SucceededTargets *int            `json:"succeeded_targets"`
 	FailedTargets    *int            `json:"failed_targets"`
 	ErrorCodeCounts  *map[string]int `json:"error_code_counts"`
+	AttemptCount     *int            `json:"attempt_count"`
+	RetryCount       *int            `json:"retry_count"`
+	ExpiredRuns      *int            `json:"expired_runs"`
 	LastSuccess      *time.Time      `json:"last_success"`
 	LastAttempt      *time.Time      `json:"last_attempt"`
 	EvidenceSource   string          `json:"evidence_source"`
@@ -116,20 +125,37 @@ func (r *EvalLabAuditJobRepo) AuditJobs(ctx context.Context, user string, filter
 		limit = 20
 	}
 	limit = min(limit, 100)
-	entries := auditJobEntries(filter, limit+1)
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return EvalLabAuditJobReport{}, err
+	}
+	defer tx.Rollback(ctx)
+	observations, err := loadEvalLabJobObservations(ctx, tx, user, window, filter.JobName)
+	if err != nil {
+		return EvalLabAuditJobReport{}, err
+	}
+	entries := auditJobEntries(filter, 31*len(evalLabAuditJobs))
+	matching := entries[:0]
+	for _, entry := range entries {
+		observations.apply(&entry, window.AsOf)
+		if filter.Status == "" || filter.Status == entry.Status {
+			matching = append(matching, entry)
+		}
+	}
+	entries = matching
 	report := EvalLabAuditJobReport{Entries: entries, Truncated: len(entries) > limit}
 	if report.Truncated {
 		report.Entries = report.Entries[:limit]
 	}
 	if len(report.Entries) == 0 {
-		return report, nil
+		return report, tx.Commit(ctx)
 	}
 
 	// Limit reads to the days on this page. An upper bound of the next
 	// midnight also permits pages that start or end within a JST day.
 	from := report.Entries[len(report.Entries)-1].SortAt
 	until := report.Entries[0].SortAt.AddDate(0, 0, 1)
-	rows, err := r.db.Query(ctx, evalLabAuditJobArtifactsSQL, user, from, until, window.AsOf,
+	rows, err := tx.Query(ctx, evalLabAuditJobArtifactsSQL, user, from, until, window.AsOf,
 		from.Format(time.DateOnly), until.Format(time.DateOnly), filter.JobName)
 	if err != nil {
 		return EvalLabAuditJobReport{}, err
@@ -157,7 +183,8 @@ func (r *EvalLabAuditJobRepo) AuditJobs(ctx context.Context, user string, filter
 	if err := rows.Err(); err != nil {
 		return EvalLabAuditJobReport{}, err
 	}
-	return report, nil
+	rows.Close()
+	return report, tx.Commit(ctx)
 }
 
 func auditJobDay(at time.Time) time.Time {

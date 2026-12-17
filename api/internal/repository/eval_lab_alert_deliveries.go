@@ -136,24 +136,48 @@ const evalLabDeliveryCandidates = `sources AS (
  WHERE ch.enabled_at IS NOT NULL AND s.observed_at BETWEEN ch.enabled_at AND $2::timestamptz
 )`
 
-// DiscoverEvalLabAlertDeliveries inserts one delivery per enabled channel and
-// fresh active incident. Immutable snapshots prevent content drift across retries.
-func (r *EvalLabAlertDeliveryRepo) DiscoverEvalLabAlertDeliveries(ctx context.Context, now time.Time, limit int) (int, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 1000
-	}
-	res, err := r.db.Exec(ctx, `WITH `+evalLabDeliveryCandidates+`, eligible AS (
+const discoverEvalLabAlertDeliveriesSQL = `WITH ` + evalLabDeliveryCandidates + `, eligible AS (
  SELECT s.* FROM candidates s
  WHERE NOT EXISTS (SELECT 1 FROM eval_lab_alert_deliveries d WHERE d.user_id=s.user_id AND d.scope=s.scope AND d.alert_id=s.alert_id AND d.channel=s.channel)
  ORDER BY (s.snapshot->>'severity'='critical') DESC,s.observed_at,s.alert_id LIMIT $1
 )
 INSERT INTO eval_lab_alert_deliveries(user_id,scope,alert_id,channel,snapshot,next_attempt_at)
 SELECT user_id,scope,alert_id,channel,snapshot,$2 FROM eligible
-ON CONFLICT(user_id,scope,alert_id,channel) DO NOTHING`, limit, now)
+ON CONFLICT(user_id,scope,alert_id,channel) DO NOTHING`
+
+// DiscoverEvalLabAlertDeliveries inserts one delivery per enabled channel and
+// fresh active incident. Immutable snapshots prevent content drift across retries.
+func (r *EvalLabAlertDeliveryRepo) DiscoverEvalLabAlertDeliveries(ctx context.Context, now time.Time, limit int) (int, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
+	res, err := r.db.Exec(ctx, discoverEvalLabAlertDeliveriesSQL, limit, now)
 	if err != nil {
 		return 0, err
 	}
 	return int(res.RowsAffected()), nil
+}
+
+// DiscoverEvalLabAlertDeliveriesByUser counts only inserts, excluding rows
+// already queued by another invocation.
+func (r *EvalLabAlertDeliveryRepo) DiscoverEvalLabAlertDeliveriesByUser(ctx context.Context, now time.Time, limit int) (map[string]int, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
+	rows, err := r.db.Query(ctx, discoverEvalLabAlertDeliveriesSQL+" RETURNING user_id::text", limit, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := make(map[string]int)
+	for rows.Next() {
+		var userID string
+		if err := rows.Scan(&userID); err != nil {
+			return nil, err
+		}
+		counts[userID]++
+	}
+	return counts, rows.Err()
 }
 
 const evalLabDeliveryAlertActive = `(
@@ -164,23 +188,54 @@ const evalLabDeliveryAlertActive = `(
 // ClaimEvalLabAlertDeliveries uses SKIP LOCKED for parallel workers and reclaims
 // expired leases. Delivery payload data is immutable and contains no PII.
 func (r *EvalLabAlertDeliveryRepo) ClaimEvalLabAlertDeliveries(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]EvalLabAlertDelivery, error) {
+	return r.ClaimEvalLabAlertDeliveriesObserved(ctx, now, lease, limit, nil)
+}
+
+// ClaimEvalLabAlertDeliveriesObserved optionally reports rows changed by the
+// outbox cleanup that precedes a claim, after each write completes.
+func (r *EvalLabAlertDeliveryRepo) ClaimEvalLabAlertDeliveriesObserved(ctx context.Context, now time.Time, lease time.Duration, limit int, cleanup func(map[string]int, bool)) ([]EvalLabAlertDelivery, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
 	if lease <= 0 || lease > 5*time.Minute {
 		lease = 2 * time.Minute
 	}
-	if _, err := r.db.Exec(ctx, `UPDATE eval_lab_alert_deliveries SET status='failed',lease_token=NULL,lease_until=NULL,failure_code='attempts_exhausted',updated_at=now() WHERE (status='pending' OR (status='leased' AND lease_until<=$1)) AND (attempt_count>=4 OR first_claimed_at <= $1-interval '23 hours')`, now); err != nil {
+	update := func(sql string, failed bool) error {
+		if cleanup == nil {
+			_, err := r.db.Exec(ctx, sql, now)
+			return err
+		}
+		rows, err := r.db.Query(ctx, "WITH updated AS ("+sql+" RETURNING d.user_id) SELECT user_id::text,count(*) FROM updated GROUP BY user_id", now)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		counts := make(map[string]int)
+		for rows.Next() {
+			var userID string
+			var count int
+			if err := rows.Scan(&userID, &count); err != nil {
+				return err
+			}
+			counts[userID] = count
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		cleanup(counts, failed)
+		return nil
+	}
+	if err := update(`UPDATE eval_lab_alert_deliveries d SET status='failed',lease_token=NULL,lease_until=NULL,failure_code='attempts_exhausted',updated_at=now() WHERE (status='pending' OR (status='leased' AND lease_until<=$1)) AND (attempt_count>=4 OR first_claimed_at <= $1-interval '23 hours')`, true); err != nil {
 		return nil, err
 	}
-	if _, err := r.db.Exec(ctx, `UPDATE eval_lab_alert_deliveries d SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='disabled',updated_at=now()
-		WHERE (status='pending' OR (status='leased' AND lease_until<=$1)) AND NOT `+evalLabDeliveryAlertActive, now); err != nil {
+	if err := update(`UPDATE eval_lab_alert_deliveries d SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='disabled',updated_at=now()
+	WHERE (status='pending' OR (status='leased' AND lease_until<=$1)) AND NOT `+evalLabDeliveryAlertActive, false); err != nil {
 		return nil, err
 	}
-	if _, err := r.db.Exec(ctx, `UPDATE eval_lab_alert_deliveries d SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='recipient_unavailable',updated_at=now()
+	if err := update(`UPDATE eval_lab_alert_deliveries d SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='recipient_unavailable',updated_at=now()
 		FROM users u WHERE u.id=d.user_id AND (d.status='pending' OR (d.status='leased' AND d.lease_until<=$1))
 		AND (btrim(u.email)='' OR (u.email_verified_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id=u.id AND i.provider='clerk' AND lower(i.email)=lower(u.email)))
-			OR (d.recipient_fingerprint IS NOT NULL AND d.recipient_fingerprint<>encode(digest(lower(btrim(u.email)),'sha256'),'hex')))`, now); err != nil {
+		OR (d.recipient_fingerprint IS NOT NULL AND d.recipient_fingerprint<>encode(digest(lower(btrim(u.email)),'sha256'),'hex')))`, false); err != nil {
 		return nil, err
 	}
 	rows, err := r.db.Query(ctx, `WITH locked AS (

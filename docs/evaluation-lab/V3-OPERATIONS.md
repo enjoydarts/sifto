@@ -2,12 +2,12 @@
 
 ## 初回導入
 
-1. 通常のデプロイ手順でDBに `175`〜`180` を適用し、API・Go Inngestジョブと管理画面を同じリリースにそろえる。ローカルではリポジトリルートから `make migrate-up` と `make migrate-version` を実行する。
+1. 通常のデプロイ手順で現行リリースのDB migrationを適用し、API・Go Inngestジョブと管理画面を同じリリースにそろえる。日次監査の直接ジョブ観測には `183` が必要。ローカルではリポジトリルートから `make migrate-up` と `make migrate-version` を実行する。
 2. `PROMPT_ADMIN_EMAILS` に登録した管理者で `/eval-lab` を開く。本番ログ監視をOverviewで有効にする。Go Inngestは毎日03:00 JSTに前日までの確定日を集計し、直近3日を遅延到着に合わせて再集計する。
 3. 過去の既存ログをLeading signalsから再集計する。同一設定7日分以上で、各日100件以上を初期条件として基準候補を作り、設定、分母、期間を確認して承認する。ルーティングでは決定coverage 90%以上を確認する。起動・完了の解釈には別に追跡coverage 90%以上が必要。旧ログの未記録条件はunknownのまま扱う。
 4. [50件の候補](faithfulness-draft.json)を下書きに取り込み、原文、固定facts、要約、期待ラベル、使用権限をレビューする。承認したケースを公開して、評価対象のprovider・モデルを固定し、対象版を承認する。
 5. Estimate-onlyで回数・費用を確認してから、必要なAPIキーを設定し、明示的に固定セットの日次実行を有効化する。新規設定の初期状態は無効。既存設定は引き継ぐ。初期上限は1グループ100ケース、1日200 API呼び出し、1グループ1 USD、1日2 USD。
-6. Goldenの基準は同一fingerprintで異なるJST日を7日以上集めて候補にする。固定50ケースでは40件以上と90%以上の両方を満たす45件が必要。Insightsで期間・比較条件を確認し、理由を付けて承認する。計画変更は同じ固定ケースで候補比較を行い、利用可能な既存の旧Runを再利用する。切り戻しは一致する旧条件で行う。
+6. Goldenの基準は同一fingerprintで、固定50ケースの全件を対象とする日次Runが完了し、有効結果45件以上かつcoverage 90%以上の日を、異なるJST日で7日以上集めて候補にする。Insightsで期間・比較条件を確認し、理由を付けて承認する。計画変更は同じ固定ケースで候補比較を行い、利用可能な既存の旧Runを再利用する。切り戻しは一致する旧条件で行う。
 
 `/api/admin/eval-lab/leading-settings` の `cusum_allowance` と `cusum_threshold` の初期値は0.05と0.25。警告件数は平常日と変化区間を分けて検証し、変更値と根拠を記録する。日次集計を止めるにはOverviewの本番監視を無効にする。固定セットの定期実行はScheduleで個別に停止する。
 
@@ -66,9 +66,11 @@ go run ./cmd/eval-lab-replay \
 
 ### 日次の読み取り監査
 
-JST 04:00以降に `get_eval_lab_health` で昨日までの確定日を確認する。既定範囲は7日。ジョブの予定と成果物を `get_eval_lab_job_history`、通知の対象、受付、待機、失敗を `get_eval_alert_delivery_status` で確認する。03:00 JSTの日次集計と、記事作成日の終了から24時間後に成熟するコホートは時刻を分けて扱う。
+JST 04:00以降に `get_eval_lab_health` で、昨日1日分の予定実行と集計の鮮度を確認する。昨日までの7完了日も取得し、基準不足や過去の設定証跡がない日、比較可能系列数を確認する。ジョブの予定・直接観測・成果物を `get_eval_lab_job_history`、通知の対象・受付・待機・失敗を `get_eval_alert_delivery_status` で確認する。03:00 JSTの日次集計と、記事作成日の終了から24時間後に成熟するコホートは時刻を分けて扱う。
 
-ジョブ履歴の成果物は間接証拠。ジョブの開始・完了、無処理成功、テナント別エラーは実行証跡がある範囲で判定する。通知の受付は配信サービスからの応答で、最終到達は未確認。監査ツールはジョブ起動、評価実行、通知再送、閾値変更を行わない。監査ツールが一覧に出ない場合は接続先と認証済みサーバーの `tools/list` を照合し、監査不能と記録する。
+ジョブの開始・完了、無処理成功、テナント別エラーは直接観測が保存された範囲で確認する。成果物は間接証拠として確認する。通知の受付は配信サービスからの応答で、最終到達は未確認。監査ツールが一覧に出ない場合は接続先と認証済みサーバーの `tools/list` を照合し、監査不能と記録する。
+
+Goldenは `get_eval_golden_series`、本番は `get_eval_baseline_transitions` で、同一fingerprintの適格日数と承認状態を確認する。条件を満たす7日分がそろった系列は、候補作成後に管理者が分母・期間・比較条件を確認して承認する。過去のRunに保存されていない比較結果や、当時の設定を現在の情報から確定することはできない。履歴リプレイを行う場合は、保存済み観測と保持ログからの再構成をレポートで確認する。
 
 入力・応答契約、ツール公開の確認手順、日次監査の依頼文は [Evaluation Lab の読み取り監査](MCP-AUDIT.md) を参照。
 
@@ -77,7 +79,7 @@ JST 04:00以降に `get_eval_lab_health` で昨日までの確定日を確認す
 - `GET /api/admin/eval-lab/production-pairs` と `GET /article-task-costs` は `start_date` / `end_date` で期間指定する。未指定時は過去30日のJST日付を使う。
 - `GET /input-composition` は重ならない2期間を `before_since` / `before_until` / `after_since` / `after_until` で指定する。返却値は層別件数・TVD・生PASS率・共通層PASS率で、記事本文は含めない。
 - `GET /backtests` は保存済みリプレイ結果のみ読む。リプレイを実行しない。CLIが生成した集計レポートは `POST /backtests` で保存できる。
-- `GET /baseline-transitions` は同じ日付形式で系列の基準状態を読む。`POST /leading-baselines/{id}/restore` は理由を必須とし、現行fingerprintと一致する保持済み基準だけを復元する。
-- `GET /golden-series` と `GET /rolling-versions?dataset_id=...` はGolden系列と抽出メタデータを読む。`POST /datasets/{dataset_id}/rolling` は `{ "as_of": "YYYY-MM-DD", "seed": "..." }` で未承認ドラフトだけを作る。`POST /golden-series/{id}/transition` は `{ "action": "approve", "reason": "..." }` を受け付け、`POST /golden-series/{id}/restore` は `{ "reason": "..." }` を必須とする。
+- `GET /baseline-transitions` は同じ日付形式で系列の基準状態を読む。`POST /leading-baselines` で本番基準の候補を作り、`POST /leading-baselines/{id}/approve` で理由を付けて承認する。`POST /leading-baselines/{id}/restore` は理由を必須とし、現行fingerprintと一致する保持済み基準だけを復元する。
+- `GET /golden-series` と `GET /rolling-versions?dataset_id=...` はGolden系列と抽出メタデータを読む。`POST /datasets/{dataset_id}/rolling` は `{ "as_of": "YYYY-MM-DD", "seed": "..." }` で未承認ドラフトを作る。`POST /baselines` でGolden基準の候補を作成し、`POST /golden-series/{id}/transition` で `{ "action": "approve", "reason": "..." }` を指定して承認する。`POST /golden-series/{id}/restore` は `{ "reason": "..." }` を必須とする。
 - `GET /article-task-cost-baselines` は候補・採用履歴を読む。`POST /article-task-cost-baselines` は `{ "purpose", "start_date", "end_date", "as_of" }` で7日間の候補を作る。採用・却下は `/article-task-cost-baselines/{id}/approve` または `/reject` に理由を付けて送る。
 - `GET /leading-settings` は監視有効状態とCUSUMの `cusum_allowance` / `cusum_threshold` を返す。`PATCH /leading-settings` はこれらを個別に更新でき、kは `0 < k < 1`、hは `0 < h <= 10`。既定値は0.05 / 0.25。

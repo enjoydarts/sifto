@@ -141,7 +141,7 @@ func TestEvalLabAuditMCPReadOnlyDatabase(t *testing.T) {
 	admin, foreign, member := session(owners[0]), session(owners[1]), session(owners[2])
 	health := read(admin, "get_eval_lab_health", map[string]any{})
 	checks, _ := health["checks"].([]any)
-	if len(checks) != 9 || health["status"] == "healthy" {
+	if len(checks) != 10 || health["status"] == "healthy" {
 		t.Fatalf("missing evidence must be reflected in nine checks: %#v", health)
 	}
 	deliveryTool := "get_eval_alert_delivery_status"

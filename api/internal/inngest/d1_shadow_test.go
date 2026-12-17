@@ -9,6 +9,7 @@ import (
 
 	"github.com/enjoydarts/sifto/api/internal/repository"
 	"github.com/enjoydarts/sifto/api/internal/service"
+	"github.com/inngest/inngestgo"
 )
 
 type d1DetailCacheSpy struct {
@@ -102,6 +103,43 @@ func TestD1ShadowBoundsRetriesAndKeepsFinalTimeout(t *testing.T) {
 	result, err := runD1ShadowChecks(context.Background(), config, "key", func(_ context.Context, _ string, d time.Duration) { waits = append(waits, d) })
 	if err != nil || calls != 3 || len(waits) != 2 || waits[0] != time.Minute || waits[1] != 2*time.Minute || result.EscalationReason != "timeout" {
 		t.Fatalf("result=%#v err=%v calls=%d waits=%v", result, err, calls, waits)
+	}
+}
+
+func TestD1ShadowObservationKeepsFailedRequestBeforeSuccess(t *testing.T) {
+	calls := 0
+	config := jevPrecheckConfig{StepName: "d1-observed", Evaluate: func(context.Context, string) (*service.JevEvaluation, error) {
+		calls++
+		if calls == 1 {
+			return nil, context.DeadlineExceeded
+		}
+		return &service.JevEvaluation{}, nil
+	}}
+	var statuses []string
+	result, err := runD1ShadowChecksObserved(context.Background(), config, "key", func(context.Context, string, time.Duration) {}, func(_ context.Context, attempt int) func(string, int, int, int, ...string) {
+		return func(status string, processed, succeeded, failed int, codes ...string) {
+			statuses = append(statuses, status)
+			if attempt != len(statuses) || processed != 1 || succeeded+failed != 1 {
+				t.Fatalf("attempt %d totals: %d processed, %d succeeded, %d failed", attempt, processed, succeeded, failed)
+			}
+			if attempt == 1 && (len(codes) != 1 || codes[0] != "shadow_evaluation_failed") {
+				t.Fatalf("unexpected failure codes: %v", codes)
+			}
+		}
+	})
+	if err != nil || result.Evaluation == nil || len(statuses) != 2 || statuses[0] != "failed" || statuses[1] != "succeeded" {
+		t.Fatalf("result=%#v err=%v statuses=%v", result, err, statuses)
+	}
+}
+
+func TestD1ShadowRequestObservationOrdersBothRetryLevels(t *testing.T) {
+	first := d1ShadowRequestInvocation(inngestgo.InputCtx{RunID: "same-run", Attempt: 0}, 1)
+	transportRetry := d1ShadowRequestInvocation(inngestgo.InputCtx{RunID: "same-run", Attempt: 3}, 1)
+	applicationRetry := d1ShadowRequestInvocation(inngestgo.InputCtx{RunID: "same-run", Attempt: 0}, 2)
+	if first.RunID != applicationRetry.RunID || first.Segment != applicationRetry.Segment ||
+		first.Attempt >= transportRetry.Attempt || transportRetry.Attempt >= applicationRetry.Attempt ||
+		applicationRetry.ScheduledSlot != nil || first.StartedAt.IsZero() {
+		t.Fatalf("first=%+v transport retry=%+v application retry=%+v", first, transportRetry, applicationRetry)
 	}
 }
 

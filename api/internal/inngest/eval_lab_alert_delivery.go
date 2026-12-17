@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -50,7 +52,11 @@ type evalLabAlertDeliverySummary struct {
 func deliverEvalLabAlertsFn(client inngestgo.Client, db *pgxpool.Pool, resend *service.ResendClient, oneSignal *service.OneSignalClient) (inngestgo.ServableFunction, error) {
 	dispatcher := evalLabAlertDispatcher{
 		store: repository.NewEvalLabAlertDeliveryRepo(db), mail: resend, push: oneSignal,
-		admins: service.NewPromptAdminAuthServiceFromEnv(), url: appPageURL("/eval-lab"),
+		admins: service.NewPromptAdminAuthServiceFromEnv(), url: evalLabAlertPageURL(),
+	}
+	if dispatcher.url == "" {
+		slog.Warn("Evaluation Lab notification URL unavailable",
+			"reason", "app_url_unavailable", "configuration", "NEXT_PUBLIC_APP_URL or NEXTAUTH_URL")
 	}
 	options, err := functionOptsWithStepConcurrency(inngestgo.FunctionOpts{
 		ID: "deliver-evaluation-lab-alerts", Name: "Deliver Evaluation Lab Alerts",
@@ -63,6 +69,23 @@ func deliverEvalLabAlertsFn(client inngestgo.Client, db *pgxpool.Pool, resend *s
 			return dispatcher.run(ctx, time.Now())
 		},
 	)
+}
+
+func evalLabAlertPageURL() string {
+	for _, key := range []string{"NEXT_PUBLIC_APP_URL", "NEXTAUTH_URL"} {
+		if base := parseEvalLabAlertURL(strings.TrimSpace(os.Getenv(key))); base != nil {
+			return base.ResolveReference(&url.URL{Path: "/eval-lab"}).String()
+		}
+	}
+	return ""
+}
+
+func parseEvalLabAlertURL(raw string) *url.URL {
+	target, err := url.Parse(raw)
+	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil {
+		return nil
+	}
+	return target
 }
 
 func (d evalLabAlertDispatcher) run(ctx context.Context, now time.Time) (evalLabAlertDeliverySummary, error) {
@@ -82,6 +105,11 @@ func (d evalLabAlertDispatcher) run(ctx context.Context, now time.Time) (evalLab
 			return summary, errors.Join(finalizeErr, ctx.Err())
 		}
 		outcome := d.deliver(ctx, delivery)
+		if !outcome.Accepted && !outcome.Skipped {
+			slog.WarnContext(ctx, "Evaluation Lab notification delivery attempt failed",
+				"channel", delivery.Channel, "attempt", delivery.AttemptCount,
+				"reason", outcome.FailureCode, "retryable", outcome.Retry)
+		}
 		if err := d.store.FinalizeEvalLabAlertDelivery(ctx, delivery.ID, delivery.LeaseToken, outcome); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				summary.Skipped++
@@ -118,8 +146,8 @@ func (d evalLabAlertDispatcher) deliver(ctx context.Context, delivery repository
 	if !d.admins.CanManagePrompts(recipient) {
 		return repository.EvalLabDeliveryOutcome{Skipped: true, FailureCode: "administrator_access_required"}
 	}
-	target, err := url.Parse(d.url)
-	if err != nil || target == nil || target.Host == "" || target.User != nil || target.Scheme != "https" {
+	target := parseEvalLabAlertURL(d.url)
+	if target == nil {
 		return repository.EvalLabDeliveryOutcome{Retry: true, FailureCode: "app_url_unavailable"}
 	}
 	query := target.Query()

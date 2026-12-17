@@ -682,6 +682,7 @@ func TestSelectAudioBriefingOpenAICompatibleKeySupportsFeatherless(t *testing.T)
 		featherlessKey,
 		deepinfraKey,
 		cerebrasKey,
+		nil,
 	)
 
 	if got == nil || *got != "featherless-key" {
@@ -722,6 +723,7 @@ func TestSelectAudioBriefingOpenAICompatibleKeySupportsDeepInfra(t *testing.T) {
 		featherlessKey,
 		deepinfraKey,
 		nil,
+		nil,
 	)
 
 	if got == nil || *got != "deepinfra-key" {
@@ -745,6 +747,7 @@ func TestSelectAudioBriefingOpenAICompatibleKeySupportsCerebras(t *testing.T) {
 		nil,
 		nil,
 		cerebrasKey,
+		nil,
 	)
 
 	if got == nil || *got != "cerebras-key" {

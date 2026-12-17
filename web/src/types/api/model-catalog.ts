@@ -263,6 +263,29 @@ export interface OpenRouterModelsResponse {
   unavailable_models: OpenRouterModelListEntry[];
 }
 
+export interface OtariModel {
+  id: string;
+  name?: string | null;
+  description?: string | null;
+  input_per_mtok_usd?: number | null;
+  output_per_mtok_usd?: number | null;
+  cache_read_per_mtok_usd?: number | null;
+  cache_write_per_mtok_usd?: number | null;
+  context_length?: number | null;
+  supported_parameters?: string[] | null;
+  recent_change?: "added" | "removed" | "pricing_changed" | string | null;
+}
+
+export interface OtariModelsResponse {
+  models: OtariModel[];
+  fetched_at?: string | null;
+  recent_changes?: Array<{
+    change_type: "added" | "removed" | "pricing_changed" | "availability_changed" | string;
+    model_id: string;
+  }>;
+  changes_detected_at?: string | null;
+}
+
 export interface FeatherlessModelSnapshot {
   provider_slug: string;
   display_name: string;

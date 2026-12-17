@@ -90,7 +90,7 @@ export const TTS_PROVIDER_METADATA: Record<string, TTSProviderMetadata> = {
       supportsSpeechTuning: false,
       requiresRegion: false,
     },
-    defaultTTSModel: "gpt-4o-mini-tts",
+    defaultTTSModel: "gpt-realtime-2.1-mini",
   },
   gemini_tts: {
     capabilities: {

@@ -56,19 +56,21 @@ type audioBriefingTurnBatchResult struct {
 
 func selectAudioBriefingOpenAICompatibleKey(
 	provider string,
-	openAIKey, openRouterKey, togetherKey, moonshotKey, minimaxKey, xiaomiMiMoTokenPlanKey, poeKey, siliconFlowKey, featherlessKey, deepinfraKey, cerebrasKey *string,
+	openAIKey, openRouterKey, togetherKey, moonshotKey, minimaxKey, xiaomiMiMoKey, poeKey, siliconFlowKey, featherlessKey, deepinfraKey, cerebrasKey, otariKey *string,
 ) *string {
 	switch provider {
 	case "openrouter":
 		return openRouterKey
+	case "otari":
+		return otariKey
 	case "together":
 		return togetherKey
 	case "moonshot":
 		return moonshotKey
 	case "minimax":
 		return minimaxKey
-	case "xiaomi_mimo_token_plan":
-		return xiaomiMiMoTokenPlanKey
+	case "xiaomi_mimo":
+		return xiaomiMiMoKey
 	case "poe":
 		return poeKey
 	case "siliconflow":
@@ -497,7 +499,7 @@ func (o *AudioBriefingOrchestrator) buildSingleDraft(
 	togetherKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetTogetherAPIKeyEncrypted, o.cipher, userID, "")
 	moonshotKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetMoonshotAPIKeyEncrypted, o.cipher, userID, "")
 	minimaxKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetMiniMaxAPIKeyEncrypted, o.cipher, userID, "")
-	xiaomiMiMoTokenPlanKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXiaomiMiMoTokenPlanAPIKeyEncrypted, o.cipher, userID, "")
+	xiaomiMiMoKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXiaomiMiMoAPIKeyEncrypted, o.cipher, userID, "")
 	xaiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXAIAPIKeyEncrypted, o.cipher, userID, "")
 	zaiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetZAIAPIKeyEncrypted, o.cipher, userID, "")
 	openRouterKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOpenRouterAPIKeyEncrypted, o.cipher, userID, "")
@@ -507,6 +509,7 @@ func (o *AudioBriefingOrchestrator) buildSingleDraft(
 	deepinfraKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetDeepInfraAPIKeyEncrypted, o.cipher, userID, "")
 	cerebrasKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetCerebrasAPIKeyEncrypted, o.cipher, userID, "")
 	openAIKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOpenAIAPIKeyEncrypted, o.cipher, userID, "")
+	otariKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOtariAPIKeyEncrypted, o.cipher, userID, "")
 
 	normalizedPersona := normalizeAudioBriefingPersona(persona)
 	introContext := buildAudioBriefingIntroContext(slotStartedAt, briefingSettings.ProgramName)
@@ -551,12 +554,13 @@ func (o *AudioBriefingOrchestrator) buildSingleDraft(
 					togetherKey,
 					moonshotKey,
 					minimaxKey,
-					xiaomiMiMoTokenPlanKey,
+					xiaomiMiMoKey,
 					poeKey,
 					siliconFlowKey,
 					featherlessKey,
 					deepinfraKey,
 					cerebrasKey,
+					otariKey,
 				)
 				resp, err := generateAudioBriefingScriptWithRetry(workerCtx, func(callCtx context.Context) (*AudioBriefingScriptResponse, error) {
 					return o.worker.GenerateAudioBriefingScriptWithModel(
@@ -736,7 +740,7 @@ func (o *AudioBriefingOrchestrator) buildDuoDraft(
 	togetherKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetTogetherAPIKeyEncrypted, o.cipher, job.UserID, "")
 	moonshotKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetMoonshotAPIKeyEncrypted, o.cipher, job.UserID, "")
 	minimaxKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetMiniMaxAPIKeyEncrypted, o.cipher, job.UserID, "")
-	xiaomiMiMoTokenPlanKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXiaomiMiMoTokenPlanAPIKeyEncrypted, o.cipher, job.UserID, "")
+	xiaomiMiMoKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXiaomiMiMoAPIKeyEncrypted, o.cipher, job.UserID, "")
 	xaiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetXAIAPIKeyEncrypted, o.cipher, job.UserID, "")
 	zaiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetZAIAPIKeyEncrypted, o.cipher, job.UserID, "")
 	openRouterKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOpenRouterAPIKeyEncrypted, o.cipher, job.UserID, "")
@@ -746,6 +750,7 @@ func (o *AudioBriefingOrchestrator) buildDuoDraft(
 	deepinfraKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetDeepInfraAPIKeyEncrypted, o.cipher, job.UserID, "")
 	cerebrasKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetCerebrasAPIKeyEncrypted, o.cipher, job.UserID, "")
 	openAIKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOpenAIAPIKeyEncrypted, o.cipher, job.UserID, "")
+	otariKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, o.settingsRepo.GetOtariAPIKeyEncrypted, o.cipher, job.UserID, "")
 
 	introContext := buildAudioBriefingIntroContext(job.SlotStartedAtJST, briefingSettings.ProgramName)
 	workerArticles := make([]AudioBriefingScriptArticle, 0, len(items))
@@ -784,12 +789,13 @@ func (o *AudioBriefingOrchestrator) buildDuoDraft(
 				togetherKey,
 				moonshotKey,
 				minimaxKey,
-				xiaomiMiMoTokenPlanKey,
+				xiaomiMiMoKey,
 				poeKey,
 				siliconFlowKey,
 				featherlessKey,
 				deepinfraKey,
 				cerebrasKey,
+				otariKey,
 			)
 			resp, err := generateAudioBriefingScriptWithRetry(workerCtx, func(callCtx context.Context) (*AudioBriefingScriptResponse, error) {
 				return o.worker.GenerateAudioBriefingScriptWithModel(
@@ -1737,8 +1743,8 @@ func audioBriefingProviderLabel(provider string) string {
 		return "Moonshot"
 	case "minimax":
 		return "MiniMax"
-	case "xiaomi_mimo_token_plan":
-		return "Xiaomi MiMo (TokenPlan)"
+	case "xiaomi_mimo":
+		return "Xiaomi MiMo (Standard API)"
 	case "together":
 		return "Together AI"
 	case "xai":
@@ -1751,6 +1757,8 @@ func audioBriefingProviderLabel(provider string) string {
 		return "OpenAI"
 	case "openrouter":
 		return "OpenRouter"
+	case "otari":
+		return "Otari.ai"
 	case "poe":
 		return "Poe"
 	case "siliconflow":
@@ -2071,8 +2079,8 @@ func hasAudioBriefingProviderKey(settings *model.UserSettings, provider string) 
 		return settings.HasMoonshotAPIKey
 	case "minimax":
 		return settings.HasMiniMaxAPIKey
-	case "xiaomi_mimo_token_plan":
-		return settings.HasXiaomiMiMoTokenPlanAPIKey
+	case "xiaomi_mimo":
+		return settings.HasXiaomiMiMoAPIKey
 	case "xai":
 		return settings.HasXAIAPIKey
 	case "zai":
@@ -2083,6 +2091,8 @@ func hasAudioBriefingProviderKey(settings *model.UserSettings, provider string) 
 		return settings.HasOpenAIAPIKey
 	case "openrouter":
 		return settings.HasOpenRouterAPIKey
+	case "otari":
+		return settings.HasOtariAPIKey
 	case "poe":
 		return settings.HasPoeAPIKey
 	case "siliconflow":
@@ -2232,6 +2242,7 @@ func recordAudioBriefingLLMUsage(ctx context.Context, repo *repository.LLMUsageL
 		CacheCreationInputTokens: usage.CacheCreationInputTokens,
 		CacheReadInputTokens:     usage.CacheReadInputTokens,
 		EstimatedCostUSD:         usage.EstimatedCostUSD,
+		RequestCount:             max(usage.Calls, 0),
 	}); err == nil {
 		_ = BumpUserLLMUsageCacheVersion(ctx, cache, *userID)
 	} else {

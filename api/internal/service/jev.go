@@ -73,12 +73,13 @@ type JevUsage struct {
 }
 
 type JevEvaluation struct {
-	RequestedModel string                  `json:"requested_model"`
-	Model          string                  `json:"model"`
-	Dimensions     map[string]JevDimension `json:"dimensions"`
-	Signals        map[string]JevSignal    `json:"signals"`
-	Usage          JevUsage                `json:"usage"`
-	LatencyMS      int64                   `json:"latency_ms"`
+	RequestedModel    string                  `json:"requested_model"`
+	Model             string                  `json:"model"`
+	ProviderRequestID string                  `json:"provider_request_id,omitempty"`
+	Dimensions        map[string]JevDimension `json:"dimensions"`
+	Signals           map[string]JevSignal    `json:"signals"`
+	Usage             JevUsage                `json:"usage"`
+	LatencyMS         int64                   `json:"latency_ms"`
 }
 
 func EvaluateJevGate(dimensions map[string]JevDimension, signals map[string]JevSignal, critical []string, policy JevGatePolicy) JevGateResult {
@@ -200,7 +201,11 @@ func (c *JevClient) EvaluateFacts(ctx context.Context, apiKey, title, content st
 
 func (c *JevClient) EvaluateFaithfulness(ctx context.Context, apiKey, title string, facts []string, summary string) (*JevEvaluation, error) {
 	state := map[string]any{"title": title, "facts": facts, "summary": summary}
-	return c.evaluate(ctx, apiKey, state, faithfulnessJevQuestions())
+	questions := faithfulnessJevQuestions()
+	if c.providerName == "D1" {
+		questions["inference_control"] = d1FaithfulnessInferenceQuestion()
+	}
+	return c.evaluate(ctx, apiKey, state, questions)
 }
 
 func (c *JevClient) evaluate(ctx context.Context, apiKey string, state any, questions map[string]any) (*JevEvaluation, error) {
@@ -225,9 +230,11 @@ func (c *JevClient) evaluate(ctx context.Context, apiKey string, state any, ques
 		return nil, &JevHTTPError{Provider: c.providerName, StatusCode: resp.StatusCode, RetryAfter: parseJevRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	}
 	var decoded struct {
-		Model   string                     `json:"model"`
-		Answers map[string]json.RawMessage `json:"answers"`
-		Usage   struct {
+		ID        string                     `json:"id"`
+		RequestID string                     `json:"request_id"`
+		Model     string                     `json:"model"`
+		Answers   map[string]json.RawMessage `json:"answers"`
+		Usage     struct {
 			InputTokens  int `json:"input_tokens"`
 			OutputTokens int `json:"output_tokens"`
 		} `json:"usage"`
@@ -281,7 +288,14 @@ func (c *JevClient) evaluate(ctx context.Context, apiKey string, state any, ques
 		return nil, fmt.Errorf("%s pricing not configured for model %s", c.providerName, decoded.Model)
 	}
 	cost := float64(decoded.Usage.InputTokens)*pricing.InputPerMTokUSD/1_000_000 + float64(decoded.Usage.OutputTokens)*pricing.OutputPerMTokUSD/1_000_000
-	return &JevEvaluation{RequestedModel: requestedModel, Model: decoded.Model, Dimensions: dimensions, Signals: signals, Usage: JevUsage{InputTokens: decoded.Usage.InputTokens, OutputTokens: decoded.Usage.OutputTokens, EstimatedCostUSD: cost, PricingSource: pricing.PricingSource}, LatencyMS: time.Since(started).Milliseconds()}, nil
+	requestID := strings.TrimSpace(decoded.ID)
+	if requestID == "" {
+		requestID = strings.TrimSpace(decoded.RequestID)
+	}
+	if requestID == "" {
+		requestID = strings.TrimSpace(resp.Header.Get("X-Request-ID"))
+	}
+	return &JevEvaluation{RequestedModel: requestedModel, Model: decoded.Model, ProviderRequestID: requestID, Dimensions: dimensions, Signals: signals, Usage: JevUsage{InputTokens: decoded.Usage.InputTokens, OutputTokens: decoded.Usage.OutputTokens, EstimatedCostUSD: cost, PricingSource: pricing.PricingSource}, LatencyMS: time.Since(started).Milliseconds()}, nil
 }
 
 func parseJevRetryAfter(value string, now time.Time) time.Duration {
@@ -345,4 +359,15 @@ func faithfulnessJevQuestions() map[string]any {
 		"has_contradiction":           noulQuestion("factsと矛盾するsummaryの主張が1件でも存在する確率を答える。", "factsと矛盾する主張が少なくとも1件ある", "factsと矛盾する主張はない"),
 		"has_entity_numeric_mismatch": noulQuestion("factsと一致しない固有名詞、数値、単位、割合、日時がsummaryに1件でも存在する確率を答える。", "固有名詞または数値等の不一致が少なくとも1件ある", "固有名詞と数値等は全て一致する"),
 	}
+}
+
+func d1FaithfulnessInferenceQuestion() map[string]any {
+	return scoreQuestion(
+		"summaryにfactsが裏付けない推論が加わっていないかを評価する。意味・条件・確実性が保たれる言い換え、統合、並べ替え、細部の省略は許容する。factsと異なる表現だけを理由に減点しない。factsにない原因、予測、一般化を加えたり、可能性を確定事項に強めたりする場合は減点する。重要な推論の追加も軽微な意味の変化もなければ3点以上とする。",
+		"factsにない原因や因果関係、確実性を複数追加し、summaryの中心的な説明を変えている",
+		"factsにない重要な原因・因果関係・断定・予測を少なくとも1つ追加している。例: factsが『売上が減少した』だけなのに『値上げが売上減少を招いた』とする、または『回復する可能性がある』を『回復する』と断定する",
+		"軽微な含意の強め方や曖昧な因果表現があるが、中心的な主張はfactsの範囲に留まる",
+		"自然な言い換えや統合・省略があり、事実の意味・条件・確実性は保たれている。例: 『売上が減少した』を『売上は落ち込んだ』と言い換える",
+		"factsの内容を正確に言い換え、根拠のない原因・因果関係・確実性・予測を一切加えていない",
+	)
 }

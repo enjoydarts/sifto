@@ -59,7 +59,8 @@ func TestD1ClientUsesDecisionEndpointAndCurrentCatalogPricing(t *testing.T) {
 			t.Errorf("model = %q, questions = %d, want d1.2 with 7 questions", payload.Model, len(payload.Questions))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"model":"d1.2","answers":{"source_support":{"type":"score","score":4,"confidence":1},"contradiction_free":{"type":"score","score":4,"confidence":1},"coverage":{"type":"score","score":4,"confidence":1},"inference_control":{"type":"score","score":4,"confidence":1},"specificity":{"type":"score","score":4,"confidence":1},"has_unsupported_fact":{"type":"noul","noul":0},"has_contradiction":{"type":"noul","noul":0}},"usage":{"input_tokens":1000000,"output_tokens":0}}`))
+		w.Header().Set("X-Request-ID", "d1-request-header")
+		_, _ = w.Write([]byte(`{"id":"d1-request-body","model":"d1.2","answers":{"source_support":{"type":"score","score":4,"confidence":1},"contradiction_free":{"type":"score","score":4,"confidence":1},"coverage":{"type":"score","score":4,"confidence":1},"inference_control":{"type":"score","score":4,"confidence":1},"specificity":{"type":"score","score":4,"confidence":1},"has_unsupported_fact":{"type":"noul","noul":0},"has_contradiction":{"type":"noul","noul":0}},"usage":{"input_tokens":1000000,"output_tokens":0}}`))
 	}))
 	defer server.Close()
 	catalog, err := LoadD1Catalog()
@@ -75,8 +76,73 @@ func TestD1ClientUsesDecisionEndpointAndCurrentCatalogPricing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if evaluation.RequestedModel != "d1.2" || evaluation.Model != "d1.2" || evaluation.Usage.InputTokens != 1_000_000 || evaluation.Usage.EstimatedCostUSD != 0.02 || evaluation.Usage.PricingSource != "liquid_d1_official_2026_11_16" {
+	if evaluation.RequestedModel != "d1.2" || evaluation.Model != "d1.2" || evaluation.ProviderRequestID != "d1-request-body" || evaluation.Usage.InputTokens != 1_000_000 || evaluation.Usage.EstimatedCostUSD != 0.02 || evaluation.Usage.PricingSource != "liquid_d1_official_2026_11_16" {
 		t.Fatalf("evaluation=%#v", evaluation)
+	}
+}
+
+func TestFaithfulnessInferenceControlPromptIsD1OnlyOnOutgoingPayload(t *testing.T) {
+	type capturedRequest struct {
+		path      string
+		questions map[string]json.RawMessage
+	}
+	requests := make(chan capturedRequest, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Questions map[string]json.RawMessage `json:"questions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		requests <- capturedRequest{path: r.URL.Path, questions: payload.Questions}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"test","answers":{"facts_support":{"type":"score","score":4,"confidence":1},"contradiction_free":{"type":"score","score":4,"confidence":1},"coverage":{"type":"score","score":4,"confidence":1},"inference_control":{"type":"score","score":4,"confidence":1},"entity_numeric_accuracy":{"type":"score","score":4,"confidence":1},"has_unsupported_claim":{"type":"noul","noul":0},"has_contradiction":{"type":"noul","noul":0},"has_entity_numeric_mismatch":{"type":"noul","noul":0}},"usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer server.Close()
+	catalog := JevCatalog{
+		DefaultModel: "test",
+		Models:       []JevModelConfig{{ID: "test", PricingSource: "test"}},
+	}
+	jev := NewJevClient(server.URL, server.Client(), catalog)
+	d1 := NewD1ClientFromCatalog(catalog)
+	d1.baseURL = server.URL
+
+	for _, client := range []*JevClient{jev, d1} {
+		if _, err := client.EvaluateFaithfulness(context.Background(), "key", "title", []string{"売上が減少した"}, "売上は落ち込んだ"); err != nil {
+			t.Fatalf("%s evaluation: %v", client.providerName, err)
+		}
+	}
+	captured := []capturedRequest{<-requests, <-requests}
+	if captured[0].path != "/v1/systemone" || captured[1].path != "/decisions/v1/systemone" {
+		t.Fatalf("captured request paths = %#v", captured)
+	}
+	wantJevQuestions := faithfulnessJevQuestions()
+	if len(captured[0].questions) != len(wantJevQuestions) || len(captured[1].questions) != len(wantJevQuestions) {
+		t.Fatal("Jev or D1 faithfulness request has a different set of questions")
+	}
+	for name, question := range wantJevQuestions {
+		want, err := json.Marshal(question)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(captured[0].questions[name]) != string(want) {
+			t.Errorf("Jev question %s changed", name)
+		}
+		if name != "inference_control" && string(captured[1].questions[name]) != string(want) {
+			t.Errorf("D1 question %s changed", name)
+		}
+	}
+	var inference struct {
+		Criteria []string `json:"criteria"`
+	}
+	if err := json.Unmarshal(captured[1].questions["inference_control"], &inference); err != nil {
+		t.Fatal(err)
+	}
+	if len(inference.Criteria) != 5 ||
+		!strings.Contains(inference.Criteria[1], "値上げが売上減少を招いた") ||
+		!strings.Contains(inference.Criteria[1], "回復する可能性がある") ||
+		!strings.Contains(inference.Criteria[3], "売上は落ち込んだ") {
+		t.Fatalf("D1 inference_control rubric lacks examples at the expected scores: %v", inference.Criteria)
 	}
 }
 

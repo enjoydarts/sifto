@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-func TestOpenAITranslateTextsToJAGPT62(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol"} {
+func TestOpenAITranslateTextsToJAGPT6Responses(t *testing.T) {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"} {
 		t.Run(model, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {

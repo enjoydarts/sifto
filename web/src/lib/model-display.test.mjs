@@ -14,7 +14,8 @@ test("formatModelDisplayName formats Xiaomi MiMo models with branded casing", ()
   assert.equal(formatModelDisplayName("mimo-v2.6-flash"), "MiMo-V2.6-Flash");
 });
 
-test("providerLabel formats Xiaomi MiMo TokenPlan provider label consistently", () => {
+test("providerLabel formats Xiaomi MiMo provider labels consistently", () => {
+  assert.equal(providerLabel("xiaomi_mimo"), "Xiaomi MiMo");
   assert.equal(providerLabel("xiaomi_mimo_token_plan"), "Xiaomi MiMo (TokenPlan)");
 });
 
@@ -24,6 +25,14 @@ test("providerLabel formats Featherless consistently", () => {
 
 test("providerLabel formats DeepInfra consistently", () => {
   assert.equal(providerLabel("deepinfra"), "DeepInfra");
+});
+
+test("Otari uses the same brand label for provider IDs and saved model labels", () => {
+  assert.equal(providerLabel("otari"), "Otari.ai");
+  assert.equal(providerLabel("OTARI.AI"), "Otari.ai");
+  assert.equal(providerLabel("otari::vendor/model"), "Otari.ai");
+  assert.equal(formatModelDisplayName("otari::nebius:vendor/model"), "nebius:vendor/model");
+  assert.equal(formatModelDisplayName("otari / otari::vendor/model"), "Otari.ai / vendor/model");
 });
 
 test("providerLabel formats Jev with branded casing", () => {

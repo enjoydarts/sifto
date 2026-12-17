@@ -67,6 +67,21 @@ func TestResolveAINavigatorBriefExecutionModelRestoresProviderAliasedModel(t *te
 	}
 }
 
+func TestAINavigatorBriefOtariDisplayLabelPreservesExecutionModel(t *testing.T) {
+	const model = "otari::vendor/model"
+	const label = "Otari.ai / vendor/model"
+	for _, got := range []string{
+		formatAINavigatorBriefModelLabel(model, &LLMUsage{Provider: "otari", Model: model}),
+		formatAINavigatorBriefModelLabel(model, nil),
+		formatAINavigatorBriefModelLabel("otari / vendor/model", nil),
+		formatAINavigatorBriefModelLabel(label, nil),
+	} {
+		if got != label || resolveAINavigatorBriefExecutionModel(got) != model {
+			t.Fatalf("Otari.ai model label %q did not round-trip as %q", got, model)
+		}
+	}
+}
+
 func TestResolveAINavigatorBriefExecutionModelRestoresPlainProviderModel(t *testing.T) {
 	got := resolveAINavigatorBriefExecutionModel("zai / glm-5")
 

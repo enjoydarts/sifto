@@ -217,8 +217,8 @@ func (s *TTSMarkupPreprocessService) loadProviderKey(ctx context.Context, userID
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetMoonshotAPIKeyEncrypted, s.cipher, userID, "moonshot api key is not configured")
 	case "minimax":
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetMiniMaxAPIKeyEncrypted, s.cipher, userID, "minimax api key is not configured")
-	case "xiaomi_mimo_token_plan":
-		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetXiaomiMiMoTokenPlanAPIKeyEncrypted, s.cipher, userID, "xiaomi mimo token plan api key is not configured")
+	case "xiaomi_mimo":
+		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetXiaomiMiMoAPIKeyEncrypted, s.cipher, userID, "xiaomi mimo standard API api key is not configured")
 	case "xai":
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetXAIAPIKeyEncrypted, s.cipher, userID, "xai api key is not configured")
 	case "zai":
@@ -227,6 +227,8 @@ func (s *TTSMarkupPreprocessService) loadProviderKey(ctx context.Context, userID
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetFireworksAPIKeyEncrypted, s.cipher, userID, "fireworks api key is not configured")
 	case "openai":
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOpenAIAPIKeyEncrypted, s.cipher, userID, "openai api key is not configured")
+	case "otari":
+		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOtariAPIKeyEncrypted, s.cipher, userID, "Otari.ai API key is not configured")
 	case "openrouter":
 		return loadAndDecryptAudioBriefingUserSecret(ctx, s.userSettings.GetOpenRouterAPIKeyEncrypted, s.cipher, userID, "openrouter api key is not configured")
 	case "poe":
@@ -281,8 +283,8 @@ func hasFishPreprocessProviderKey(settings *model.UserSettings, provider string)
 		return settings.HasMoonshotAPIKey
 	case "minimax":
 		return settings.HasMiniMaxAPIKey
-	case "xiaomi_mimo_token_plan":
-		return settings.HasXiaomiMiMoTokenPlanAPIKey
+	case "xiaomi_mimo":
+		return settings.HasXiaomiMiMoAPIKey
 	case "xai":
 		return settings.HasXAIAPIKey
 	case "zai":
@@ -293,6 +295,8 @@ func hasFishPreprocessProviderKey(settings *model.UserSettings, provider string)
 		return settings.HasOpenAIAPIKey
 	case "openrouter":
 		return settings.HasOpenRouterAPIKey
+	case "otari":
+		return settings.HasOtariAPIKey
 	case "poe":
 		return settings.HasPoeAPIKey
 	case "siliconflow":
@@ -351,6 +355,7 @@ func recordTTSMarkupPreprocessLLMUsage(ctx context.Context, repo ttsMarkupPrepro
 		CacheCreationInputTokens: usage.CacheCreationInputTokens,
 		CacheReadInputTokens:     usage.CacheReadInputTokens,
 		EstimatedCostUSD:         usage.EstimatedCostUSD,
+		RequestCount:             max(usage.Calls, 0),
 	}); err == nil {
 		_ = BumpUserLLMUsageCacheVersion(ctx, cache, *userID)
 	} else {

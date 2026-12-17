@@ -749,17 +749,17 @@ export default function LLMAnalysisPage() {
               <div className="grid gap-3 lg:grid-cols-3">
                 <InsightCard
                   title={t("llmAnalysis.ranking.bestCost")}
-                  body={bestCostModel ? `${providerLabel(bestCostModel.provider)} / ${bestCostModel.model}` : "—"}
+                  body={bestCostModel ? `${providerLabel(bestCostModel.provider)} / ${formatModelDisplayName(bestCostModel.model)}` : "—"}
                   meta={bestCostModel ? `${fmtUSD(bestCostModel.avg_cost_per_call_usd)} avg/call · ${fmtNum(bestCostModel.calls)} calls` : "—"}
                 />
                 <InsightCard
                   title={t("llmAnalysis.ranking.bestTokens")}
-                  body={bestTokenModel ? `${providerLabel(bestTokenModel.provider)} / ${bestTokenModel.model}` : "—"}
+                  body={bestTokenModel ? `${providerLabel(bestTokenModel.provider)} / ${formatModelDisplayName(bestTokenModel.model)}` : "—"}
                   meta={bestTokenModel ? `${fmtNum(Math.round(bestTokenModel.total_tokens_per_call))} tokens/call · ${fmtNum(bestTokenModel.calls)} calls` : "—"}
                 />
                 <InsightCard
                   title={t("llmAnalysis.ranking.bestQuality")}
-                  body={bestQualityModel ? `${providerLabel(bestQualityModel.provider)} / ${bestQualityModel.model}` : "—"}
+                  body={bestQualityModel ? `${providerLabel(bestQualityModel.provider)} / ${formatModelDisplayName(bestQualityModel.model)}` : "—"}
                   meta={bestQualityModel ? `${(bestQualityModel.failure_rate_pct ?? 0).toFixed(1)}% fail · ${(bestQualityModel.retry_rate_pct ?? 0).toFixed(1)}% retry` : t("llmAnalysis.ranking.noQualityData")}
                 />
               </div>
@@ -797,7 +797,7 @@ export default function LLMAnalysisPage() {
                 />
                 <InsightCard
                   title={`${rankingPurposeLabel} ${t("llmAnalysis.diff.selected")}`}
-                  body={selectedRankingRow ? `${providerLabel(selectedRankingRow.provider)} / ${selectedRankingRow.model}` : t("llmAnalysis.diff.selectPlaceholder")}
+                  body={selectedRankingRow ? `${providerLabel(selectedRankingRow.provider)} / ${formatModelDisplayName(selectedRankingRow.model)}` : t("llmAnalysis.diff.selectPlaceholder")}
                   meta={selectedRankingRow ? `${selectedRankingRow.vs_cheapest_pct >= 0 ? "+" : ""}${selectedRankingRow.vs_cheapest_pct.toFixed(0)}% ${t("llmAnalysis.diff.vsCheapestInPurpose")} · ${selectedRankingRow.vs_median_pct >= 0 ? "+" : ""}${selectedRankingRow.vs_median_pct.toFixed(0)}% ${t("llmAnalysis.diff.vsMedianInPurpose")}` : t("llmAnalysis.diff.selectedHelp")}
                 />
               </div>
@@ -811,7 +811,7 @@ export default function LLMAnalysisPage() {
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     {selectedRankingRow ? (
                       <span className="rounded-full border border-[var(--color-editorial-line)] bg-[var(--color-editorial-panel-strong)] px-2.5 py-1 text-xs text-[var(--color-editorial-ink-faint)]">
-                        {providerLabel(selectedRankingRow.provider)} / {selectedRankingRow.model}
+                        {providerLabel(selectedRankingRow.provider)} / {formatModelDisplayName(selectedRankingRow.model)}
                       </span>
                     ) : null}
                     {selectedModelKey ? (
@@ -836,7 +836,7 @@ export default function LLMAnalysisPage() {
                     {qaSamples.map((item) => (
                       <article key={item.id} className="rounded-[18px] border border-[var(--color-editorial-line)] bg-[var(--color-editorial-panel-strong)] p-4 shadow-[var(--shadow-card)]">
                         <div className="text-xs text-[var(--color-editorial-ink-faint)]">
-                          {item.summary_llm ? `${providerLabel(item.summary_llm.provider)} / ${item.summary_llm.model}` : providerLabel(selectedRankingRow.provider)}
+                          {item.summary_llm ? `${providerLabel(item.summary_llm.provider)} / ${formatModelDisplayName(item.summary_llm.model)}` : providerLabel(selectedRankingRow.provider)}
                         </div>
                         <h4 className="mt-2 line-clamp-2 font-serif text-[1.05rem] leading-[1.35] text-[var(--color-editorial-ink)]">{item.translated_title || item.title || t("llmAnalysis.qa.untitled")}</h4>
                         <div className="mt-3 flex flex-wrap gap-1 text-[11px] text-[var(--color-editorial-ink-soft)]">

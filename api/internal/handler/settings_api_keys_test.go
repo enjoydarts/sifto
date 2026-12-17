@@ -225,69 +225,83 @@ func TestSettingsHandlerDeleteMiniMaxAPIKey(t *testing.T) {
 	}
 }
 
-func TestSettingsHandlerSetXiaomiMiMoTokenPlanAPIKey(t *testing.T) {
+func TestSettingsHandlerSetXiaomiMiMoAPIKey(t *testing.T) {
 	handler := newSettingsHandlerForAPIKeyTest(t)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/settings/xiaomi-mimo-token-plan-key", bytes.NewBufferString(`{"api_key":"mimo-handler-key"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/settings/xiaomi-mimo-key", bytes.NewBufferString(`{"api_key":"sk-mimo-handler-key"}`))
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, "00000000-0000-4000-8000-000000000051"))
 	rec := httptest.NewRecorder()
 
-	handler.SetXiaomiMiMoTokenPlanAPIKey(rec, req)
+	handler.SetXiaomiMiMoAPIKey(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 body=%s", rec.Code, rec.Body.String())
 	}
 
 	var resp struct {
-		UserID                         string  `json:"user_id"`
-		HasXiaomiMiMoTokenPlanAPIKey   bool    `json:"has_xiaomi_mimo_token_plan_api_key"`
-		XiaomiMiMoTokenPlanAPIKeyLast4 *string `json:"xiaomi_mimo_token_plan_api_key_last4"`
+		UserID                string  `json:"user_id"`
+		HasXiaomiMiMoAPIKey   bool    `json:"has_xiaomi_mimo_api_key"`
+		XiaomiMiMoAPIKeyLast4 *string `json:"xiaomi_mimo_api_key_last4"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if !resp.HasXiaomiMiMoTokenPlanAPIKey {
-		t.Fatal("has_xiaomi_mimo_token_plan_api_key = false, want true")
+	if !resp.HasXiaomiMiMoAPIKey {
+		t.Fatal("has_xiaomi_mimo_api_key = false, want true")
 	}
-	if resp.XiaomiMiMoTokenPlanAPIKeyLast4 == nil || *resp.XiaomiMiMoTokenPlanAPIKeyLast4 != "-key" {
-		t.Fatalf("xiaomi_mimo_token_plan_api_key_last4 = %#v, want %q", resp.XiaomiMiMoTokenPlanAPIKeyLast4, "-key")
+	if resp.XiaomiMiMoAPIKeyLast4 == nil || *resp.XiaomiMiMoAPIKeyLast4 != "-key" {
+		t.Fatalf("xiaomi_mimo_api_key_last4 = %#v, want %q", resp.XiaomiMiMoAPIKeyLast4, "-key")
 	}
 }
 
-func TestSettingsHandlerDeleteXiaomiMiMoTokenPlanAPIKey(t *testing.T) {
+func TestSettingsHandlerRejectsXiaomiMiMoTokenPlanAPIKeys(t *testing.T) {
+	handler := &SettingsHandler{}
+	for _, key := range []string{"tp-test", "ttp-test", "sk-"} {
+		t.Run(key, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/settings/xiaomi-mimo-key", bytes.NewBufferString(`{"api_key":"`+key+`"}`))
+			rec := httptest.NewRecorder()
+			handler.SetXiaomiMiMoAPIKey(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", rec.Code)
+			}
+		})
+	}
+}
+
+func TestSettingsHandlerDeleteXiaomiMiMoAPIKey(t *testing.T) {
 	handler := newSettingsHandlerForAPIKeyTest(t)
 	userID := "00000000-0000-4000-8000-000000000051"
 
-	setReq := httptest.NewRequest(http.MethodPost, "/api/settings/xiaomi-mimo-token-plan-key", bytes.NewBufferString(`{"api_key":"mimo-handler-key"}`))
+	setReq := httptest.NewRequest(http.MethodPost, "/api/settings/xiaomi-mimo-key", bytes.NewBufferString(`{"api_key":"sk-mimo-handler-key"}`))
 	setReq = setReq.WithContext(context.WithValue(setReq.Context(), middleware.UserIDKey, userID))
 	setRec := httptest.NewRecorder()
-	handler.SetXiaomiMiMoTokenPlanAPIKey(setRec, setReq)
+	handler.SetXiaomiMiMoAPIKey(setRec, setReq)
 	if setRec.Code != http.StatusOK {
 		t.Fatalf("setup status = %d, want 200 body=%s", setRec.Code, setRec.Body.String())
 	}
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/settings/xiaomi-mimo-token-plan-key", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/settings/xiaomi-mimo-key", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
 	rec := httptest.NewRecorder()
 
-	handler.DeleteXiaomiMiMoTokenPlanAPIKey(rec, req)
+	handler.DeleteXiaomiMiMoAPIKey(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 body=%s", rec.Code, rec.Body.String())
 	}
 
 	var resp struct {
-		HasXiaomiMiMoTokenPlanAPIKey   bool    `json:"has_xiaomi_mimo_token_plan_api_key"`
-		XiaomiMiMoTokenPlanAPIKeyLast4 *string `json:"xiaomi_mimo_token_plan_api_key_last4"`
+		HasXiaomiMiMoAPIKey   bool    `json:"has_xiaomi_mimo_api_key"`
+		XiaomiMiMoAPIKeyLast4 *string `json:"xiaomi_mimo_api_key_last4"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if resp.HasXiaomiMiMoTokenPlanAPIKey {
-		t.Fatal("has_xiaomi_mimo_token_plan_api_key = true, want false")
+	if resp.HasXiaomiMiMoAPIKey {
+		t.Fatal("has_xiaomi_mimo_api_key = true, want false")
 	}
-	if resp.XiaomiMiMoTokenPlanAPIKeyLast4 != nil {
-		t.Fatalf("xiaomi_mimo_token_plan_api_key_last4 = %#v, want nil", resp.XiaomiMiMoTokenPlanAPIKeyLast4)
+	if resp.XiaomiMiMoAPIKeyLast4 != nil {
+		t.Fatalf("xiaomi_mimo_api_key_last4 = %#v, want nil", resp.XiaomiMiMoAPIKeyLast4)
 	}
 }
 
@@ -552,5 +566,36 @@ func TestSettingsHandlerDeleteCartesiaAPIKey(t *testing.T) {
 	}
 	if resp.CartesiaAPIKeyLast4 != nil {
 		t.Fatalf("cartesia_api_key_last4 = %#v, want nil", resp.CartesiaAPIKeyLast4)
+	}
+}
+
+func TestSettingsHandlerOtariKeySaveAndDelete(t *testing.T) {
+	handler := newSettingsHandlerForAPIKeyTest(t)
+	const userID = "00000000-0000-4000-8000-000000000051"
+	const key = "otari-test-value-abcd"
+	setReq := httptest.NewRequest(http.MethodPost, "/api/settings/otari-key", bytes.NewBufferString(`{"api_key":"`+key+`"}`))
+	setReq = setReq.WithContext(context.WithValue(setReq.Context(), middleware.UserIDKey, userID))
+	rec := httptest.NewRecorder()
+	handler.SetOtariAPIKey(rec, setReq)
+	if rec.Code != http.StatusOK || bytes.Contains(rec.Body.Bytes(), []byte(key)) {
+		t.Fatalf("unexpected key save response: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var status struct {
+		HasKey bool    `json:"has_otari_api_key"`
+		Last4  *string `json:"otari_api_key_last4"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil || !status.HasKey || status.Last4 == nil || *status.Last4 != "abcd" {
+		t.Fatalf("unexpected saved key status %+v: %v", status, err)
+	}
+
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/settings/otari-key", nil)
+	delReq = delReq.WithContext(context.WithValue(delReq.Context(), middleware.UserIDKey, userID))
+	rec = httptest.NewRecorder()
+	handler.DeleteOtariAPIKey(rec, delReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected delete response: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil || status.HasKey || status.Last4 != nil {
+		t.Fatalf("unexpected cleared key status %+v: %v", status, err)
 	}
 }

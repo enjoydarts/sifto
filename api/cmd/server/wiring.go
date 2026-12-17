@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/enjoydarts/sifto/api/internal/evaluationlab"
 	"github.com/enjoydarts/sifto/api/internal/handler"
 	inngestfn "github.com/enjoydarts/sifto/api/internal/inngest"
 	"github.com/enjoydarts/sifto/api/internal/repository"
@@ -216,11 +217,16 @@ func buildSettingsModule(d *appDeps) appModule {
 	obsidianExportSvc := service.NewObsidianExportService(d.itemRepo, repository.NewItemExportRepo(db), obsidianExportRepo, d.githubApp)
 
 	settingsH := handler.NewSettingsHandler(userSettingsRepo, userRepo, audioBriefingRepo, summaryAudioRepo, aivisModelRepo, obsidianExportRepo, notificationPriorityRepo, prefProfileRepo, llmUsageRepo, openRouterModelOverrideRepo, d.secretCipher, d.githubApp, obsidianExportSvc, d.worker, d.cache)
+	otariModelsSvc := service.NewOtariModelSyncService(userSettingsRepo, repository.NewOtariModelRepo(db), userRepo, d.secretCipher, d.oneSignal, d.resend)
+	settingsH.SetOtariModelSyncService(otariModelsSvc)
+	otariModelsH := handler.NewOtariModelsHandler(otariModelsSvc)
 	readingGoalsH := handler.NewReadingGoalsHandler(readingGoalRepo)
 	promptAdminH := handler.NewPromptAdminHandler(promptTemplateRepo, promptAdminAuth, userRepo)
 
 	return appModule{
 		registerAPI: func(r chi.Router) {
+			r.Get("/otari/models", otariModelsH.List)
+			r.Post("/otari/models/sync", otariModelsH.Sync)
 			r.Route("/settings", func(r chi.Router) {
 				r.Get("/", settingsH.Get)
 				r.Get("/navigator-personas", settingsH.GetNavigatorPersonas)
@@ -271,8 +277,8 @@ func buildSettingsModule(d *appDeps) appModule {
 				r.Delete("/minimax-key", settingsH.DeleteMiniMaxAPIKey)
 				r.Post("/plamo-key", settingsH.SetPLaMoAPIKey)
 				r.Delete("/plamo-key", settingsH.DeletePLaMoAPIKey)
-				r.Post("/xiaomi-mimo-token-plan-key", settingsH.SetXiaomiMiMoTokenPlanAPIKey)
-				r.Delete("/xiaomi-mimo-token-plan-key", settingsH.DeleteXiaomiMiMoTokenPlanAPIKey)
+				r.Post("/xiaomi-mimo-key", settingsH.SetXiaomiMiMoAPIKey)
+				r.Delete("/xiaomi-mimo-key", settingsH.DeleteXiaomiMiMoAPIKey)
 				r.Post("/deepinfra-key", settingsH.SetDeepInfraAPIKey)
 				r.Delete("/deepinfra-key", settingsH.DeleteDeepInfraAPIKey)
 				r.Post("/featherless-key", settingsH.SetFeatherlessAPIKey)
@@ -297,6 +303,8 @@ func buildSettingsModule(d *appDeps) appModule {
 				r.Delete("/azure-speech-config", settingsH.DeleteAzureSpeechConfig)
 				r.Post("/openrouter-key", settingsH.SetOpenRouterAPIKey)
 				r.Delete("/openrouter-key", settingsH.DeleteOpenRouterAPIKey)
+				r.Post("/otari-key", settingsH.SetOtariAPIKey)
+				r.Delete("/otari-key", settingsH.DeleteOtariAPIKey)
 				r.Post("/aivis-key", settingsH.SetAivisAPIKey)
 				r.Delete("/aivis-key", settingsH.DeleteAivisAPIKey)
 				r.Post("/fish-key", settingsH.SetFishAudioAPIKey)
@@ -688,4 +696,11 @@ func preloadDynamicModels(ctx context.Context, d *appDeps) {
 	} else {
 		service.SetDynamicChatModelsForProvider("deepinfra", service.DeepInfraSnapshotsToCatalogModels(latestModels))
 	}
+}
+
+func buildEvaluationLabModule(d *appDeps) appModule {
+	return appModule{registerAPI: func(r chi.Router) {
+		handler.RegisterEvalLabRoutes(r, evaluationlab.Store{DB: d.db}, repository.NewEvaluationLabProductionRepo(d.db),
+			d.userRepo, service.NewPromptAdminAuthServiceFromEnv())
+	}}
 }

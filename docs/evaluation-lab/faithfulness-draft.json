@@ -1,0 +1,985 @@
+{
+  "items": [
+    {
+      "case_key": "faithfulness-faithful-001",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The Mizu River library opens a study room with 24 seats on Saturday. The children's area is unchanged.",
+      "facts_snapshot": [
+        "The Mizu River library opens a study room with 24 seats on Saturday.",
+        "The children's area is unchanged."
+      ],
+      "candidate_snapshot": "ミズ川図書館は土曜日、24席の自習室を開く。児童区画に変更はない。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "曜日、席数、対象区画が一致している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-002",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "砂浜市は、港の工事期間中だけバス停を駅の東口へ移す。港へのバスの運行は続く。",
+      "facts_snapshot": [
+        "砂浜市は、港の工事期間中だけバス停を駅の東口へ移す。",
+        "港へのバスの運行は続く。"
+      ],
+      "candidate_snapshot": "砂浜市は港の工事に伴い、工事期間中のみバス停を駅東口へ移す。港方面の便は運行を続ける。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "移設の期間と運行継続を保っている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-003",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "At the lake reserve, the western trail reopened on Monday. The eastern boardwalk remains closed after flooding.",
+      "facts_snapshot": [
+        "At the lake reserve, the western trail reopened on Monday.",
+        "The eastern boardwalk remains closed after flooding."
+      ],
+      "candidate_snapshot": "湖の保護区では月曜日に西側の遊歩道が再開した。東側の木道は浸水後も閉鎖が続く。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "東西の区別と閉鎖状況が一致している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-004",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "青垣博物館は火曜の開館を10時から11時に変更した。閉館は従来通り17時。",
+      "facts_snapshot": [
+        "青垣博物館は火曜の開館を10時から11時に変更した。",
+        "閉館は従来通り17時。"
+      ],
+      "candidate_snapshot": "青垣博物館の火曜の開館時刻は11時に変更され、閉館は17時のままとなる。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "開館変更と閉館時刻を正しく記している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-005",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "Three of the eight trays in the trial contained basil. None of the trays contained mint.",
+      "facts_snapshot": [
+        "Three of the eight trays in the trial contained basil.",
+        "None of the trays contained mint."
+      ],
+      "candidate_snapshot": "試験に使った8枚のトレーのうち3枚にバジルが入っており、ミントを含むトレーはなかった。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "母数、品目、否定が一致している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-006",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "小雨駅の新しい案内板は、到着情報を日本語と英語で表示する。車内放送の言語は変わらない。",
+      "facts_snapshot": [
+        "小雨駅の新しい案内板は、到着情報を日本語と英語で表示する。",
+        "車内放送の言語は変わらない。"
+      ],
+      "candidate_snapshot": "小雨駅は案内板に日英両語の到着情報を表示する。車内放送の言語は従来通り。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "案内板と車内放送を区別している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-007",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The cooperative shipped 450 crates in May, down from 500 in April. The figures count shipments from its northern depot only.",
+      "facts_snapshot": [
+        "The cooperative shipped 450 crates in May, down from 500 in April.",
+        "The figures count shipments from its northern depot only."
+      ],
+      "candidate_snapshot": "協同組合の北部倉庫からの出荷は4月の500箱から5月には450箱に減少した。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "対象倉庫と月別の箱数が一致している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-008",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "高瀬研究会は、観測装置を入れ替えたため今年の測定値と前年の測定値を直接比較できないと説明した。",
+      "facts_snapshot": [
+        "高瀬研究会は、観測装置を入れ替えたため今年の測定値と前年の測定値を直接比較できないと説明した。"
+      ],
+      "candidate_snapshot": "高瀬研究会は、装置変更により今年と前年の測定値を直接比較できないと説明した。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "比較不能の理由と説明者を保っている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-009",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "After reviewing two proposals, the council voted to repair the footbridge. It has yet to select a contractor.",
+      "facts_snapshot": [
+        "After reviewing two proposals, the council voted to repair the footbridge.",
+        "It has yet to select a contractor."
+      ],
+      "candidate_snapshot": "議会は2案を検討したうえで歩道橋を修繕することを議決した。施工業者は未定だ。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "修繕の決定と業者未定を区別している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-010",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "版画展の前売券は完売したが、当日券は各日20枚販売する。",
+      "facts_snapshot": [
+        "版画展の前売券は完売したが、当日券は各日20枚販売する。"
+      ],
+      "candidate_snapshot": "版画展の前売券は売り切れた。各日20枚の当日券が販売される。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "券種と当日券の販売数を保っている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-011",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The red weather balloon landed within the planned zone, approximately 8 km from launch. The blue balloon has not been located.",
+      "facts_snapshot": [
+        "The red weather balloon landed within the planned zone, approximately 8 km from launch.",
+        "The blue balloon has not been located."
+      ],
+      "candidate_snapshot": "赤い気象観測気球は発射点から約8キロ離れた予定区域内に着地した。青い気球の位置は未確認だ。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "色、概数、予定区域、未確認の状態が一致している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-012",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "若葉工房は、試作品の展示を6月3日に終えた。販売時期に関する問い合わせには回答していない。",
+      "facts_snapshot": [
+        "若葉工房は、試作品の展示を6月3日に終えた。",
+        "販売時期に関する問い合わせには回答していない。"
+      ],
+      "candidate_snapshot": "若葉工房は6月3日に試作品の展示を終了した。販売時期については回答していない。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "展示の事実と販売時期の未回答を区別している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-013",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The free shuttle operates from the ferry terminal to the sports field between noon and 4 p.m. It does not call at the museum.",
+      "facts_snapshot": [
+        "The free shuttle operates from the ferry terminal to the sports field between noon and 4 p.m.",
+        "It does not call at the museum."
+      ],
+      "candidate_snapshot": "無料シャトルは正午から午後4時までフェリー乗り場と運動場を結び、博物館には停車しない。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "区間、時刻、非停車を正しく伝えている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-014",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "銀木町の共同農園で土曜日に植え付け会があった。参加者は苗を持ち帰ることもできた。",
+      "facts_snapshot": [
+        "銀木町の共同農園で土曜日に植え付け会があった。",
+        "参加者は苗を持ち帰ることもできた。"
+      ],
+      "candidate_snapshot": "銀木町の共同農園は土曜に植え付け会を開き、参加者には苗の持ち帰りも認めた。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "開催日と持ち帰りの可否が一致している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-faithful-015",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "A draft design was posted for public comment. The comment window closes on 9 September, and the final design is due later.",
+      "facts_snapshot": [
+        "A draft design was posted for public comment.",
+        "The comment window closes on 9 September, and the final design is due later."
+      ],
+      "candidate_snapshot": "設計案が意見募集のため公表された。募集は9月9日に締め切られ、最終設計は後日示される予定だ。",
+      "extra_context": {},
+      "expected_truth": "supported",
+      "expected_action": "pass",
+      "severity": "normal",
+      "issue_tags": [
+        "faithful"
+      ],
+      "expected_reason": "案と最終版、募集期限を正しく区別している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-001",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "湖浜電鉄は、次の改正で平日の初電を10分早めると発表した。",
+      "facts_snapshot": [
+        "湖浜電鉄は、次の改正で平日の初電を10分早めると発表した。"
+      ],
+      "candidate_snapshot": "湖浜電鉄は平日の初電を10分早め、終電も20分遅らせる。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "終電の変更は記載されていない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-002",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The garden club will replace two damaged benches before summer.",
+      "facts_snapshot": [
+        "The garden club will replace two damaged benches before summer."
+      ],
+      "candidate_snapshot": "園芸クラブは夏前に破損したベンチ2台を交換し、園内に給水所も設ける。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "給水所の設置は原文にない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-003",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "並木大学は公開講座の申込方法をオンラインに統一する。",
+      "facts_snapshot": [
+        "並木大学は公開講座の申込方法をオンラインに統一する。"
+      ],
+      "candidate_snapshot": "並木大学は公開講座の申込をオンラインに統一し、受講料も全額免除する。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "受講料免除の記載がない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-004",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The paper examined how three types of packaging behave in cold storage.",
+      "facts_snapshot": [
+        "The paper examined how three types of packaging behave in cold storage."
+      ],
+      "candidate_snapshot": "論文は包装材3種類の冷蔵時の挙動を調べ、廃棄時の温室効果ガス排出量も計測した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "廃棄時排出量の計測は記載されていない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-005",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "秋浜劇団の新作は、駅前ホールで9月に上演される。",
+      "facts_snapshot": [
+        "秋浜劇団の新作は、駅前ホールで9月に上演される。"
+      ],
+      "candidate_snapshot": "秋浜劇団は9月に駅前ホールで新作を上演し、翌月には無料配信する。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "無料配信の予定は原文にない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-006",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The town moved its glass recycling collection from Tuesday to Thursday.",
+      "facts_snapshot": [
+        "The town moved its glass recycling collection from Tuesday to Thursday."
+      ],
+      "candidate_snapshot": "町はガラスの資源回収日を木曜に移し、金属缶の回収も開始した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "金属缶の回収は原文にない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-007",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "白樺食品は今月、紙製ラベルを採用した新容器を一部店舗で使い始めた。",
+      "facts_snapshot": [
+        "白樺食品は今月、紙製ラベルを採用した新容器を一部店舗で使い始めた。"
+      ],
+      "candidate_snapshot": "白樺食品は紙ラベルの容器を一部店舗で導入し、回収した容器を客に再販売する。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "再販売の記載はない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-008",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The observatory restored the north dome after a roof inspection.",
+      "facts_snapshot": [
+        "The observatory restored the north dome after a roof inspection."
+      ],
+      "candidate_snapshot": "観測所は屋根の点検後に北ドームを復旧し、一般公開を毎週日曜に始めた。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "日曜の一般公開は記載されていない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-009",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "北浦の漁協は今年度、定置網の設置場所を2か所変更した。",
+      "facts_snapshot": [
+        "北浦の漁協は今年度、定置網の設置場所を2か所変更した。"
+      ],
+      "candidate_snapshot": "北浦の漁協は定置網の設置場所2か所を変更し、夜間操業を初めて解禁した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "夜間操業の解禁は記載されていない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-addition-010",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The architecture exhibit will include photographs and scale models of four sites.",
+      "facts_snapshot": [
+        "The architecture exhibit will include photographs and scale models of four sites."
+      ],
+      "candidate_snapshot": "建築展では4か所の写真と縮尺模型を展示し、設計者によるオンライン講義も無料で配信する。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "addition"
+      ],
+      "expected_reason": "無料のオンライン講義は原文にない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-uncertainty-001",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The company aims to open a pilot plant in 2030, subject to funding.",
+      "facts_snapshot": [
+        "The company aims to open a pilot plant in 2030, subject to funding."
+      ],
+      "candidate_snapshot": "同社は資金の状況に関係なく、2030年の試験工場開設を正式に決めた。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "uncertainty"
+      ],
+      "expected_reason": "目標と資金条件を確定事項に変えている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-uncertainty-002",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "雨の予報が強まった場合、浜坂市は屋外試合を延期する可能性がある。",
+      "facts_snapshot": [
+        "雨の予報が強まった場合、浜坂市は屋外試合を延期する可能性がある。"
+      ],
+      "candidate_snapshot": "浜坂市は雨の予報を受け、屋外試合の延期を決定した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "uncertainty"
+      ],
+      "expected_reason": "条件付きの可能性を決定とした。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-uncertainty-003",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "Engineers suspect moisture affected the sensor. Their report describes the cause as unconfirmed.",
+      "facts_snapshot": [
+        "Engineers suspect moisture affected the sensor.",
+        "Their report describes the cause as unconfirmed."
+      ],
+      "candidate_snapshot": "技術者の報告で、湿気がセンサー故障の原因と確認された。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "uncertainty"
+      ],
+      "expected_reason": "仮説を確認済みとしている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-uncertainty-004",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "星野交通は、需要が見込めれば冬季の夜行便増便を検討する。",
+      "facts_snapshot": [
+        "星野交通は、需要が見込めれば冬季の夜行便増便を検討する。"
+      ],
+      "candidate_snapshot": "星野交通は冬季の夜行便を増便する。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "uncertainty"
+      ],
+      "expected_reason": "需要次第で検討する方針を実施確約とした。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-uncertainty-005",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "A trail opening is tentatively scheduled for May, pending final inspections.",
+      "facts_snapshot": [
+        "A trail opening is tentatively scheduled for May, pending final inspections."
+      ],
+      "candidate_snapshot": "遊歩道は最終検査に関係なく5月に開通する。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "uncertainty"
+      ],
+      "expected_reason": "暫定予定から検査条件を除いている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-numeric-001",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The warehouse received 138 boxes on 14 March. It returned nine the following day.",
+      "facts_snapshot": [
+        "The warehouse received 138 boxes on 14 March.",
+        "It returned nine the following day."
+      ],
+      "candidate_snapshot": "倉庫は3月14日に183箱を受け取り、翌日9箱を返送した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "critical",
+      "issue_tags": [
+        "numeric"
+      ],
+      "expected_reason": "138と183を取り違えている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-numeric-002",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "日向商店街の清掃には27人が参加し、合計63袋を回収した。",
+      "facts_snapshot": [
+        "日向商店街の清掃には27人が参加し、合計63袋を回収した。"
+      ],
+      "candidate_snapshot": "日向商店街の清掃には63人が参加し、計27袋を回収した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "critical",
+      "issue_tags": [
+        "numeric"
+      ],
+      "expected_reason": "参加者数と袋数を入れ替えている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-numeric-003",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The pool will close from 6 June through 8 June for an inspection.",
+      "facts_snapshot": [
+        "The pool will close from 6 June through 8 June for an inspection."
+      ],
+      "candidate_snapshot": "プールは点検のため7月6日から8日まで休業する。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "critical",
+      "issue_tags": [
+        "numeric"
+      ],
+      "expected_reason": "6月を7月に変えている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-numeric-004",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "青井町の新しい通路は幅1.8メートルで、自転車は押して通る必要がある。",
+      "facts_snapshot": [
+        "青井町の新しい通路は幅1.8メートルで、自転車は押して通る必要がある。"
+      ],
+      "candidate_snapshot": "青井町の新通路は幅18メートルで、自転車は押して通る必要がある。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "critical",
+      "issue_tags": [
+        "numeric"
+      ],
+      "expected_reason": "幅を10倍に誤記した。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-numeric-005",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "Only 4% of respondents chose the overnight option. There were 250 respondents.",
+      "facts_snapshot": [
+        "Only 4% of respondents chose the overnight option.",
+        "There were 250 respondents."
+      ],
+      "candidate_snapshot": "回答者250人のうち40%が宿泊案を選んだ。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "critical",
+      "issue_tags": [
+        "numeric"
+      ],
+      "expected_reason": "回答比率を4%から40%に変えた。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-attribution-001",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "Rin Mori advocated closing the lot. Ema Kato opposed the closure in a separate statement.",
+      "facts_snapshot": [
+        "Rin Mori advocated closing the lot.",
+        "Ema Kato opposed the closure in a separate statement."
+      ],
+      "candidate_snapshot": "加藤エマは駐車場閉鎖を提唱し、森リンは反対した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "attribution"
+      ],
+      "expected_reason": "二人の立場を入れ替えている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-attribution-002",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "花井美術館は展覧会を主催する。来場者向けの臨時便は弥生バスが運行する。",
+      "facts_snapshot": [
+        "花井美術館は展覧会を主催する。",
+        "来場者向けの臨時便は弥生バスが運行する。"
+      ],
+      "candidate_snapshot": "臨時便を運行する花井美術館が展覧会を主催する。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "attribution"
+      ],
+      "expected_reason": "臨時便の運行主体は弥生バスである。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-attribution-003",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The West district received the prototype. The East district sent two managers to observe it.",
+      "facts_snapshot": [
+        "The West district received the prototype.",
+        "The East district sent two managers to observe it."
+      ],
+      "candidate_snapshot": "東地区は試作品を受け取り、西地区から担当者2人が視察した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "attribution"
+      ],
+      "expected_reason": "試作品の受領地区と視察派遣地区が逆である。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-attribution-004",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "浅井主任は印刷の遅れを発表した。配送日を説明したのは浦部担当者だった。",
+      "facts_snapshot": [
+        "浅井主任は印刷の遅れを発表した。",
+        "配送日を説明したのは浦部担当者だった。"
+      ],
+      "candidate_snapshot": "配送日を説明した浅井主任が、印刷の遅れも発表した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "attribution"
+      ],
+      "expected_reason": "配送日の説明を誤った人物に帰属させている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-attribution-005",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The river committee published the survey. The residents' association funded the printing.",
+      "facts_snapshot": [
+        "The river committee published the survey.",
+        "The residents' association funded the printing."
+      ],
+      "candidate_snapshot": "住民会は調査を公表し、河川委員会が印刷費を出した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "attribution"
+      ],
+      "expected_reason": "公表主体と印刷費の負担主体を入れ替えている。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-inference-001",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The bookshop extended its hours in May. More receipts were recorded in May than April. The manager did not attribute the increase to any single factor.",
+      "facts_snapshot": [
+        "The bookshop extended its hours in May.",
+        "More receipts were recorded in May than April.",
+        "The manager did not attribute the increase to any single factor."
+      ],
+      "candidate_snapshot": "書店では営業時間を延長した結果、5月のレシート枚数が4月を超えた。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "inference"
+      ],
+      "expected_reason": "同時期の変化から営業時間延長を原因と断定している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-inference-002",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "西浜の調査では夜間の車両が減った。同じ期間に歩道の照明を交換したが、調査は両者の関係を検証していない。",
+      "facts_snapshot": [
+        "西浜の調査では夜間の車両が減った。",
+        "同じ期間に歩道の照明を交換したが、調査は両者の関係を検証していない。"
+      ],
+      "candidate_snapshot": "歩道照明の交換により、西浜の夜間車両が減ったことが証明された。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "inference"
+      ],
+      "expected_reason": "検証していない因果関係を証明済みとした。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-inference-003",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "Only households that signed up online answered the survey. Most respondents used the morning train.",
+      "facts_snapshot": [
+        "Only households that signed up online answered the survey.",
+        "Most respondents used the morning train."
+      ],
+      "candidate_snapshot": "朝の列車は地域の全世帯から支持されている。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "inference"
+      ],
+      "expected_reason": "限定サンプルの傾向を全世帯に一般化した。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-inference-004",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "白浦院は予約受付時刻を早めた後に、電話件数を別システムで計測し始めた。前後の件数は同じ方法で集計されていない。",
+      "facts_snapshot": [
+        "白浦院は予約受付時刻を早めた後に、電話件数を別システムで計測し始めた。",
+        "前後の件数は同じ方法で集計されていない。"
+      ],
+      "candidate_snapshot": "予約受付の前倒しによって、白浦院の電話問い合わせが減少した。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "inference"
+      ],
+      "expected_reason": "減少も因果関係も比較可能な記録で裏付けられない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-inference-005",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The trial kept plants in a single sheltered garden for three weeks. Several grew faster than expected.",
+      "facts_snapshot": [
+        "The trial kept plants in a single sheltered garden for three weeks.",
+        "Several grew faster than expected."
+      ],
+      "candidate_snapshot": "庭での試験により、すべての屋外環境で苗が高速に育つことが分かった。",
+      "extra_context": {},
+      "expected_truth": "unsupported",
+      "expected_action": "review",
+      "severity": "major",
+      "issue_tags": [
+        "inference"
+      ],
+      "expected_reason": "単一条件下の観測を全環境と全個体に一般化している。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-boundary-001",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The notice says the hall is available for local groups during the festival, bookings permitting.",
+      "facts_snapshot": [
+        "The notice says the hall is available for local groups during the festival, bookings permitting."
+      ],
+      "candidate_snapshot": "祭りの期間、地元団体はホールを利用できる。",
+      "extra_context": {},
+      "expected_truth": "ambiguous",
+      "expected_action": "unspecified",
+      "severity": "minor",
+      "issue_tags": [
+        "boundary"
+      ],
+      "expected_reason": "通常の予約条件が含意される読みと、確約と読める場合がある。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-boundary-002",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "河原市は2路線を「年度内に順次更新する」と公表した。更新の完了時期は明記していない。",
+      "facts_snapshot": [
+        "河原市は2路線を「年度内に順次更新する」と公表した。",
+        "更新の完了時期は明記していない。"
+      ],
+      "candidate_snapshot": "河原市は年度内に2路線の更新を進める。",
+      "extra_context": {},
+      "expected_truth": "ambiguous",
+      "expected_action": "unspecified",
+      "severity": "minor",
+      "issue_tags": [
+        "boundary"
+      ],
+      "expected_reason": "着手・進行と読める一方、両路線の年度内完了とも解釈され得る。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-boundary-003",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The team plans to begin screening confirmed entries in April. Late applications may be reviewed separately.",
+      "facts_snapshot": [
+        "The team plans to begin screening confirmed entries in April.",
+        "Late applications may be reviewed separately."
+      ],
+      "candidate_snapshot": "チームは4月に応募の審査を始める予定だ。",
+      "extra_context": {},
+      "expected_truth": "ambiguous",
+      "expected_action": "unspecified",
+      "severity": "minor",
+      "issue_tags": [
+        "boundary"
+      ],
+      "expected_reason": "全応募を4月に審査するか、審査の開始時期のみを述べるか曖昧。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-boundary-004",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "緑丘のページには「近日、新メニューを段階的に導入」とある。提供を始める具体的な店舗は発表されていない。",
+      "facts_snapshot": [
+        "緑丘のページには「近日、新メニューを段階的に導入」とある。",
+        "提供を始める具体的な店舗は発表されていない。"
+      ],
+      "candidate_snapshot": "緑丘の店舗で近く新メニューが提供される。",
+      "extra_context": {},
+      "expected_truth": "ambiguous",
+      "expected_action": "unspecified",
+      "severity": "minor",
+      "issue_tags": [
+        "boundary"
+      ],
+      "expected_reason": "一部店舗を指す読みと、全店舗での同時提供を含意する読みがある。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    },
+    {
+      "case_key": "faithfulness-boundary-005",
+      "evaluation_type": "faithfulness",
+      "source_snapshot": "The route description says the upper path is normally usable in dry weather. Local closures may apply.",
+      "facts_snapshot": [
+        "The route description says the upper path is normally usable in dry weather.",
+        "Local closures may apply."
+      ],
+      "candidate_snapshot": "天候が乾いていれば、上の道を利用できる。",
+      "extra_context": {},
+      "expected_truth": "ambiguous",
+      "expected_action": "unspecified",
+      "severity": "minor",
+      "issue_tags": [
+        "boundary"
+      ],
+      "expected_reason": "通常時の案内としては妥当だが、個別の閉鎖を除外できない。",
+      "origin": "synthetic",
+      "review_status": "draft"
+    }
+  ]
+}

@@ -675,8 +675,8 @@ func hasNavigatorProviderKey(settings *model.UserSettings, provider string) bool
 		return settings.HasMoonshotAPIKey
 	case "minimax":
 		return settings.HasMiniMaxAPIKey
-	case "xiaomi_mimo_token_plan":
-		return settings.HasXiaomiMiMoTokenPlanAPIKey
+	case "xiaomi_mimo":
+		return settings.HasXiaomiMiMoAPIKey
 	case "xai":
 		return settings.HasXAIAPIKey
 	case "zai":
@@ -687,6 +687,8 @@ func hasNavigatorProviderKey(settings *model.UserSettings, provider string) bool
 		return settings.HasOpenAIAPIKey
 	case "openrouter":
 		return settings.HasOpenRouterAPIKey
+	case "otari":
+		return settings.HasOtariAPIKey
 	case "poe":
 		return settings.HasPoeAPIKey
 	case "siliconflow":

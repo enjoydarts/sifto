@@ -36,6 +36,9 @@ export function formatModelOptionNote(item: LLMCatalogModel, t: Translate): stri
 }
 
 export function inferProviderLabelFromModelID(modelID: string, t: Translate): string | null {
+  if (modelID.startsWith("otari::")) {
+    return t("settings.modelGuide.provider.otari", "Otari.ai");
+  }
   if (modelID.startsWith("openrouter::")) {
     return t("settings.modelGuide.provider.openrouter", "OpenRouter");
   }
@@ -52,7 +55,7 @@ export function inferProviderLabelFromModelID(modelID: string, t: Translate): st
     return t("settings.modelGuide.provider.minimax", "MiniMax");
   }
   if (modelID.startsWith("mimo-v2-") || modelID.startsWith("mimo-v2.")) {
-    return t("settings.modelGuide.provider.xiaomi_mimo_token_plan", "Xiaomi MiMo (TokenPlan)");
+    return t("settings.modelGuide.provider.xiaomi_mimo", "Xiaomi MiMo");
   }
   if (modelID.startsWith("together::")) {
     return t("settings.modelGuide.provider.together", "Together AI");
@@ -103,55 +106,55 @@ export function buildCostPerformancePreset(catalog: LLMCatalog | null): NonNulla
       "openai/gpt-oss-20b",
       "gemini-2.5-flash-lite",
       "gpt-5.4-mini",
-      "gpt-5-mini",
+      "gpt-6-luna",
     ]),
     summary: firstMatchingModelId(purposeModels("summary"), [
       "openai/gpt-oss-120b",
       "gemini-2.5-flash",
       "gpt-5.4",
-      "gpt-5",
+      "gpt-6.2-sol",
     ]),
     digest_cluster: firstMatchingModelId(purposeModels("digest_cluster_draft"), [
       "openai/gpt-oss-120b",
       "gemini-2.5-flash",
       "gpt-5.4",
-      "gpt-5",
+      "gpt-6.2-sol",
     ]),
     digest: firstMatchingModelId(purposeModels("digest"), [
       "openai/gpt-oss-120b",
       "gemini-2.5-flash",
       "gpt-5.4",
-      "gpt-5",
+      "gpt-6.2-sol",
     ]),
     ask: firstMatchingModelId(purposeModels("ask"), [
       "openai/gpt-oss-20b",
       "gemini-2.5-flash",
       "gpt-5.4-mini",
-      "gpt-5-mini",
+      "gpt-6-luna",
     ]),
     tts_markup_preprocess_model: firstMatchingModelId(purposeModels("summary"), [
       "openai/gpt-oss-20b",
       "gemini-2.5-flash-lite",
       "gpt-5.4-mini",
-      "gpt-5-mini",
+      "gpt-6-luna",
     ]),
     source_suggestion: firstMatchingModelId(purposeModels("source_suggestion"), [
       "openai/gpt-oss-20b",
       "gemini-2.5-flash-lite",
       "gpt-5.4-mini",
-      "gpt-5-mini",
+      "gpt-6-luna",
     ]),
     facts_check: firstMatchingModelId(purposeModels("facts"), [
       "openai/gpt-oss-120b",
       "gemini-2.5-flash",
       "gpt-5.4",
-      "gpt-5",
+      "gpt-6.2-sol",
     ]),
     faithfulness_check: firstMatchingModelId(purposeModels("summary"), [
       "openai/gpt-oss-120b",
       "gemini-2.5-flash",
       "gpt-5.4",
-      "gpt-5",
+      "gpt-6.2-sol",
     ]),
     embedding: firstMatchingModelId(embeddingModels, [
       "text-embedding-3-small",
@@ -233,5 +236,8 @@ export function isUnavailableOpenRouterModel(item: LLMCatalogModel): boolean {
 
 export function isUnavailableCatalogModel(item: LLMCatalogModel): boolean {
   if (isUnavailableOpenRouterModel(item)) return true;
+  if (item.highlights?.includes("removed") || item.availability === "removed" || item.raw_availability === "removed" || item.reason === "removed") {
+    return true;
+  }
   return item.provider === "featherless" && !getFeatherlessModelState(item).selectable;
 }

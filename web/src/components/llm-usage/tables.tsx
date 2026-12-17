@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/components/i18n-provider";
 import Pagination from "@/components/pagination";
 import { formatModelDisplayName, providerLabel } from "@/lib/model-display";
 import type {
@@ -321,6 +322,7 @@ export function DailySummaryGroups({
   fmtNum: (v: number) => string;
   fmtUSD: (v: number) => string;
 }) {
+  const { t } = useI18n();
   return (
     <section className="rounded-lg border border-zinc-200 bg-white p-4">
       <div className="mb-3 flex items-center justify-between">
@@ -360,7 +362,7 @@ export function DailySummaryGroups({
                         <tr key={r.key} className="border-b border-zinc-100 last:border-0">
                           <td className="px-3 py-2">{r.purpose}</td>
                           <td className="px-3 py-2">{providerLabel(r.provider)}</td>
-                          <td className="px-3 py-2">{r.pricing_source}</td>
+                          <td className="px-3 py-2">{t(`llm.pricingSource.${r.pricing_source}`, r.pricing_source)}</td>
                           <td className="px-3 py-2 text-right">{fmtNum(r.calls)}</td>
                           <td className="px-3 py-2 text-right">{fmtNum(r.input_tokens)}</td>
                           <td className="px-3 py-2 text-right">{fmtNum(r.output_tokens)}</td>
@@ -410,6 +412,7 @@ export function RecentLogsTable({
   sortDir: "asc" | "desc";
   onSort: (key: string) => void;
 }) {
+  const { t } = useI18n();
   const renderSortMark = (key: string) => {
     if (sortKey !== key) return null;
     return <span className="ml-1 text-zinc-400">{sortDir === "asc" ? "↑" : "↓"}</span>;
@@ -447,12 +450,12 @@ export function RecentLogsTable({
                   </td>
                   <td className="px-3 py-2">{r.purpose}</td>
                   <td className="px-3 py-2">
-                    <div className="whitespace-nowrap text-xs text-zinc-700">{r.model}</div>
+                    <div className="whitespace-nowrap text-xs text-zinc-700">{formatModelDisplayName(r.model)}</div>
                     {r.pricing_model_family && r.pricing_model_family !== r.model && (
-                      <div className="text-[11px] text-zinc-400">{r.pricing_model_family}</div>
+                      <div className="text-[11px] text-zinc-400">{formatModelDisplayName(r.pricing_model_family)}</div>
                     )}
                   </td>
-                  <td className="px-3 py-2 text-xs">{r.pricing_source}</td>
+                  <td className="px-3 py-2 text-xs">{t(`llm.pricingSource.${r.pricing_source}`, r.pricing_source)}</td>
                   <td className="px-3 py-2 text-right">{fmtNum(r.input_tokens)}</td>
                   <td className="px-3 py-2 text-right">{fmtNum(r.output_tokens)}</td>
                   <td className="px-3 py-2 text-right">{fmtNum(r.cache_creation_input_tokens)}</td>

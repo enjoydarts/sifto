@@ -830,6 +830,7 @@ func (w *WorkerClient) RankFeedSuggestionsWithModel(
 	moonshotAPIKey *string,
 	minimaxAPIKey *string,
 	openRouterAPIKey *string,
+	otariAPIKey *string,
 	poeAPIKey *string,
 	siliconFlowAPIKey *string,
 	featherlessAPIKey *string,
@@ -847,7 +848,7 @@ func (w *WorkerClient) RankFeedSuggestionsWithModel(
 		"positive_examples": positiveExamples,
 		"negative_examples": negativeExamples,
 		"model":             model,
-	}, workerHeadersForModel(model, anthropicAPIKey, googleAPIKey, groqAPIKey, deepseekAPIKey, alibabaAPIKey, mistralAPIKey, xaiAPIKey, zaiAPIKey, fireworksAPIKey, selectOpenAICompatibleKey(model, togetherAPIKey, moonshotAPIKey, openRouterAPIKey, poeAPIKey, siliconFlowAPIKey, minimaxAPIKey, nil, featherlessAPIKey, nil, cerebrasAPIKey, openAIAPIKey), nil, nil, nil, w.internalSecret))
+	}, workerHeadersForModel(model, anthropicAPIKey, googleAPIKey, groqAPIKey, deepseekAPIKey, alibabaAPIKey, mistralAPIKey, xaiAPIKey, zaiAPIKey, fireworksAPIKey, selectOpenAICompatibleKey(model, togetherAPIKey, moonshotAPIKey, openRouterAPIKey, poeAPIKey, siliconFlowAPIKey, minimaxAPIKey, nil, featherlessAPIKey, nil, cerebrasAPIKey, otariAPIKey, openAIAPIKey), nil, nil, nil, w.internalSecret))
 }
 
 func (w *WorkerClient) SuggestFeedSeedSites(
@@ -892,6 +893,7 @@ func (w *WorkerClient) SuggestFeedSeedSitesWithModel(
 	moonshotAPIKey *string,
 	minimaxAPIKey *string,
 	openRouterAPIKey *string,
+	otariAPIKey *string,
 	poeAPIKey *string,
 	siliconFlowAPIKey *string,
 	featherlessAPIKey *string,
@@ -907,7 +909,7 @@ func (w *WorkerClient) SuggestFeedSeedSitesWithModel(
 		"positive_examples": positiveExamples,
 		"negative_examples": negativeExamples,
 		"model":             model,
-	}, workerHeadersForModel(model, anthropicAPIKey, googleAPIKey, groqAPIKey, deepseekAPIKey, alibabaAPIKey, mistralAPIKey, xaiAPIKey, zaiAPIKey, fireworksAPIKey, selectOpenAICompatibleKey(model, togetherAPIKey, moonshotAPIKey, openRouterAPIKey, poeAPIKey, siliconFlowAPIKey, minimaxAPIKey, nil, featherlessAPIKey, nil, nil, openAIAPIKey), nil, nil, nil, w.internalSecret))
+	}, workerHeadersForModel(model, anthropicAPIKey, googleAPIKey, groqAPIKey, deepseekAPIKey, alibabaAPIKey, mistralAPIKey, xaiAPIKey, zaiAPIKey, fireworksAPIKey, selectOpenAICompatibleKey(model, togetherAPIKey, moonshotAPIKey, openRouterAPIKey, poeAPIKey, siliconFlowAPIKey, minimaxAPIKey, nil, featherlessAPIKey, nil, nil, otariAPIKey, openAIAPIKey), nil, nil, nil, w.internalSecret))
 }
 
 func (w *WorkerClient) GenerateBriefingNavigatorWithModel(
@@ -1525,8 +1527,10 @@ func setOpenAICompatibleAPIKeyHeader(headers map[string]string, model *string, o
 	}
 }
 
-func selectOpenAICompatibleKey(model *string, togetherAPIKey *string, moonshotAPIKey *string, openRouterAPIKey *string, poeAPIKey *string, siliconFlowAPIKey *string, minimaxAPIKey *string, xiaomiMiMoTokenPlanAPIKey *string, featherlessAPIKey *string, deepinfraAPIKey *string, cerebrasAPIKey *string, openAIAPIKey *string) *string {
+func selectOpenAICompatibleKey(model *string, togetherAPIKey *string, moonshotAPIKey *string, openRouterAPIKey *string, poeAPIKey *string, siliconFlowAPIKey *string, minimaxAPIKey *string, xiaomiMiMoAPIKey *string, featherlessAPIKey *string, deepinfraAPIKey *string, cerebrasAPIKey *string, otariAPIKey *string, openAIAPIKey *string) *string {
 	switch LLMProviderForModel(model) {
+	case "otari":
+		return otariAPIKey
 	case "together":
 		if togetherAPIKey != nil && strings.TrimSpace(*togetherAPIKey) != "" {
 			return togetherAPIKey
@@ -1551,9 +1555,9 @@ func selectOpenAICompatibleKey(model *string, togetherAPIKey *string, moonshotAP
 		if minimaxAPIKey != nil && strings.TrimSpace(*minimaxAPIKey) != "" {
 			return minimaxAPIKey
 		}
-	case "xiaomi_mimo_token_plan":
-		if xiaomiMiMoTokenPlanAPIKey != nil && strings.TrimSpace(*xiaomiMiMoTokenPlanAPIKey) != "" {
-			return xiaomiMiMoTokenPlanAPIKey
+	case "xiaomi_mimo":
+		if xiaomiMiMoAPIKey != nil && strings.TrimSpace(*xiaomiMiMoAPIKey) != "" {
+			return xiaomiMiMoAPIKey
 		}
 	case "featherless":
 		if featherlessAPIKey != nil && strings.TrimSpace(*featherlessAPIKey) != "" {

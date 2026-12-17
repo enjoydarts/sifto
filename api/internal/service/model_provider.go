@@ -71,7 +71,7 @@ func CostEfficientLLMProviders(exclude string) []string {
 	ids := GetLLMProviders()
 	out := make([]string, 0, len(ids))
 	for _, p := range ids {
-		if p == exclude {
+		if p == exclude || p == "otari" {
 			continue
 		}
 		out = append(out, p)

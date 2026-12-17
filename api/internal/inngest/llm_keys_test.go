@@ -2,11 +2,11 @@ package inngest
 
 import "testing"
 
-func TestLLMKeysTupleMapsXiaomiMiMoTokenPlanToOpenAICompatibleKey(t *testing.T) {
+func TestLLMKeysTupleMapsXiaomiMiMoToOpenAICompatibleKey(t *testing.T) {
 	key := "mimo-key"
-	model := "mimo-v2-pro"
+	model := "mimo-v2.6-pro"
 
-	rt, err := llmKeysTuple("xiaomi_mimo_token_plan", &key, &model)
+	rt, err := llmKeysTuple("xiaomi_mimo", &key, &model)
 	if err != nil {
 		t.Fatalf("llmKeysTuple() error = %v", err)
 	}

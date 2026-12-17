@@ -139,45 +139,45 @@ func TestUserSettingsRepoSetAndClearJevAPIKey(t *testing.T) {
 	}
 }
 
-func TestUserSettingsRepoSetAndClearXiaomiMiMoTokenPlanAPIKey(t *testing.T) {
+func TestUserSettingsRepoSetAndClearXiaomiMiMoAPIKey(t *testing.T) {
 	ctx := context.Background()
 	pool := testUserSettingsRepoDB(t)
 	repo := NewUserSettingsRepo(pool)
 	userID := "00000000-0000-4000-8000-000000000041"
 
-	settings, err := repo.SetXiaomiMiMoTokenPlanAPIKey(ctx, userID, "encrypted-mimo-key", "5678")
+	settings, err := repo.SetXiaomiMiMoAPIKey(ctx, userID, "encrypted-mimo-key", "5678")
 	if err != nil {
-		t.Fatalf("SetXiaomiMiMoTokenPlanAPIKey() error = %v", err)
+		t.Fatalf("SetXiaomiMiMoAPIKey() error = %v", err)
 	}
-	if !settings.HasXiaomiMiMoTokenPlanAPIKey {
-		t.Fatal("HasXiaomiMiMoTokenPlanAPIKey = false, want true")
+	if !settings.HasXiaomiMiMoAPIKey {
+		t.Fatal("HasXiaomiMiMoAPIKey = false, want true")
 	}
-	if settings.XiaomiMiMoTokenPlanAPIKeyLast4 == nil || *settings.XiaomiMiMoTokenPlanAPIKeyLast4 != "5678" {
-		t.Fatalf("XiaomiMiMoTokenPlanAPIKeyLast4 = %#v, want %q", settings.XiaomiMiMoTokenPlanAPIKeyLast4, "5678")
+	if settings.XiaomiMiMoAPIKeyLast4 == nil || *settings.XiaomiMiMoAPIKeyLast4 != "5678" {
+		t.Fatalf("XiaomiMiMoAPIKeyLast4 = %#v, want %q", settings.XiaomiMiMoAPIKeyLast4, "5678")
 	}
 
-	enc, err := repo.GetXiaomiMiMoTokenPlanAPIKeyEncrypted(ctx, userID)
+	enc, err := repo.GetXiaomiMiMoAPIKeyEncrypted(ctx, userID)
 	if err != nil {
-		t.Fatalf("GetXiaomiMiMoTokenPlanAPIKeyEncrypted() error = %v", err)
+		t.Fatalf("GetXiaomiMiMoAPIKeyEncrypted() error = %v", err)
 	}
 	if enc == nil || *enc != "encrypted-mimo-key" {
 		t.Fatalf("encrypted key = %#v, want %q", enc, "encrypted-mimo-key")
 	}
 
-	settings, err = repo.ClearXiaomiMiMoTokenPlanAPIKey(ctx, userID)
+	settings, err = repo.ClearXiaomiMiMoAPIKey(ctx, userID)
 	if err != nil {
-		t.Fatalf("ClearXiaomiMiMoTokenPlanAPIKey() error = %v", err)
+		t.Fatalf("ClearXiaomiMiMoAPIKey() error = %v", err)
 	}
-	if settings.HasXiaomiMiMoTokenPlanAPIKey {
-		t.Fatal("HasXiaomiMiMoTokenPlanAPIKey = true, want false")
+	if settings.HasXiaomiMiMoAPIKey {
+		t.Fatal("HasXiaomiMiMoAPIKey = true, want false")
 	}
-	if settings.XiaomiMiMoTokenPlanAPIKeyLast4 != nil {
-		t.Fatalf("XiaomiMiMoTokenPlanAPIKeyLast4 = %#v, want nil", settings.XiaomiMiMoTokenPlanAPIKeyLast4)
+	if settings.XiaomiMiMoAPIKeyLast4 != nil {
+		t.Fatalf("XiaomiMiMoAPIKeyLast4 = %#v, want nil", settings.XiaomiMiMoAPIKeyLast4)
 	}
 
-	enc, err = repo.GetXiaomiMiMoTokenPlanAPIKeyEncrypted(ctx, userID)
+	enc, err = repo.GetXiaomiMiMoAPIKeyEncrypted(ctx, userID)
 	if err != nil {
-		t.Fatalf("GetXiaomiMiMoTokenPlanAPIKeyEncrypted() after clear error = %v", err)
+		t.Fatalf("GetXiaomiMiMoAPIKeyEncrypted() after clear error = %v", err)
 	}
 	if enc != nil {
 		t.Fatalf("encrypted key after clear = %#v, want nil", enc)

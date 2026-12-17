@@ -14,7 +14,7 @@ export type AccessProviderID =
   | "cerebras"
   | "minimax"
   | "plamo"
-  | "xiaomi_mimo_token_plan"
+  | "xiaomi_mimo"
   | "moonshot"
   | "xai"
   | "zai"
@@ -23,6 +23,7 @@ export type AccessProviderID =
   | "poe"
   | "siliconflow"
   | "openrouter"
+  | "otari"
   | "deepinfra"
   | "featherless"
   | "azure_speech"
@@ -189,12 +190,12 @@ const ACCESS_CARD_METADATA: AccessCardMetadata[] = [
     selectStatus: (settings) => ({ configured: Boolean(settings.has_plamo_api_key), last4: settings.plamo_api_key_last4 ?? null }),
   },
   {
-    id: "xiaomi_mimo_token_plan",
-    titleKey: "settings.xiaomiMimoTokenPlanTitle",
-    descriptionKey: "settings.xiaomiMimoTokenPlanDescription",
-    notSetKey: "settings.xiaomiMimoTokenPlanNotSet",
-    placeholder: "mimo_...",
-    selectStatus: (settings) => ({ configured: settings.has_xiaomi_mimo_token_plan_api_key, last4: settings.xiaomi_mimo_token_plan_api_key_last4 }),
+    id: "xiaomi_mimo",
+    titleKey: "settings.xiaomiMimoTitle",
+    descriptionKey: "settings.xiaomiMimoDescription",
+    notSetKey: "settings.xiaomiMimoNotSet",
+    placeholder: "sk-...",
+    selectStatus: (settings) => ({ configured: settings.has_xiaomi_mimo_api_key, last4: settings.xiaomi_mimo_api_key_last4 }),
   },
   {
     id: "mistral",
@@ -275,6 +276,14 @@ const ACCESS_CARD_METADATA: AccessCardMetadata[] = [
     notSetKey: "settings.openrouterNotSet",
     placeholder: "sk-or-v1-...",
     selectStatus: (settings) => ({ configured: settings.has_openrouter_api_key, last4: settings.openrouter_api_key_last4 }),
+  },
+  {
+    id: "otari",
+    titleKey: "settings.otariTitle",
+    descriptionKey: "settings.otariDescription",
+    notSetKey: "settings.otariNotSet",
+    placeholder: "otk_...",
+    selectStatus: (settings) => ({ configured: Boolean(settings.has_otari_api_key), last4: settings.otari_api_key_last4 ?? null }),
   },
   {
     id: "deepinfra",

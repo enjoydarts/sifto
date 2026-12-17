@@ -208,26 +208,24 @@
       "settings_field_base": "PLaMo"
     },
     {
-      "id": "xiaomi_mimo_token_plan",
+      "id": "xiaomi_mimo",
+      "label": "Xiaomi MiMo",
       "api_key_header": "x-openai-api-key",
       "match_exact": [
         "mimo-v2.6-pro",
         "mimo-v2.6-flash",
-        "mimo-v2.5",
-        "mimo-v2.5-pro",
-        "mimo-v2-pro",
-        "mimo-v2-omni"
+        "mimo-v2.6-pro-ultraspeed"
       ],
       "match_prefixes": [],
       "default_models": {
-        "facts": "mimo-v2-pro",
-        "summary": "mimo-v2-pro",
-        "digest_cluster_draft": "mimo-v2-omni",
-        "digest": "mimo-v2-omni",
-        "ask": "mimo-v2-pro",
-        "source_suggestion": "mimo-v2-pro"
+        "facts": "mimo-v2.6-flash",
+        "summary": "mimo-v2.6-flash",
+        "digest_cluster_draft": "mimo-v2.6-pro",
+        "digest": "mimo-v2.6-pro",
+        "ask": "mimo-v2.6-pro",
+        "source_suggestion": "mimo-v2.6-flash"
       },
-      "settings_field_base": "XiaomiMiMoTokenPlan"
+      "settings_field_base": "XiaomiMiMo"
     },
     {
       "id": "moonshot",
@@ -413,6 +411,17 @@
       "settings_field_base": "OpenRouter"
     },
     {
+      "id": "otari",
+      "label": "Otari.ai",
+      "api_key_header": "x-openai-api-key",
+      "service_module": "otari_service",
+      "alias_prefix": "otari::",
+      "match_exact": [],
+      "match_prefixes": [],
+      "default_models": {},
+      "settings_field_base": "Otari"
+    },
+    {
       "id": "poe",
       "api_key_header": "x-openai-api-key",
       "alias_prefix": "poe::",
@@ -434,6 +443,7 @@
       "id": "openai",
       "api_key_header": "x-openai-api-key",
       "match_exact": [
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -3465,7 +3475,7 @@
     },
     {
       "id": "mimo-v2.6-pro",
-      "provider": "xiaomi_mimo_token_plan",
+      "provider": "xiaomi_mimo",
       "available_purposes": [
         "facts",
         "summary",
@@ -3482,24 +3492,25 @@
         "reasoning",
         "long-context"
       ],
-      "comment": "Xiaomi MiMo (TokenPlan) の 2.6 系フラッグシップモデル。1M context とネイティブマルチモーダル、深い推論を活かし、複雑な要約、ダイジェスト、質問応答に使う候補。",
+      "comment": "Xiaomi MiMo の 2.6 系フラッグシップモデル。100 万トークンのコンテキストと推論機能を備え、複雑な要約、ダイジェスト、質問応答に適する。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": false,
         "supports_reasoning": true,
         "supports_tool_calling": true,
-        "supports_cache_read_pricing": false,
+        "supports_cache_read_pricing": true,
         "supports_cache_write_pricing": false
       },
       "pricing": {
-        "pricing_source": "xiaomi_mimo_token_plan_subscription_2026_09",
-        "input_per_mtok_usd": 0,
-        "output_per_mtok_usd": 0
+        "pricing_source": "xiaomi_mimo_pay_as_you_go_2026_11",
+        "input_per_mtok_usd": 0.435,
+        "output_per_mtok_usd": 0.87,
+        "cache_read_per_mtok_usd": 0.0036
       }
     },
     {
       "id": "mimo-v2.6-flash",
-      "provider": "xiaomi_mimo_token_plan",
+      "provider": "xiaomi_mimo",
       "available_purposes": [
         "facts",
         "summary",
@@ -3516,56 +3527,25 @@
         "reasoning",
         "long-context"
       ],
-      "comment": "Xiaomi MiMo (TokenPlan) の 2.6 系高速モデル。1M context とネイティブマルチモーダルに対応し、速度を重視する事実抽出や要約、ソース提案に使う候補。",
+      "comment": "Xiaomi MiMo の 2.6 系高速モデル。100 万トークンのコンテキストを備え、事実抽出、要約、ソース提案など呼び出し頻度の高い処理に適する。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": false,
         "supports_reasoning": true,
         "supports_tool_calling": true,
-        "supports_cache_read_pricing": false,
+        "supports_cache_read_pricing": true,
         "supports_cache_write_pricing": false
       },
       "pricing": {
-        "pricing_source": "xiaomi_mimo_token_plan_subscription_2026_09",
-        "input_per_mtok_usd": 0,
-        "output_per_mtok_usd": 0
+        "pricing_source": "xiaomi_mimo_pay_as_you_go_2026_11",
+        "input_per_mtok_usd": 0.14,
+        "output_per_mtok_usd": 0.28,
+        "cache_read_per_mtok_usd": 0.0028
       }
     },
     {
-      "id": "mimo-v2.5",
-      "provider": "xiaomi_mimo_token_plan",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
-      "recommendation": "strong",
-      "best_for": "balanced",
-      "highlights": [
-        "openaiCompat",
-        "reasoning"
-      ],
-      "comment": "Xiaomi MiMo (TokenPlan) の 2.5 系ベースモデル。V2 世代より新しい比較候補として、事実抽出や要約の置き換え検証に使う枠。",
-      "capabilities": {
-        "supports_structured_output": true,
-        "supports_strict_json_schema": false,
-        "supports_reasoning": true,
-        "supports_tool_calling": true,
-        "supports_cache_read_pricing": false,
-        "supports_cache_write_pricing": false
-      },
-      "pricing": {
-        "pricing_source": "xiaomi_mimo_token_plan_subscription_2026_04",
-        "input_per_mtok_usd": 0,
-        "output_per_mtok_usd": 0
-      }
-    },
-    {
-      "id": "mimo-v2.5-pro",
-      "provider": "xiaomi_mimo_token_plan",
+      "id": "mimo-v2.6-pro-ultraspeed",
+      "provider": "xiaomi_mimo",
       "available_purposes": [
         "facts",
         "summary",
@@ -3577,86 +3557,25 @@
       "recommendation": "strong",
       "best_for": "ask",
       "highlights": [
-        "openaiCompat",
-        "reasoning"
-      ],
-      "comment": "Xiaomi MiMo (TokenPlan) の 2.5 系上位モデル。より強い推論や整理力を見込みつつ、購読枠で比較運用したい時の候補。",
-      "capabilities": {
-        "supports_structured_output": true,
-        "supports_strict_json_schema": false,
-        "supports_reasoning": true,
-        "supports_tool_calling": true,
-        "supports_cache_read_pricing": false,
-        "supports_cache_write_pricing": false
-      },
-      "pricing": {
-        "pricing_source": "xiaomi_mimo_token_plan_subscription_2026_04",
-        "input_per_mtok_usd": 0,
-        "output_per_mtok_usd": 0
-      }
-    },
-    {
-      "id": "mimo-v2-pro",
-      "provider": "xiaomi_mimo_token_plan",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
-      "recommendation": "recommended",
-      "best_for": "balanced",
-      "highlights": [
-        "openaiCompat",
-        "reasoning"
-      ],
-      "comment": "Xiaomi MiMo (TokenPlan) の主力候補。事実抽出、要約、質問応答をゼロ単価の購読枠で広く回す前提の標準モデル。",
-      "capabilities": {
-        "supports_structured_output": true,
-        "supports_strict_json_schema": false,
-        "supports_reasoning": true,
-        "supports_tool_calling": true,
-        "supports_cache_read_pricing": false,
-        "supports_cache_write_pricing": false
-      },
-      "pricing": {
-        "pricing_source": "xiaomi_mimo_token_plan_subscription_2026_04",
-        "input_per_mtok_usd": 0,
-        "output_per_mtok_usd": 0
-      }
-    },
-    {
-      "id": "mimo-v2-omni",
-      "provider": "xiaomi_mimo_token_plan",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
-      "recommendation": "strong",
-      "best_for": "digest",
-      "highlights": [
         "multimodal",
-        "openaiCompat"
+        "openaiCompat",
+        "reasoning",
+        "long-context"
       ],
-      "comment": "Xiaomi MiMo (TokenPlan) の上位候補。ダイジェストやまとまった整理を一段上のモデルで回したい時の比較枠。",
+      "comment": "Xiaomi MiMo の 2.6 Pro 高速版。応答速度を重視する用途に適し、利用には Xiaomi からの専用枠が必要。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": false,
         "supports_reasoning": true,
         "supports_tool_calling": true,
-        "supports_cache_read_pricing": false,
+        "supports_cache_read_pricing": true,
         "supports_cache_write_pricing": false
       },
       "pricing": {
-        "pricing_source": "xiaomi_mimo_token_plan_subscription_2026_04",
-        "input_per_mtok_usd": 0,
-        "output_per_mtok_usd": 0
+        "pricing_source": "xiaomi_mimo_pay_as_you_go_2026_11",
+        "input_per_mtok_usd": 4.35,
+        "output_per_mtok_usd": 8.7,
+        "cache_read_per_mtok_usd": 0.036
       }
     },
     {
@@ -5459,21 +5378,13 @@
     {
       "id": "gpt-5-nano",
       "provider": "openai",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
+      "available_purposes": [],
       "recommendation": "strong",
       "best_for": "facts",
       "highlights": [
-        "lowestCost",
-        "jsonStable"
+        "removed"
       ],
-      "comment": "OpenAI系の最安枠。軽い抽出や比較用途で試しやすいが、長文生成の主力には向かない。",
+      "comment": "2026年12月11日に提供終了。後継は GPT-6 Luna。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": true,
@@ -5492,21 +5403,13 @@
     {
       "id": "gpt-5-mini",
       "provider": "openai",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
+      "available_purposes": [],
       "recommendation": "recommended",
       "best_for": "facts",
       "highlights": [
-        "fast",
-        "jsonStable"
+        "removed"
       ],
-      "comment": "OpenAI系の実用最小構成。事実抽出や短めの要約でコストと安定性のバランスが良い。",
+      "comment": "2026年12月11日に提供終了。後継は GPT-6.1 Terra。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": true,
@@ -5525,20 +5428,13 @@
     {
       "id": "gpt-5",
       "provider": "openai",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
+      "available_purposes": [],
       "recommendation": "strong",
       "best_for": "balanced",
       "highlights": [
-        "jsonStable"
+        "removed"
       ],
-      "comment": "OpenAI 内で品質を少し上げたい時の主力。mini から一段引き上げる用途に収まりが良い。",
+      "comment": "2026年12月11日に提供終了。後継は GPT-6.2 Sol。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": true,
@@ -5557,18 +5453,11 @@
     {
       "id": "gpt-5-pro",
       "provider": "openai",
-      "available_purposes": [
-        "facts",
-        "summary",
-        "digest_cluster_draft",
-        "digest",
-        "ask",
-        "source_suggestion"
-      ],
+      "available_purposes": [],
       "recommendation": "experimental",
       "best_for": "digest",
-      "highlights": [],
-      "comment": "高価だが比較検証用の上限。日常運用向きではなく、難しいダイジェスト生成の比較対象。",
+      "highlights": ["removed"],
+      "comment": "2026年12月11日に提供終了。OpenAI が案内する後継は GPT-6.2 Sol の Pro モード。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": false,
@@ -5946,7 +5835,7 @@
       }
     },
     {
-      "id": "gpt-6.2-astra",
+      "id": "gpt-6.3-astra",
       "provider": "openai",
       "available_purposes": [
         "facts",
@@ -5960,6 +5849,47 @@
       "best_for": "digest",
       "highlights": [
         "latest",
+        "jsonStable",
+        "long-context"
+      ],
+      "comment": "複雑な質問への回答や、長い資料・複数の記事を統合するダイジェストに適したOpenAIの最新上位モデル。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": true,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": true
+      },
+      "pricing": {
+        "pricing_source": "openai_model_pages_2026_12",
+        "input_per_mtok_usd": 8.0,
+        "output_per_mtok_usd": 40.0,
+        "cache_read_per_mtok_usd": 0.4,
+        "cache_write_per_mtok_usd": 10.0,
+        "long_context": {
+          "input_token_threshold": 272000,
+          "input_per_mtok_usd": 16.0,
+          "output_per_mtok_usd": 60.0,
+          "cache_read_per_mtok_usd": 0.8,
+          "cache_write_per_mtok_usd": 20.0
+        }
+      }
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "provider": "openai",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "digest",
+      "highlights": [
         "jsonStable",
         "long-context"
       ],
@@ -6043,11 +5973,10 @@
       "recommendation": "experimental",
       "best_for": "digest",
       "highlights": [
-        "latest",
         "jsonStable",
         "longContext"
       ],
-      "comment": "OpenAI の最上位モデル。複雑な推論、調査、coding、難度の高いダイジェスト生成の品質比較に向く。単価が高いため常用前に実測したい。",
+      "comment": "GPT-6 世代の上位モデル。複雑な推論、調査、難度の高いダイジェスト生成の品質比較に向く。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": true,
@@ -6078,7 +6007,6 @@
       "recommendation": "strong",
       "best_for": "digest",
       "highlights": [
-        "latest",
         "jsonStable",
         "long-context"
       ],
@@ -6205,11 +6133,18 @@
         "supports_cache_write_pricing": true
       },
       "pricing": {
-        "pricing_source": "openai_model_pages_2026_09",
+        "pricing_source": "openai_model_pages_2026_12",
         "input_per_mtok_usd": 0.1,
         "output_per_mtok_usd": 0.5,
         "cache_read_per_mtok_usd": 0.01,
-        "cache_write_per_mtok_usd": 0.125
+        "cache_write_per_mtok_usd": 0.125,
+        "long_context": {
+          "input_token_threshold": 272000,
+          "input_per_mtok_usd": 0.2,
+          "output_per_mtok_usd": 0.75,
+          "cache_read_per_mtok_usd": 0.02,
+          "cache_write_per_mtok_usd": 0.25
+        }
       }
     },
     {

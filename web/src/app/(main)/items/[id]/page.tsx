@@ -7,7 +7,7 @@ import { ArrowRight, Info, Star, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { ItemLLMExecutionAttempt, ItemQualityEvaluation, NavigatorLLM } from "@/lib/api";
 import { qualityEvaluationReason, qualityEvaluationRoute } from "./quality-evaluation-route";
 import { AINavigatorAvatar } from "@/components/briefing/ai-navigator-avatar";
-import { formatModelDisplayName } from "@/lib/model-display";
+import { formatModelDisplayName, providerLabel } from "@/lib/model-display";
 import { InlineReader } from "@/components/inline-reader";
 import { ItemGenreEditor } from "@/components/items/item-genre-editor";
 import { ItemHighlightList } from "@/components/items/item-highlight-list";
@@ -92,11 +92,11 @@ function renderLLMModelDisplay(
   t: (key: string, fallback?: string) => string
 ) {
   if (!hasRequestedResolvedPair(requested, resolved)) {
-    return <>{provider} / {formatModelDisplayName(model)}</>;
+    return <>{providerLabel(provider)} / {formatModelDisplayName(model)}</>;
   }
   return (
     <>
-      {provider} / {t("itemDetail.model.requested")}: {formatModelDisplayName(requested ?? "")} /{" "}
+      {providerLabel(provider)} / {t("itemDetail.model.requested")}: {formatModelDisplayName(requested ?? "")} /{" "}
       {t("itemDetail.model.resolved")}: {formatModelDisplayName(resolved ?? "")}
     </>
   );
@@ -105,9 +105,9 @@ function renderLLMModelDisplay(
 function resolvedNavigatorModelLabel(llm?: NavigatorLLM | null) {
   const provider = (llm?.provider ?? "").trim();
   const resolved = (llm?.resolved_model ?? "").trim();
-  if (resolved) return provider ? `${provider} / ${formatModelDisplayName(resolved)}` : formatModelDisplayName(resolved);
+  if (resolved) return provider ? `${providerLabel(provider)} / ${formatModelDisplayName(resolved)}` : formatModelDisplayName(resolved);
   const model = (llm?.model ?? "").trim();
-  if (model) return provider ? `${provider} / ${formatModelDisplayName(model)}` : formatModelDisplayName(model);
+  if (model) return provider ? `${providerLabel(provider)} / ${formatModelDisplayName(model)}` : formatModelDisplayName(model);
   return "";
 }
 
@@ -157,7 +157,7 @@ function ExecutionTimeline({
                 </span>
               ) : null}
               <span className="font-medium text-[var(--color-editorial-ink-soft)]">
-                {attempt.provider} / {formatModelDisplayName(attempt.model)}
+                {providerLabel(attempt.provider)} / {formatModelDisplayName(attempt.model)}
               </span>
               <span className="text-[var(--color-editorial-ink-faint)]">
                 {new Date(attempt.created_at).toLocaleString(dateLocale)}

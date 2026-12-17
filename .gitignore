@@ -63,5 +63,11 @@ Thumbs.db
 # ========================
 .opencode
 
+# Publish the English and Japanese guides while ignoring local drafts.
 docs
+!/docs/
+/docs/*
+!/docs/en/
+!/docs/ja/
+!/docs/evaluation-lab/
 .image-security/

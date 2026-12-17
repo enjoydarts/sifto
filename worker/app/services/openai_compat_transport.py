@@ -3,6 +3,7 @@ import contextvars
 import httpx
 import time
 import json
+import math
 import os
 import threading
 from contextlib import asynccontextmanager, contextmanager
@@ -126,7 +127,7 @@ def _apply_openai_compat_request_overrides(provider_name: str, normalized_model:
         # Keep the small structured-output budget available for the JSON answer.
         body["reasoning_effort"] = "none"
         return
-    if provider_name == "xiaomi_mimo_token_plan" and schema_name == "summary":
+    if provider_name == "xiaomi_mimo" and schema_name == "summary":
         # MiMo defaults to thinking, which shares the small summary output
         # budget with the JSON answer. Reserve that budget for the summary.
         body["thinking"] = {"type": "disabled"}
@@ -241,6 +242,8 @@ def _env_positive_int(name: str, default: int) -> int:
 
 def _provider_user_max_concurrency(provider_name: str) -> int | None:
     provider = str(provider_name or "").strip().lower()
+    if provider == "otari":
+        return 3
     if provider != "featherless":
         return None
     raw = str(os.getenv("FEATHERLESS_USER_MAX_CONCURRENCY", "1") or "1").strip()
@@ -277,10 +280,17 @@ def _redis_client(logger):
 
 
 _REDIS_ACQUIRE_SCRIPT = """
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+local now = tonumber(ARGV[1])
+local expires = tonumber(ARGV[3])
+if ARGV[6] == 'otari' then
+  local clock = redis.call('TIME')
+  now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+  expires = now + tonumber(ARGV[5])
+end
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
 local count = redis.call('ZCARD', KEYS[1])
 if count < tonumber(ARGV[2]) then
-  redis.call('ZADD', KEYS[1], ARGV[3], ARGV[4])
+  redis.call('ZADD', KEYS[1], expires, ARGV[4])
   redis.call('PEXPIRE', KEYS[1], ARGV[5])
   return 1
 end
@@ -310,32 +320,44 @@ class _RedisProviderLease:
             pass
 
 
-def _acquire_redis_provider_lease(provider_name: str, logger) -> _RedisProviderLease | None:
+def _acquire_redis_provider_lease(provider_name: str, logger, cancelled=None) -> _RedisProviderLease | None:
     limit = _provider_user_max_concurrency(provider_name)
     user_id = str(_PROVIDER_REQUEST_USER_ID.get() or "").strip()
-    if limit is None or not user_id:
+    if limit is None or (not user_id and provider_name != "otari"):
         return None
     client = _redis_client(logger)
     if client is None:
+        if provider_name == "otari":
+            raise ProviderConcurrencyBusy("Otari.ai concurrency control requires Redis")
         return None
-    ttl_sec = _env_positive_int("FEATHERLESS_USER_CONCURRENCY_TTL_SEC", 900)
-    wait_sec = _provider_user_concurrency_wait_sec()
-    poll_sec = max(float(os.getenv("FEATHERLESS_USER_CONCURRENCY_POLL_SEC", "0.25") or "0.25"), 0.05)
+    if provider_name == "otari":
+        key = "sifto:llm-concurrency:otari:global"
+        wait_sec, ttl_sec, poll_sec = 30, 3600, 0.25
+    else:
+        key = f"sifto:llm-concurrency:{provider_name}:user:{user_id}"
+        ttl_sec = _env_positive_int("FEATHERLESS_USER_CONCURRENCY_TTL_SEC", 900)
+        wait_sec = _provider_user_concurrency_wait_sec()
+        poll_sec = max(float(os.getenv("FEATHERLESS_USER_CONCURRENCY_POLL_SEC", "0.25") or "0.25"), 0.05)
     ttl_ms = ttl_sec * 1000
-    key = f"sifto:llm-concurrency:{provider_name}:user:{user_id}"
     member = f"{os.getpid()}:{threading.get_ident()}:{time.time_ns()}"
-    deadline = time.time() + wait_sec
+    deadline = time.monotonic() + wait_sec
     while True:
+        if cancelled is not None and cancelled.is_set():
+            return None
         now_ms = int(time.time() * 1000)
         try:
-            acquired = int(client.eval(_REDIS_ACQUIRE_SCRIPT, 1, key, now_ms, limit, now_ms + ttl_ms, member, ttl_ms) or 0)
+            acquired = int(client.eval(_REDIS_ACQUIRE_SCRIPT, 1, key, now_ms, limit, now_ms + ttl_ms, member, ttl_ms, provider_name) or 0)
         except Exception as exc:
             if logger is not None and hasattr(logger, "warning"):
                 logger.warning("%s redis concurrency acquire failed user_id=%s: %s", provider_name, user_id, exc)
+            if provider_name == "otari":
+                raise ProviderConcurrencyBusy("Otari.ai concurrency control could not reach Redis") from exc
             return None
         if acquired == 1:
             return _RedisProviderLease(client, key, member, ttl_ms)
-        if time.time() >= deadline:
+        if time.monotonic() >= deadline:
+            if provider_name == "otari":
+                raise ProviderConcurrencyBusy("Otari.ai concurrency limit reached")
             raise ProviderConcurrencyBusy(f"{provider_name} user concurrency wait timeout user_id={user_id} limit={limit}")
         time.sleep(poll_sec)
 
@@ -354,7 +376,22 @@ def _provider_user_concurrency_guard(provider_name: str, logger):
 
 @asynccontextmanager
 async def _provider_user_concurrency_guard_async(provider_name: str, logger):
-    lease = await asyncio.to_thread(_acquire_redis_provider_lease, provider_name, logger)
+    if provider_name == "otari":
+        cancelled = threading.Event()
+        acquisition = asyncio.create_task(asyncio.to_thread(_acquire_redis_provider_lease, provider_name, logger, cancelled))
+        try:
+            lease = await asyncio.shield(acquisition)
+        except asyncio.CancelledError:
+            cancelled.set()
+
+            def release_if_acquired(task):
+                if not task.cancelled() and task.exception() is None and (slot := task.result()) is not None:
+                    asyncio.get_running_loop().run_in_executor(None, slot.release)
+
+            acquisition.add_done_callback(release_if_acquired)
+            raise
+    else:
+        lease = await asyncio.to_thread(_acquire_redis_provider_lease, provider_name, logger)
     if lease is None:
         yield
         return
@@ -452,6 +489,8 @@ def usage_from_chat_response(data: dict) -> dict:
         or 0
     )
     billed_cost = usage.get("cost")
+    otari_cost = usage.get("cost_usd")
+    otari_pricing_source = usage.get("pricing_source")
     usage_payload = {
         "input_tokens": int(usage.get("prompt_tokens", 0) or 0),
         "output_tokens": int(usage.get("completion_tokens", 0) or 0),
@@ -464,13 +503,22 @@ def usage_from_chat_response(data: dict) -> dict:
             usage_payload["billed_cost_usd"] = float(billed_cost)
         except Exception:
             pass
+    if otari_cost is not None and not isinstance(otari_cost, bool):
+        try:
+            cost = float(otari_cost)
+            if math.isfinite(cost) and cost >= 0:
+                usage_payload["otari_cost_usd"] = cost
+        except (TypeError, ValueError):
+            pass
+    if isinstance(otari_pricing_source, str) and otari_pricing_source.strip():
+        usage_payload["otari_pricing_source"] = otari_pricing_source.strip()
     generation_id = str(data.get("id") or "").strip()
     if generation_id:
         usage_payload["generation_id"] = generation_id
     return usage_payload
 
 
-_USAGE_TOTAL_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "billed_cost_usd")
+_USAGE_TOTAL_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "billed_cost_usd", "otari_cost_usd")
 
 
 def _accumulate_retry_usage(total: dict, data: dict) -> None:

@@ -787,8 +787,8 @@ func (h *InternalHandler) DebugBackfillTranslatedTitles(w http.ResponseWriter, r
 				openAIKey, err = h.loadMoonshotAPIKey(r.Context(), t.UserID)
 			case "together":
 				openAIKey, err = h.loadTogetherAPIKey(r.Context(), t.UserID)
-			case "xiaomi_mimo_token_plan":
-				openAIKey, err = h.loadXiaomiMiMoTokenPlanAPIKey(r.Context(), t.UserID)
+			case "xiaomi_mimo":
+				openAIKey, err = h.loadXiaomiMiMoAPIKey(r.Context(), t.UserID)
 			case "xai":
 				xaiKey, err = h.loadXAIAPIKey(r.Context(), t.UserID)
 			case "zai":
@@ -797,6 +797,8 @@ func (h *InternalHandler) DebugBackfillTranslatedTitles(w http.ResponseWriter, r
 				fireworksKey, err = h.loadFireworksAPIKey(r.Context(), t.UserID)
 			case "openai":
 				openAIKey, err = h.loadOpenAIAPIKey(r.Context(), t.UserID)
+			case "otari":
+				openAIKey, err = h.loadOtariAPIKey(r.Context(), t.UserID)
 			case "poe":
 				openAIKey, err = h.loadPoeAPIKey(r.Context(), t.UserID)
 			case "siliconflow":
@@ -1041,13 +1043,13 @@ func (h *InternalHandler) loadTogetherAPIKey(ctx context.Context, userID string)
 	return &plain, nil
 }
 
-func (h *InternalHandler) loadXiaomiMiMoTokenPlanAPIKey(ctx context.Context, userID string) (*string, error) {
-	enc, err := h.settings.GetXiaomiMiMoTokenPlanAPIKeyEncrypted(ctx, userID)
+func (h *InternalHandler) loadXiaomiMiMoAPIKey(ctx context.Context, userID string) (*string, error) {
+	enc, err := h.settings.GetXiaomiMiMoAPIKeyEncrypted(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 	if enc == nil || *enc == "" {
-		return nil, fmt.Errorf("xiaomi mimo token plan api key is not set")
+		return nil, fmt.Errorf("xiaomi mimo standard API api key is not set")
 	}
 	if !h.cipher.Enabled() {
 		return nil, fmt.Errorf("secret cipher is not configured")
@@ -1187,6 +1189,24 @@ func (h *InternalHandler) loadFeatherlessAPIKey(ctx context.Context, userID stri
 
 func (h *InternalHandler) loadCerebrasAPIKey(ctx context.Context, userID string) (*string, error) {
 	enc, err := h.settings.GetCerebrasAPIKeyEncrypted(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if enc == nil || *enc == "" {
+		return nil, fmt.Errorf("cerebras api key is not set")
+	}
+	if !h.cipher.Enabled() {
+		return nil, fmt.Errorf("secret cipher is not configured")
+	}
+	plain, err := h.cipher.DecryptString(*enc)
+	if err != nil {
+		return nil, err
+	}
+	return &plain, nil
+}
+
+func (h *InternalHandler) loadOtariAPIKey(ctx context.Context, userID string) (*string, error) {
+	enc, err := h.settings.GetOtariAPIKeyEncrypted(ctx, userID)
 	if err != nil {
 		return nil, err
 	}

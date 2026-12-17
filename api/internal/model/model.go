@@ -33,8 +33,8 @@ type UserSettings struct {
 	HasMiniMaxAPIKey                 bool       `json:"has_minimax_api_key"`
 	PLaMoAPIKeyLast4                 *string    `json:"plamo_api_key_last4,omitempty"`
 	HasPLaMoAPIKey                   bool       `json:"has_plamo_api_key"`
-	XiaomiMiMoTokenPlanAPIKeyLast4   *string    `json:"xiaomi_mimo_token_plan_api_key_last4,omitempty"`
-	HasXiaomiMiMoTokenPlanAPIKey     bool       `json:"has_xiaomi_mimo_token_plan_api_key"`
+	XiaomiMiMoAPIKeyLast4            *string    `json:"xiaomi_mimo_api_key_last4,omitempty"`
+	HasXiaomiMiMoAPIKey              bool       `json:"has_xiaomi_mimo_api_key"`
 	DeepInfraAPIKeyLast4             *string    `json:"deepinfra_api_key_last4,omitempty"`
 	HasDeepInfraAPIKey               bool       `json:"has_deepinfra_api_key"`
 	FeatherlessAPIKeyLast4           *string    `json:"featherless_api_key_last4,omitempty"`
@@ -69,6 +69,8 @@ type UserSettings struct {
 	AzureSpeechRegion                *string    `json:"azure_speech_region,omitempty"`
 	OpenRouterAPIKeyLast4            *string    `json:"openrouter_api_key_last4,omitempty"`
 	HasOpenRouterAPIKey              bool       `json:"has_openrouter_api_key"`
+	OtariAPIKeyLast4                 *string    `json:"otari_api_key_last4,omitempty"`
+	HasOtariAPIKey                   bool       `json:"has_otari_api_key"`
 	AivisAPIKeyLast4                 *string    `json:"aivis_api_key_last4,omitempty"`
 	HasAivisAPIKey                   bool       `json:"has_aivis_api_key"`
 	FishAudioAPIKeyLast4             *string    `json:"fish_api_key_last4,omitempty"`

@@ -88,7 +88,7 @@ func TestResolveBriefingNavigatorModelsIncludesConfiguredFallback(t *testing.T) 
 	primary, fallback := "mimo-v2.6-flash", "deepinfra::zai-org/GLM-5.3-Flash"
 	settings := &model.UserSettings{
 		NavigatorModel: &primary, NavigatorFallbackModel: &fallback,
-		HasXiaomiMiMoTokenPlanAPIKey: true, HasDeepInfraAPIKey: true,
+		HasXiaomiMiMoAPIKey: true, HasDeepInfraAPIKey: true,
 	}
 	got := resolveBriefingNavigatorModels(settings)
 	if len(got) != 2 || got[0] != primary || got[1] != fallback {
@@ -99,7 +99,7 @@ func TestResolveBriefingNavigatorModelsIncludesConfiguredFallback(t *testing.T) 
 		t.Fatalf("duplicate models = %v", got)
 	}
 	settings.NavigatorFallbackModel = &fallback
-	settings.HasXiaomiMiMoTokenPlanAPIKey = false
+	settings.HasXiaomiMiMoAPIKey = false
 	if got := resolveBriefingNavigatorModels(settings); len(got) != 1 || got[0] != fallback {
 		t.Fatalf("models with missing primary key = %v", got)
 	}

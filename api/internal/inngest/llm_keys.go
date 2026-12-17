@@ -82,7 +82,7 @@ func llmKeysTuple(provider string, key, model *string) (*llmRuntime, error) {
 		rt.OpenAIKey = key
 	case "plamo":
 		rt.OpenAIKey = key
-	case "xiaomi_mimo_token_plan":
+	case "xiaomi_mimo":
 		rt.OpenAIKey = key
 	case "featherless":
 		rt.OpenAIKey = key
@@ -98,7 +98,7 @@ func llmKeysTuple(provider string, key, model *string) (*llmRuntime, error) {
 		rt.FireworksKey = key
 	case "openai":
 		rt.OpenAIKey = key
-	case "openrouter":
+	case "openrouter", "otari":
 		rt.OpenAIKey = key
 	case "poe":
 		rt.OpenAIKey = key

@@ -1,0 +1,13 @@
+ALTER TABLE eval_runs DROP CONSTRAINT IF EXISTS eval_runs_rolling_version_fk;
+DROP INDEX IF EXISTS eval_one_rolling_run_per_target;
+ALTER TABLE eval_runs DROP COLUMN IF EXISTS rolling_version_id;
+DROP TABLE IF EXISTS eval_rolling_versions;
+DROP INDEX IF EXISTS eval_one_active_golden_series;
+DROP INDEX IF EXISTS eval_one_open_golden_series;
+DROP TABLE IF EXISTS eval_golden_series;
+UPDATE eval_baselines SET retired_at=coalesce(retired_at,now()),activated_at=coalesce(activated_at,now()) WHERE status='pending_review';
+UPDATE eval_baselines SET activated_at=coalesce(activated_at,now()) WHERE activated_at IS NULL;
+DROP INDEX IF EXISTS eval_one_active_baseline;
+ALTER TABLE eval_baselines DROP COLUMN IF EXISTS status;
+ALTER TABLE eval_baselines ALTER COLUMN activated_at SET NOT NULL;
+CREATE UNIQUE INDEX eval_one_active_baseline ON eval_baselines(user_id, comparison_fingerprint) WHERE retired_at IS NULL;

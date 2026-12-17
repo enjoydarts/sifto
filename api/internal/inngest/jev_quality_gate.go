@@ -2,6 +2,9 @@ package inngest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -22,28 +25,37 @@ type jevPrecheckStepResult struct {
 }
 
 type jevPrecheckConfig struct {
-	Provider  string
-	Catalog   service.JevCatalog
-	Client    *service.JevClient
-	StepName  string
-	Kind      string
-	Purpose   string
-	Attempt   int
-	UserID    *string
-	SourceID  *string
-	ItemID    *string
-	TriggerID *string
-	Critical  []string
-	Evaluate  func(context.Context, string) (*service.JevEvaluation, error)
-	Timeout   time.Duration
+	Provider       string
+	Catalog        service.JevCatalog
+	Client         *service.JevClient
+	StepName       string
+	Kind           string
+	Purpose        string
+	Attempt        int
+	UserID         *string
+	SourceID       *string
+	ItemID         *string
+	TriggerID      *string
+	LogicalTrigger string
+	PairPlanned    *bool
+	Critical       []string
+	Title          string
+	Facts          []string
+	Candidate      string
+	Content        string
+	Evaluate       func(context.Context, string) (*service.JevEvaluation, error)
+	Timeout        time.Duration
 }
 
 func executeFactsQualityGate(ctx context.Context, deps processItemDeps, data processItemEventData, itemID string, userID *string, attempt int, title *string, content string, facts []string) string {
+	paired := deps.jev != nil && deps.d1 != nil
 	jevConfig := jevPrecheckConfig{
 		Provider: "jev", Catalog: deps.jevCatalog, Client: deps.jev,
 		StepName: jevStepName("check-facts", deps.jevCatalog.GatePolicy.Version, attempt), Kind: "facts", Purpose: "facts_check_precheck",
 		Attempt: attempt, UserID: userID, SourceID: &data.SourceID, ItemID: &itemID,
-		Critical: []string{"source_support", "contradiction_free"},
+		Critical:       []string{"source_support", "contradiction_free"},
+		LogicalTrigger: data.TriggerID, PairPlanned: &paired,
+		Title: ptrStringValue(title), Facts: facts, Content: content,
 		Evaluate: func(callCtx context.Context, key string) (*service.JevEvaluation, error) {
 			return deps.jev.EvaluateFacts(callCtx, key, ptrStringValue(title), content, facts)
 		},
@@ -60,11 +72,14 @@ func executeFactsQualityGate(ctx context.Context, deps processItemDeps, data pro
 }
 
 func executeFaithfulnessQualityGate(ctx context.Context, deps processItemDeps, data processItemEventData, itemID string, userID *string, attempt int, title *string, facts []string, summary string) string {
+	paired := deps.jev != nil && deps.d1 != nil
 	jevConfig := jevPrecheckConfig{
 		Provider: "jev", Catalog: deps.jevCatalog, Client: deps.jev,
 		StepName: jevStepName("check-summary-faithfulness", deps.jevCatalog.GatePolicy.Version, attempt), Kind: "faithfulness", Purpose: "faithfulness_check_precheck",
 		Attempt: attempt, UserID: userID, SourceID: &data.SourceID, ItemID: &itemID,
 		Critical: []string{"facts_support", "contradiction_free"},
+		Title:    ptrStringValue(title), Facts: facts, Candidate: summary,
+		LogicalTrigger: data.TriggerID, PairPlanned: &paired,
 		Evaluate: func(callCtx context.Context, key string) (*service.JevEvaluation, error) {
 			return deps.jev.EvaluateFaithfulness(callCtx, key, ptrStringValue(title), facts, summary)
 		},
@@ -190,9 +205,20 @@ func persistJevPrecheck(ctx context.Context, deps processItemDeps, config jevPre
 		ItemID: ptrStringValue(config.ItemID), Kind: config.Kind, AttemptIndex: config.Attempt, Provider: config.Provider,
 		RequestedModel: config.Catalog.DefaultModel, Model: config.Catalog.DefaultModel,
 		Dimensions: map[string]service.JevDimension{}, Signals: map[string]service.JevSignal{}, SignalThresholds: policy.SignalThresholds,
-		QualityThreshold: policy.AggregateThreshold, ConfidenceThreshold: policy.MinimumConfidence,
+		DimensionThresholds: jevDimensionThresholds(config, result.Evaluation),
+		QualityThreshold:    policy.AggregateThreshold, ConfidenceThreshold: policy.MinimumConfidence,
 		GatePolicyVersion: policy.Version, Decision: string(result.Gate.Decision),
 		CurrentTriggerID: config.TriggerID,
+		LogicalTriggerID: config.LogicalTrigger, MaterialHash: productionMaterialHash(config), PairPlanned: config.PairPlanned,
+	}
+	if manifest, ok := productionQualityManifest(config, result.Evaluation); ok {
+		input.PromptHash = manifest.PromptHash
+		input.RubricHash = manifest.RubricHash
+		input.FormatHash = manifest.FormatHash
+		input.DecisionRulesHash = manifest.DecisionRulesHash
+		input.ExecutionConfigHash = manifest.ExecutionConfigHash
+		input.RequestHash = manifest.RequestHash
+		input.ComparisonFingerprint = manifest.ComparisonFingerprint
 	}
 	if result.EscalationReason != "" {
 		input.EscalationReason = &result.EscalationReason
@@ -215,4 +241,78 @@ func persistJevPrecheck(ctx context.Context, deps processItemDeps, config jevPre
 		bumpProcessItemDetailCacheVersion(ctx, deps.cache, input.ItemID)
 	}
 	return nil
+}
+
+// Hash only the common case material. Provider-specific prompts, thresholds and
+// request metadata are recorded separately, and historical rows stay unknown.
+func productionMaterialHash(config jevPrecheckConfig) string {
+	if config.LogicalTrigger == "" {
+		return ""
+	}
+	var state map[string]any
+	switch config.Kind {
+	case "facts":
+		state = map[string]any{"title": config.Title, "source_content": config.Content, "extracted_facts": config.Facts}
+	case "faithfulness":
+		state = map[string]any{"title": config.Title, "facts": config.Facts, "summary": config.Candidate}
+	default:
+		return ""
+	}
+	body, err := json.Marshal(state)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(body)
+	return hex.EncodeToString(digest[:])
+}
+
+func jevDimensionThresholds(config jevPrecheckConfig, evaluation *service.JevEvaluation) map[string]float64 {
+	thresholds := make(map[string]float64)
+	if evaluation == nil {
+		return thresholds
+	}
+	for _, name := range config.Critical {
+		thresholds[name] = config.Catalog.GatePolicy.CriticalDimensionScore
+	}
+	for name := range evaluation.Dimensions {
+		if _, critical := thresholds[name]; !critical {
+			thresholds[name] = config.Catalog.GatePolicy.MinimumDimensionScore
+		}
+	}
+	return thresholds
+}
+
+func productionQualityManifest(config jevPrecheckConfig, evaluation *service.JevEvaluation) (service.EvalLabManifest, bool) {
+	if evaluation == nil {
+		return service.EvalLabManifest{}, false
+	}
+	var manifest service.EvalLabManifest
+	switch config.Kind {
+	case "facts":
+		facts, err := service.ProductionFactsManifest(config.Catalog, config.Provider, evaluation.RequestedModel, config.Title, config.Content, config.Facts)
+		if err != nil {
+			return service.EvalLabManifest{}, false
+		}
+		manifest = facts
+	case "faithfulness":
+		planned, err := service.PlanEvalLabFaithfulness(config.Catalog, service.EvalLabTarget{Provider: config.Provider, RequestedModel: evaluation.RequestedModel}, []service.EvalLabFaithfulnessCase{{CaseKey: "production-evaluation", Title: config.Title, Facts: config.Facts, Summary: config.Candidate}})
+		if err != nil || len(planned.Cases) == 0 {
+			return service.EvalLabManifest{}, false
+		}
+		manifest = planned.Cases[0]
+	default:
+		return service.EvalLabManifest{}, false
+	}
+	parts := struct{ Provider, RequestedModel, ReturnedModel, PromptHash, RubricHash, FormatHash, DecisionRulesHash, ExecutionConfigHash string }{
+		Provider: manifest.Provider, RequestedModel: manifest.RequestedModel, ReturnedModel: evaluation.Model,
+		PromptHash: manifest.PromptHash, RubricHash: manifest.RubricHash, FormatHash: manifest.FormatHash,
+		DecisionRulesHash: manifest.DecisionRulesHash, ExecutionConfigHash: manifest.ExecutionConfigHash,
+	}
+	encoded, err := json.Marshal(parts)
+	if err != nil {
+		return service.EvalLabManifest{}, false
+	}
+	digest := sha256.Sum256(encoded)
+	manifest.ComparisonFingerprint = hex.EncodeToString(digest[:])
+	return manifest, true
 }

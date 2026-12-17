@@ -15,7 +15,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { providerLabel } from "@/lib/model-display";
+import { formatModelDisplayName, providerLabel } from "@/lib/model-display";
 import {
   CurrentMonthByProviderTable,
   CurrentMonthByPurposeTable,
@@ -541,7 +541,7 @@ export default function LLMUsagePage() {
                     labelFormatter={(_, payload) => {
                       const row = payload?.[0]?.payload as { label?: string; pricingSource?: string } | undefined;
                       if (!row) return "";
-                      return `${row.label} (${row.pricingSource ?? ""})`;
+                      return `${row.label} (${row.pricingSource ? t(`llm.pricingSource.${row.pricingSource}`, row.pricingSource) : ""})`;
                     }}
                     contentStyle={{ borderRadius: 10, borderColor: "#e4e4e7" }}
                   />
@@ -571,10 +571,10 @@ export default function LLMUsagePage() {
                   {mergedModelRows.map((r) => (
                     <tr key={`${r.provider}:${r.model}:${r.pricing_source}`} className="border-b border-zinc-100 last:border-0">
                       <td className="px-3 py-2">{providerLabel(r.provider)}</td>
-                      <td className="px-3 py-2 text-xs whitespace-nowrap">{r.model}</td>
+                      <td className="px-3 py-2 text-xs whitespace-nowrap">{formatModelDisplayName(r.model)}</td>
                       <td className="px-3 py-2 text-xs">
                         <div className="relative inline-flex items-center gap-1">
-                          <span>{r.pricing_source}</span>
+                          <span>{t(`llm.pricingSource.${r.pricing_source}`, r.pricing_source)}</span>
                           {"pricing_sources" in r &&
                             Array.isArray(r.pricing_sources) &&
                             r.pricing_sources.length > 1 && (
@@ -589,7 +589,7 @@ export default function LLMUsagePage() {
                                 <span className="pointer-events-none absolute left-1/2 top-full z-20 mt-1 hidden w-72 -translate-x-1/2 rounded-md border border-zinc-200 bg-white p-2 text-[11px] text-zinc-700 shadow-lg group-hover:block">
                                   <span className="mb-1 block font-medium text-zinc-900">Pricing sources</span>
                                   <span className="block whitespace-pre-line">
-                                    {r.pricing_sources.join("\n")}
+                                    {r.pricing_sources.map((source) => t(`llm.pricingSource.${source}`, source)).join("\n")}
                                   </span>
                                 </span>
                               </span>

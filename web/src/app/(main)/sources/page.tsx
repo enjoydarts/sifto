@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import { Source, SourceHealth, SourceItemStats } from "@/lib/api";
+import { formatModelDisplayName, providerLabel } from "@/lib/model-display";
 import { AINavigatorAvatar } from "@/components/briefing/ai-navigator-avatar";
 import Pagination from "@/components/pagination";
 import { PageTransition } from "@/components/page-transition";
@@ -435,7 +436,7 @@ export default function SourcesPage() {
                   {suggestionsLLM ? (
                     <div className="mt-3 space-y-1 text-xs text-[var(--color-editorial-ink-soft)]">
                       <p>
-                        {suggestionLLMLabel}: {suggestionsLLM.provider ?? t("common.unknown")} / {suggestionsLLM.model ?? t("common.unknown")}
+                        {suggestionLLMLabel}: {suggestionsLLM.provider ? providerLabel(suggestionsLLM.provider) : t("common.unknown")} / {suggestionsLLM.model ? formatModelDisplayName(suggestionsLLM.model) : t("common.unknown")}
                       </p>
                       {suggestionsLLM.warning ? <p>{t("sources.suggest.warningPrefix")}: {suggestionsLLM.warning}</p> : null}
                       {suggestionsLLM.error ? <p className="text-red-600">{t("sources.suggest.errorPrefix")}: {suggestionsLLM.error}</p> : null}

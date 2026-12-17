@@ -8,6 +8,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/enjoydarts/sifto/api/internal/repository"
 	"github.com/enjoydarts/sifto/api/internal/service"
@@ -80,6 +81,7 @@ func recordLLMUsage(ctx context.Context, repo *repository.LLMUsageLogRepo, purpo
 		CacheCreationInputTokens: usage.CacheCreationInputTokens,
 		CacheReadInputTokens:     usage.CacheReadInputTokens,
 		EstimatedCostUSD:         usage.EstimatedCostUSD,
+		RequestCount:             max(usage.Calls, 0),
 	}); err != nil {
 		log.Printf("record llm usage purpose=%s: %v", purpose, err)
 		return
@@ -99,12 +101,37 @@ func llmUsageStoredModel(usage *service.LLMUsage) string {
 	return strings.TrimSpace(usage.Model)
 }
 
-func recordLLMExecutionSuccess(ctx context.Context, repo *repository.LLMExecutionEventRepo, purpose string, usage *service.LLMUsage, attemptIndex int, userID, sourceID, itemID, digestID *string, prompt *service.PromptResolution) {
+type llmExecutionObservation struct {
+	WorkerElapsedMS *int
+	UsedFallback    *bool
+}
+
+func workerRoundTripMS(started time.Time) *int {
+	elapsed := int(time.Since(started).Milliseconds())
+	return &elapsed
+}
+
+func workerExecutionObservation(elapsed *int, usedFallback bool, usage *service.LLMUsage) llmExecutionObservation {
+	if elapsed == nil || usage == nil {
+		return llmExecutionObservation{}
+	}
+	observation := llmExecutionObservation{UsedFallback: &usedFallback}
+	if usage.Calls <= 1 && len(usage.ExecutionFailures) == 0 {
+		observation.WorkerElapsedMS = elapsed
+	}
+	return observation
+}
+
+func recordLLMExecutionSuccess(ctx context.Context, repo *repository.LLMExecutionEventRepo, purpose string, usage *service.LLMUsage, attemptIndex int, userID, sourceID, itemID, digestID *string, prompt *service.PromptResolution, observations ...llmExecutionObservation) {
 	if repo == nil || usage == nil {
 		return
 	}
 	if usage.Provider == "" || usage.Model == "" {
 		return
+	}
+	var observation llmExecutionObservation
+	if len(observations) > 0 {
+		observation = observations[0]
 	}
 	var idempotencyKey *string
 	var triggerID *string
@@ -151,6 +178,8 @@ func recordLLMExecutionSuccess(ctx context.Context, repo *repository.LLMExecutio
 		Purpose:             purpose,
 		Status:              "success",
 		AttemptIndex:        attemptIndex,
+		WorkerElapsedMS:     observation.WorkerElapsedMS,
+		UsedFallback:        observation.UsedFallback,
 	}); err != nil {
 		log.Printf("record llm execution success purpose=%s: %v", purpose, err)
 		return
@@ -291,12 +320,16 @@ func toIntVal(v *int) string {
 func classifyLLMExecutionError(err error) (string, bool) {
 	s := strings.ToLower(strings.TrimSpace(err.Error()))
 	switch {
+	case strings.Contains(s, "status=429"), strings.Contains(s, "status 429"), strings.Contains(s, "rate limit exceeded"):
+		return "rate_limit", false
 	case strings.Contains(s, "response_snippet=(empty)"),
 		strings.Contains(s, "returned nil response"),
 		strings.Contains(s, "empty summary"),
 		strings.Contains(s, "empty facts"),
 		strings.Contains(s, "empty response"):
 		return "empty_response", true
+	case strings.Contains(s, "schema validation failed"), strings.Contains(s, "schema validation error"):
+		return "schema_error", false
 	case strings.Contains(s, "short_comment missing"),
 		strings.Contains(s, "parse failed"),
 		strings.Contains(s, "json"):

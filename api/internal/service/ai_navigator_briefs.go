@@ -271,11 +271,12 @@ func (s *AINavigatorBriefService) RunQueuedBrief(ctx context.Context, userID, br
 	deepinfraKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetDeepInfraAPIKeyEncrypted, s.cipher, userID, "")
 	cerebrasKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetCerebrasAPIKeyEncrypted, s.cipher, userID, "")
 	openAIKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetOpenAIAPIKeyEncrypted, s.cipher, userID, "")
+	otariKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetOtariAPIKeyEncrypted, s.cipher, userID, "")
 	modelNames := resolveAINavigatorBriefRunModels(brief.Model, settings)
 	if len(modelNames) == 0 {
 		return nil, fmt.Errorf("ai navigator brief model not configured")
 	}
-	xiaomiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetXiaomiMiMoTokenPlanAPIKeyEncrypted, s.cipher, userID, "")
+	xiaomiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetXiaomiMiMoAPIKeyEncrypted, s.cipher, userID, "")
 	workerCandidates := make([]BriefingNavigatorCandidate, 0, len(candidates))
 	candidateByID := make(map[string]model.BriefingNavigatorCandidate, len(candidates))
 	for _, candidate := range candidates {
@@ -298,7 +299,7 @@ func (s *AINavigatorBriefService) RunQueuedBrief(ctx context.Context, userID, br
 	}
 	workerCtx := WithWorkerTraceMetadata(ctx, "ai_navigator_brief", &userID, nil, nil, nil)
 	resp, usedModel, err := composeAINavigatorBriefWithFallback(workerCtx, userID, modelNames, func(modelName *string) (*AINavigatorBriefResponse, error) {
-		effectiveOpenAIKey := selectOpenAICompatibleKey(modelName, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, openAIKey)
+		effectiveOpenAIKey := selectOpenAICompatibleKey(modelName, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, otariKey, openAIKey)
 		return s.worker.ComposeAINavigatorBriefWithModel(
 			workerCtx,
 			brief.Persona,
@@ -449,7 +450,8 @@ func (s *AINavigatorBriefService) GenerateBriefForSlot(ctx context.Context, user
 	deepinfraKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetDeepInfraAPIKeyEncrypted, s.cipher, userID, "")
 	cerebrasKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetCerebrasAPIKeyEncrypted, s.cipher, userID, "")
 	openAIKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetOpenAIAPIKeyEncrypted, s.cipher, userID, "")
-	xiaomiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetXiaomiMiMoTokenPlanAPIKeyEncrypted, s.cipher, userID, "")
+	otariKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetOtariAPIKeyEncrypted, s.cipher, userID, "")
+	xiaomiKey, _ := loadAndDecryptAudioBriefingUserSecret(ctx, s.settings.GetXiaomiMiMoAPIKeyEncrypted, s.cipher, userID, "")
 	workerCandidates := make([]BriefingNavigatorCandidate, 0, len(candidates))
 	candidateByID := make(map[string]model.BriefingNavigatorCandidate, len(candidates))
 	for _, candidate := range candidates {
@@ -472,7 +474,7 @@ func (s *AINavigatorBriefService) GenerateBriefForSlot(ctx context.Context, user
 	}
 	workerCtx := WithWorkerTraceMetadata(ctx, "ai_navigator_brief", &userID, nil, nil, nil)
 	resp, usedModel, err := composeAINavigatorBriefWithFallback(workerCtx, userID, modelNames, func(attemptModel *string) (*AINavigatorBriefResponse, error) {
-		effectiveOpenAIKey := selectOpenAICompatibleKey(attemptModel, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, openAIKey)
+		effectiveOpenAIKey := selectOpenAICompatibleKey(attemptModel, togetherKey, moonshotKey, openRouterKey, poeKey, siliconFlowKey, minimaxKey, xiaomiKey, featherlessKey, deepinfraKey, cerebrasKey, otariKey, openAIKey)
 		return s.worker.ComposeAINavigatorBriefWithModel(
 			workerCtx,
 			persona,
@@ -598,6 +600,7 @@ func recordAINavigatorBriefLLMUsage(ctx context.Context, repo *repository.LLMUsa
 		CacheCreationInputTokens: usage.CacheCreationInputTokens,
 		CacheReadInputTokens:     usage.CacheReadInputTokens,
 		EstimatedCostUSD:         usage.EstimatedCostUSD,
+		RequestCount:             max(usage.Calls, 0),
 	}); err == nil {
 		_ = BumpUserLLMUsageCacheVersion(ctx, cache, *userID)
 	} else {
@@ -617,6 +620,11 @@ func formatAINavigatorBriefModelLabel(configuredModel string, usage *LLMUsage) s
 		provider := strings.TrimSpace(usage.Provider)
 		resolved := strings.TrimSpace(usage.ResolvedModel)
 		model := strings.TrimSpace(usage.Model)
+		if provider == "otari" {
+			provider = audioBriefingProviderLabel(provider)
+			resolved = strings.TrimPrefix(resolved, "otari::")
+			model = strings.TrimPrefix(model, "otari::")
+		}
 		switch {
 		case provider != "" && resolved != "":
 			return provider + " / " + resolved
@@ -633,12 +641,18 @@ func formatAINavigatorBriefModelLabel(configuredModel string, usage *LLMUsage) s
 	if configuredModel == "" {
 		return ""
 	}
+	if label, model, found := strings.Cut(configuredModel, " / "); found && (strings.EqualFold(label, "otari") || strings.EqualFold(label, "Otari.ai")) {
+		return audioBriefingProviderLabel("otari") + " / " + strings.TrimPrefix(model, "otari::")
+	}
 	provider := strings.TrimSpace(LLMProviderForModel(&configuredModel))
 	if provider == "" {
 		return configuredModel
 	}
 	if parts := strings.SplitN(configuredModel, "::", 2); len(parts) == 2 && strings.TrimSpace(parts[1]) != "" {
 		configuredModel = strings.TrimSpace(parts[1])
+	}
+	if provider == "otari" {
+		provider = audioBriefingProviderLabel(provider)
 	}
 	return provider + " / " + configuredModel
 }
@@ -663,6 +677,8 @@ func resolveAINavigatorBriefExecutionModel(savedModel string) string {
 	switch provider {
 	case "openrouter":
 		return OpenRouterAliasModelID(modelID)
+	case "otari", "otari.ai":
+		return OtariAliasModelID(modelID)
 	case "poe":
 		return PoeAliasModelID(modelID)
 	case "siliconflow":
@@ -940,8 +956,8 @@ func hasAINavigatorBriefProviderKey(settings *model.UserSettings, provider strin
 		return settings.HasMoonshotAPIKey
 	case "minimax":
 		return settings.HasMiniMaxAPIKey
-	case "xiaomi_mimo_token_plan":
-		return settings.HasXiaomiMiMoTokenPlanAPIKey
+	case "xiaomi_mimo":
+		return settings.HasXiaomiMiMoAPIKey
 	case "xai":
 		return settings.HasXAIAPIKey
 	case "zai":
@@ -952,6 +968,8 @@ func hasAINavigatorBriefProviderKey(settings *model.UserSettings, provider strin
 		return settings.HasOpenAIAPIKey
 	case "openrouter":
 		return settings.HasOpenRouterAPIKey
+	case "otari":
+		return settings.HasOtariAPIKey
 	case "poe":
 		return settings.HasPoeAPIKey
 	case "siliconflow":

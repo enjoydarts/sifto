@@ -1,0 +1,107 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api, EvalArticleTaskCostBaseline, EvalGoldenSeries, EvalLabAnalyticsRow } from "@/lib/api";
+import { evalLabFieldLabel, evalLabValueLabel } from "./analytics-labels";
+
+function jstYesterday() { return new Date(Date.now() + 9 * 3600000 - 86400000).toISOString().slice(0, 10); }
+
+export function EvalLabLifecyclePanels({ datasetId, start, end, onVersionCreated, t }: { datasetId: string; start: string; end: string; onVersionCreated: (versionId: string) => void; t: (key: string) => string }) {
+  const [series, setSeries] = useState<EvalGoldenSeries[]>([]);
+  const [rolling, setRolling] = useState<EvalLabAnalyticsRow[]>([]);
+  const [costBaselines, setCostBaselines] = useState<EvalArticleTaskCostBaseline[]>([]);
+  const [costPurpose, setCostPurpose] = useState("facts");
+  const [asOf, setAsOf] = useState("");
+  const [seed, setSeed] = useState("initial-review");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const refresh = async () => {
+    const [seriesRows, rollingRows, baselineRows] = await Promise.all([api.getEvalGoldenSeries(), datasetId ? api.getEvalRollingVersions(datasetId) : Promise.resolve([]), api.getEvalArticleTaskCostBaselines()]);
+    setSeries(seriesRows); setRolling(rollingRows); setCostBaselines(baselineRows);
+  };
+  useEffect(() => { let live = true; Promise.all([api.getEvalGoldenSeries(), datasetId ? api.getEvalRollingVersions(datasetId) : Promise.resolve([]), api.getEvalArticleTaskCostBaselines()]).then(([rows, versions, baselines]) => { if (live) { setSeries(rows); setRolling(versions); setCostBaselines(baselines); } }).catch((cause) => { if (live) setError(String(cause)); }); return () => { live = false; }; }, [datasetId]);
+  useEffect(() => { const timer = window.setTimeout(() => setAsOf(jstYesterday()), 0); return () => window.clearTimeout(timer); }, []);
+  const perform = async (run: () => Promise<unknown>) => { setBusy(true); setError(""); try { await run(); await refresh(); } catch (cause) { setError(String(cause)); } finally { setBusy(false); } };
+  const review = (row: EvalGoldenSeries, action: "approve" | "restore") => {
+    const reason = window.prompt(action === "approve" ? t("evalLab.goldenApproveReason") : t("evalLab.goldenRestoreReason"));
+    if (!reason?.trim()) return;
+    void perform(() => action === "approve" ? api.transitionEvalGoldenSeries(row.id, reason.trim()) : api.restoreEvalGoldenSeries(row.id, reason.trim()));
+  };
+  const endDateMs = Date.parse(`${end}T00:00:00Z`);
+  const costBaselinePeriod = Number.isFinite(endDateMs) ? {
+    start: new Date(endDateMs - 7 * 86400000).toISOString().slice(0, 10),
+    end: new Date(endDateMs - 86400000).toISOString().slice(0, 10),
+  } : null;
+  const createCostBaseline = () => {
+    if (!costBaselinePeriod) return;
+    void perform(() => api.createEvalArticleTaskCostBaseline(costPurpose, costBaselinePeriod.start, costBaselinePeriod.end, new Date().toISOString()));
+  };
+  const reviewCostBaseline = (row: EvalArticleTaskCostBaseline, action: "approve" | "reject") => {
+    const reason = window.prompt(t("evalLab.costBaselineReviewReason"));
+    if (!reason?.trim()) return;
+    void perform(() => action === "approve" ? api.approveEvalArticleTaskCostBaseline(row.id, reason.trim()) : api.rejectEvalArticleTaskCostBaseline(row.id, reason.trim()));
+  };
+  return <div className="mt-4 space-y-4">
+    {error && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-100">{error}</p>}
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5">
+      <h3 className="mb-4 text-base font-semibold">{t("evalLab.goldenSeries")}</h3>
+      {!series.length ? <p className="text-sm text-slate-500">{t("evalLab.noAnalyticsData")}</p> : <ul className="space-y-2">{series.map((row) => <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700"><div><strong>{evalLabValueLabel(row.status, t)}</strong><div className="font-mono text-xs text-slate-500" title={row.comparison_fingerprint}>{row.comparison_fingerprint.slice(0, 12)}… · {t("evalLab.eligibleDays")}: {row.eligible_days ?? 0}</div>{row.reason && <div className="mt-1 text-xs">{evalLabValueLabel(row.reason, t)}</div>}</div><div className="flex gap-2">{row.status === "pending_review" && <button disabled={busy} className="button-primary" onClick={() => review(row, "approve")}>{t("evalLab.approveGoldenSeries")}</button>}{(row.status === "retired" || row.status === "degraded") && row.baseline_id && <button disabled={busy} className="button-secondary" onClick={() => review(row, "restore")}>{t("evalLab.restoreGoldenSeries")}</button>}</div></li>)}</ul>}
+    </section>
+    <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5">
+      <h3 className="mb-1 text-base font-semibold">{t("evalLab.articleTaskCostBaselines")}</h3>
+      <p className="mb-4 text-sm text-slate-500">{t("evalLab.costBaselineHelp")}</p>
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <label className="block min-w-0 flex-[1_1_15rem] text-sm sm:max-w-xs">
+          {t("evalLab.taskPurpose")}
+          <select className="field block" value={costPurpose} onChange={(event) => setCostPurpose(event.target.value)}>
+            {["facts", "facts_localization", "facts_check", "facts_check_precheck", "faithfulness_check", "faithfulness_check_precheck", "summary"].map((purpose) => (
+              <option value={purpose} key={purpose}>{evalLabValueLabel(purpose, t)}</option>
+            ))}
+          </select>
+        </label>
+        <dl className="min-w-0 text-sm">
+          <dt className="text-slate-500">{t("evalLab.baselinePeriod")}</dt>
+          <dd className="mt-1 tabular-nums">{costBaselinePeriod ? `${costBaselinePeriod.start} – ${costBaselinePeriod.end}` : "—"}</dd>
+        </dl>
+        <button type="button" className="button-primary" disabled={busy || !start || !costBaselinePeriod} onClick={createCostBaseline}>
+          {t("evalLab.createCostBaseline")}
+        </button>
+      </div>
+      {!costBaselines.length ? <p className="text-sm text-slate-500">{t("evalLab.noAnalyticsData")}</p> : (
+        <ul className="space-y-2">
+          {costBaselines.map((row) => (
+            <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="font-medium">{evalLabValueLabel(row.purpose, t)}</strong>
+                  <span className="chip">{evalLabValueLabel(row.status, t)}</span>
+                </div>
+                <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-xs">
+                  <div>
+                    <dt className="text-slate-500">{t("evalLab.baselinePeriod")}</dt>
+                    <dd className="tabular-nums">{row.period_start} – {row.period_end}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">{t("evalLab.field.cost_per_article_usd")}</dt>
+                    <dd className="tabular-nums">${row.baseline_cost_per_article_usd.toFixed(4)}</dd>
+                  </div>
+                </dl>
+              </div>
+              {row.status === "pending_review" && (
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="button-primary" disabled={busy} onClick={() => reviewCostBaseline(row, "approve")}>{t("evalLab.approveCostBaseline")}</button>
+                  <button type="button" className="button-secondary" disabled={busy} onClick={() => reviewCostBaseline(row, "reject")}>{t("evalLab.rejectCostBaseline")}</button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5">
+      <h3 className="mb-1 text-base font-semibold">{t("evalLab.rollingSampling")}</h3><p className="mb-3 text-sm text-slate-500">{t("evalLab.rollingSamplingHelp")}</p>
+      <div className="mb-4 flex flex-wrap items-end gap-3"><label className="text-sm">{t("evalLab.asOfDate")}<input type="date" className="field mt-1 block" value={asOf} onChange={(event) => setAsOf(event.target.value)} /></label><label className="text-sm">{t("evalLab.samplingSeed")}<input className="field mt-1 block" value={seed} onChange={(event) => setSeed(event.target.value)} /></label><button className="button-primary" disabled={busy || !datasetId || !seed.trim()} onClick={() => void perform(async () => { const result = await api.createEvalRollingVersion(datasetId, asOf, seed.trim()); if (typeof result.id === "string") onVersionCreated(result.id); })}>{t("evalLab.createRollingDraft")}</button></div>
+      {rolling.length ? <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead><tr>{["dataset_version_id", "period_start", "period_end", "population_count", "target_count", "seed"].map((key) => <th className="border-b px-3 py-2 font-medium text-slate-500" key={key}>{evalLabFieldLabel(key, t)}</th>)}</tr></thead><tbody>{rolling.map((row, index) => <tr className="border-b last:border-0" key={String(row.dataset_version_id ?? index)}>{["dataset_version_id", "period_start", "period_end", "population_count", "target_count", "seed"].map((key) => <td className="px-3 py-2" key={key}>{row[key] == null ? "—" : key === "seed" ? String(row[key]) : evalLabValueLabel(String(row[key]), t)}</td>)}</tr>)}</tbody></table></div> : <p className="text-sm text-slate-500">{t("evalLab.noRollingVersions")}</p>}
+    </section>
+  </div>;
+}

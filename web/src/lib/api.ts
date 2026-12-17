@@ -65,6 +65,7 @@ import type {
   OpenAITTSVoicesResponse,
   OpenRouterModelsResponse,
   OpenRouterSyncStatusResponse,
+  OtariModelsResponse,
   PlaybackMode,
   PlaybackSession,
   PlaybackSessionStatus,
@@ -118,6 +119,22 @@ import type {
   BulkRetryItemsResult,
   FavoritesMarkdownExportParams,
   ItemLaterResult,
+  EvalAlert,
+  EvalLabAnalyticsRow,
+  EvalGoldenSeries,
+  EvalArticleTaskCostBaseline,
+  EvalLabAlertChannelSettings,
+  EvalLabAlertDelivery,
+  EvalDataset,
+  EvalItem,
+  EvalLeadingSettings,
+  EvalOverview,
+  EvalRun,
+  EvalRunResult,
+  EvalSchedule,
+  EvalSignal,
+  EvalTarget,
+  EvalVersion,
 } from "@/types/api";
 
 async function clientFetch<T>(path: string, options?: RequestInit, opts?: { apiPrefix?: boolean; forceFresh?: boolean }): Promise<T> {
@@ -308,6 +325,44 @@ async function resolveClerkIdentityIfNeeded(): Promise<void> {
   window.__siftoClerkIdentityPromise = promise;
   await promise;
 }
+
+type EvalReviewWorkloadDay = {
+  local_date: string;
+  evaluation_type: string;
+  summarized_articles: number;
+  detailed_review_logs: number;
+  logs_per_100_articles: number | null;
+  cost_usd: number | null;
+  baseline_id: string | null;
+  baseline_logs_per_100_articles: number | null;
+  delta_logs_per_100_articles: number | null;
+  minimum_daily_articles: number;
+  comparison_status: string;
+};
+
+type EvalProductionBaseline = {
+  id: string;
+  evaluation_type: string;
+  provider: string;
+  model_id: string;
+  comparison_fingerprint: string;
+  metric_key: string;
+  config_unknown: boolean;
+  period_start: string;
+  period_end: string;
+  day_count: number;
+  status: string;
+  criterion_metrics?: Record<string, unknown>;
+  logs_per_100_articles?: number;
+};
+
+const evalLabDateQuery = (start?: string, end?: string) => {
+  const query = new URLSearchParams();
+  if (start) query.set("start_date", start);
+  if (end) query.set("end_date", end);
+  const value = query.toString();
+  return value ? `?${value}` : "";
+};
 
 export const api = {
   // Sources
@@ -923,6 +978,9 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getLLMCatalog: () => apiFetch<LLMCatalog>("/settings/llm-catalog"),
+  getOtariModels: () => apiFetch<OtariModelsResponse>("/otari/models"),
+  syncOtariModels: () =>
+    apiFetch<OtariModelsResponse>("/otari/models/sync", { method: "POST" }),
   getUIFontCatalog: () => apiFetch<UIFontCatalogResponse>("/settings/ui-font-catalog"),
   updateSettings: (body: {
     monthly_budget_usd: number | null;
@@ -1124,16 +1182,6 @@ export const api = {
       "/settings/minimax-key",
       { method: "DELETE" }
     ),
-  setXiaomiMiMoTokenPlanApiKey: (apiKey: string) =>
-    apiFetch<{ user_id: string; has_xiaomi_mimo_token_plan_api_key: boolean; xiaomi_mimo_token_plan_api_key_last4: string | null }>(
-      "/settings/xiaomi-mimo-token-plan-key",
-      { method: "POST", body: JSON.stringify({ api_key: apiKey }) }
-    ),
-  deleteXiaomiMiMoTokenPlanApiKey: () =>
-    apiFetch<{ user_id: string; has_xiaomi_mimo_token_plan_api_key: boolean; xiaomi_mimo_token_plan_api_key_last4: string | null }>(
-      "/settings/xiaomi-mimo-token-plan-key",
-      { method: "DELETE" }
-    ),
   setMoonshotApiKey: (apiKey: string) =>
     apiFetch<{ user_id: string; has_moonshot_api_key: boolean; moonshot_api_key_last4: string | null }>(
       "/settings/moonshot-key",
@@ -1301,6 +1349,71 @@ export const api = {
     apiFetch<AivisUserDictionariesResponse>("/settings/aivis-user-dictionaries"),
   getPromptAdminCapabilities: () =>
     apiFetch<PromptAdminCapabilities>("/settings/prompt-admin/capabilities"),
+  getEvalLabCapabilities: () => apiFetch<{ can_manage_eval_lab: boolean }>("/admin/eval-lab/capabilities"),
+  getEvalLabOverview: () => apiFetch<EvalOverview>("/admin/eval-lab/overview"),
+  getEvalDatasets: () => apiFetch<EvalDataset[]>("/admin/eval-lab/datasets"),
+  createEvalDataset: (body: Pick<EvalDataset, "name" | "description" | "evaluation_type">) => apiFetch<EvalDataset>("/admin/eval-lab/datasets", { method: "POST", body: JSON.stringify(body) }),
+  getEvalVersions: (datasetId: string) => apiFetch<EvalVersion[]>(`/admin/eval-lab/datasets/${datasetId}/versions`),
+  createEvalVersion: (datasetId: string, copyFromVersionId?: string) => apiFetch<EvalVersion>(`/admin/eval-lab/datasets/${datasetId}/versions`, { method: "POST", body: JSON.stringify({ copy_from_version_id: copyFromVersionId }) }),
+  getEvalItems: (versionId: string) => apiFetch<EvalItem[]>(`/admin/eval-lab/versions/${versionId}/items`),
+  createEvalItem: (versionId: string, body: Partial<EvalItem>) => apiFetch<EvalItem>(`/admin/eval-lab/versions/${versionId}/items`, { method: "POST", body: JSON.stringify(body) }),
+  updateEvalItem: (versionId: string, itemId: string, body: Partial<EvalItem>) => apiFetch<EvalItem>(`/admin/eval-lab/versions/${versionId}/items/${itemId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  approveEvalItem: (itemId: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/items/${itemId}/approve`, { method: "POST", body: "{}" }),
+  publishEvalVersion: (versionId: string) => apiFetch<EvalVersion>(`/admin/eval-lab/versions/${versionId}/publish`, { method: "POST", body: "{}" }),
+  importEvalItems: (versionId: string, items: Partial<EvalItem>[], preview = false) => apiFetch<{ imported_count: number; items: EvalItem[] }>(`/admin/eval-lab/versions/${versionId}/import`, { method: "POST", body: JSON.stringify({ items, preview }) }),
+  archiveEvalVersion: (versionId: string) => apiFetch<EvalVersion>(`/admin/eval-lab/versions/${versionId}/archive`, { method: "POST", body: "{}" }),
+  exportEvalItems: (versionId: string) => apiFetch<{ items: EvalItem[] }>(`/admin/eval-lab/versions/${versionId}/export`),
+  getEvalBaselines: () => apiFetch<{ id: string; comparison_fingerprint: string; source_run_count: number; status: string; reason: string }[]>("/admin/eval-lab/baselines"),
+  activateEvalBaseline: (body: { comparison_fingerprint: string; reason: string }) => apiFetch<Record<string, unknown>>("/admin/eval-lab/baselines", { method: "POST", body: JSON.stringify(body) }),
+  getEvalUpgradeReviews: () => apiFetch<{ id: string; baseline_run_id: string; candidate_run_id: string; review_status: string; reason?: string }[]>("/admin/eval-lab/upgrade-reviews"),
+  saveEvalUpgradeReview: (body: { baseline_run_id: string; candidate_run_id: string; status: string; reason: string }) => apiFetch<Record<string, unknown>>("/admin/eval-lab/upgrade-reviews", { method: "POST", body: JSON.stringify(body) }),
+  cancelEvalRun: (id: string) => apiFetch<EvalRun>(`/admin/eval-lab/runs/${id}/cancel`, { method: "POST", body: "{}" }),
+  confirmEvalRun: (id: string, requestId: string, estimateOnly: boolean) => apiFetch<{ runs?: EvalRun[]; estimated_cost_usd: number; planned_count?: number; within_limits?: boolean }>(`/admin/eval-lab/runs/${id}/confirm`, { method: "POST", body: JSON.stringify({ request_id: requestId, estimate_only: estimateOnly }) }),
+  getEvalTargets: () => apiFetch<EvalTarget[]>("/admin/eval-lab/targets"),
+  createEvalTarget: (body: { name: string; provider: string; model_id: string; evaluation_type: string; config: Record<string, unknown>; enabled: boolean; approve: boolean }) => apiFetch<EvalTarget>("/admin/eval-lab/targets", { method: "POST", body: JSON.stringify(body) }),
+  getEvalSchedule: () => apiFetch<EvalSchedule>("/admin/eval-lab/schedule"),
+  updateEvalSchedule: (body: EvalSchedule) => apiFetch<EvalSchedule>("/admin/eval-lab/schedule", { method: "PATCH", body: JSON.stringify(body) }),
+  getEvalRuns: () => apiFetch<EvalRun[]>("/admin/eval-lab/runs"),
+  createEvalRun: (body: { dataset_version_id: string; target_version_ids: string[]; run_mode: string; request_id: string; estimate_only?: boolean }) => apiFetch<{ experiment_group_id: string; runs?: EvalRun[]; estimated_cost_usd: number; planned_count?: number; within_limits?: boolean }>("/admin/eval-lab/runs", { method: "POST", body: JSON.stringify(body) }),
+  updateEvalTarget: (targetId: string, body: { name: string; provider: string; model_id: string; evaluation_type: string; config: Record<string, unknown>; enabled: boolean; approve: boolean }) => apiFetch<EvalTarget>(`/admin/eval-lab/targets/${targetId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteEvalTarget: (targetId: string) => apiFetch<{ id: string }>(`/admin/eval-lab/targets/${targetId}`, { method: "DELETE" }),
+  getEvalRunResults: (runId: string) => apiFetch<EvalRunResult[]>(`/admin/eval-lab/runs/${runId}/results`),
+  compareEvalRuns: (baselineId: string, candidateId: string) => apiFetch<Record<string, unknown>>(`/admin/eval-lab/compare?baseline_run_id=${encodeURIComponent(baselineId)}&candidate_run_id=${encodeURIComponent(candidateId)}`),
+  getEvalAlerts: () => apiFetch<EvalAlert[]>("/admin/eval-lab/alerts"),
+  getEvalLabAlertChannels: () => apiFetch<EvalLabAlertChannelSettings>("/admin/eval-lab/alert-channels"),
+  setEvalLabAlertChannel: (channel: "email" | "push", enabled: boolean) => apiFetch<EvalLabAlertChannelSettings>("/admin/eval-lab/alert-channels", { method: "PATCH", body: JSON.stringify({ channel, enabled }) }),
+  getEvalLabAlertDeliveries: () => apiFetch<EvalLabAlertDelivery[]>("/admin/eval-lab/alert-deliveries?limit=200"),
+  acknowledgeEvalAlert: (alertId: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/alerts/${alertId}/acknowledge`, { method: "POST", body: JSON.stringify({ reason }) }),
+  getEvalSignals: (start?: string, end?: string) => apiFetch<EvalSignal[]>(`/admin/eval-lab/leading-signals${evalLabDateQuery(start, end)}`),
+  getEvalChangePoints: (start?: string) => apiFetch<Record<string, unknown>[]>(`/admin/eval-lab/change-points${start ? `?start_date=${encodeURIComponent(start)}` : ""}`),
+  getEvalProductionPairs: (start?: string, end?: string) => apiFetch<EvalLabAnalyticsRow[]>(`/admin/eval-lab/production-pairs${evalLabDateQuery(start, end)}`),
+  getEvalArticleTaskCosts: (start?: string, end?: string) => apiFetch<EvalLabAnalyticsRow[]>(`/admin/eval-lab/article-task-costs${evalLabDateQuery(start, end)}`),
+  getEvalArticleTaskCostAlerts: (start?: string, end?: string) => apiFetch<EvalLabAnalyticsRow[]>(`/admin/eval-lab/article-task-cost-alerts${evalLabDateQuery(start, end)}`),
+  getEvalArticleTaskCostBaselines: () => apiFetch<EvalArticleTaskCostBaseline[]>("/admin/eval-lab/article-task-cost-baselines"),
+  createEvalArticleTaskCostBaseline: (purpose: string, start: string, end: string, asOf: string) => apiFetch<EvalArticleTaskCostBaseline>("/admin/eval-lab/article-task-cost-baselines", { method: "POST", body: JSON.stringify({ purpose, start_date: start, end_date: end, as_of: asOf }) }),
+  approveEvalArticleTaskCostBaseline: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/article-task-cost-baselines/${id}/approve`, { method: "POST", body: JSON.stringify({ reason }) }),
+  rejectEvalArticleTaskCostBaseline: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/article-task-cost-baselines/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) }),
+  getEvalInputComposition: (beforeStart: string, beforeEnd: string, afterStart: string, afterEnd: string) => {
+    const query = new URLSearchParams({ before_since: beforeStart, before_until: beforeEnd, after_since: afterStart, after_until: afterEnd });
+    return apiFetch<EvalLabAnalyticsRow>(`/admin/eval-lab/input-composition?${query.toString()}`);
+  },
+  getEvalBacktests: (start?: string, end?: string) => apiFetch<EvalLabAnalyticsRow[]>(`/admin/eval-lab/backtests${evalLabDateQuery(start, end)}`),
+  saveEvalBacktest: (report: EvalLabAnalyticsRow) => apiFetch<EvalLabAnalyticsRow>("/admin/eval-lab/backtests", { method: "POST", body: JSON.stringify(report) }),
+  getEvalBaselineTransitions: (start?: string, end?: string) => apiFetch<EvalLabAnalyticsRow[]>(`/admin/eval-lab/baseline-transitions${evalLabDateQuery(start, end)}`),
+  getEvalGoldenSeries: () => apiFetch<EvalGoldenSeries[]>("/admin/eval-lab/golden-series"),
+  transitionEvalGoldenSeries: (id: string, reason: string) => apiFetch<EvalGoldenSeries>(`/admin/eval-lab/golden-series/${id}/transition`, { method: "POST", body: JSON.stringify({ action: "approve", reason }) }),
+  restoreEvalGoldenSeries: (id: string, reason: string) => apiFetch<EvalGoldenSeries>(`/admin/eval-lab/golden-series/${id}/restore`, { method: "POST", body: JSON.stringify({ reason }) }),
+  createEvalRollingVersion: (datasetId: string, asOf: string, seed: string) => apiFetch<EvalLabAnalyticsRow>(`/admin/eval-lab/datasets/${datasetId}/rolling`, { method: "POST", body: JSON.stringify({ as_of: asOf, seed }) }),
+  getEvalRollingVersions: (datasetId: string) => apiFetch<EvalLabAnalyticsRow[]>(`/admin/eval-lab/rolling-versions?dataset_id=${encodeURIComponent(datasetId)}`),
+  getEvalEscalationWorkload: (start?: string) => apiFetch<EvalReviewWorkloadDay[]>(`/admin/eval-lab/escalation-workload${evalLabDateQuery(start)}`),
+  resolveEvalAlert: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/alerts/${id}/resolve`, { method: "POST", body: JSON.stringify({ reason }) }),
+  getEvalLeadingBaselines: () => apiFetch<EvalProductionBaseline[]>("/admin/eval-lab/leading-baselines"),
+  createEvalLeadingBaseline: (start: string, end: string, body: { evaluation_type: string; provider: string; model_id: string; comparison_fingerprint: string }) => apiFetch<{ id: string; status: string }>(`/admin/eval-lab/leading-baselines?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`, { method: "POST", body: JSON.stringify(body) }),
+  approveEvalLeadingBaseline: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/leading-baselines/${id}/approve`, { method: "POST", body: JSON.stringify({ reason }) }),
+  restoreEvalLeadingBaseline: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/leading-baselines/${id}/restore`, { method: "POST", body: JSON.stringify({ reason }) }),
+  backfillEvalLeadingSignals: (start: string, end: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/leading-signals/backfill?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`, { method: "POST", body: "{}" }),
+  getEvalLeadingSettings: () => apiFetch<EvalLeadingSettings>("/admin/eval-lab/leading-settings"),
+  updateEvalLeadingSettings: (body: EvalLeadingSettings) => apiFetch<EvalLeadingSettings>("/admin/eval-lab/leading-settings", { method: "PATCH", body: JSON.stringify(body) }),
   getPromptTemplates: () =>
     apiFetch<{ templates: PromptTemplate[] }>("/settings/prompt-admin/templates"),
   getPromptTemplateDetail: (id: string) =>

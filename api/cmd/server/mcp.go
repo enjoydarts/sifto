@@ -50,6 +50,9 @@ func registerMCPRoutes(ctx context.Context, r chi.Router, deps *appDeps, rateLim
 		Production: repository.NewEvaluationLabProductionRepo(readPool),
 		Users:      repository.NewUserRepo(readPool),
 		Auth:       service.NewPromptAdminAuthServiceFromEnv(),
+		Health:     repository.NewEvalLabAuditHealthRepo(readPool),
+		Delivery:   repository.NewEvalLabAlertDeliveryRepo(readPool),
+		Jobs:       repository.NewEvalLabAuditJobRepo(readPool),
 	})
 	r.With(middleware.MCPAuthMiddleware(identityRepo, verifier, resource), rateLimiter.Middleware, chimiddleware.Timeout(15*time.Second)).Handle("/mcp", http.MaxBytesHandler(endpoint, 64<<10))
 	return readPool.Close

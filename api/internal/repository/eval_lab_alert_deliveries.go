@@ -97,14 +97,9 @@ func (r *EvalLabAlertDeliveryRepo) SetEvalLabAlertChannel(ctx context.Context, u
 	return s, tx.Commit(ctx)
 }
 
-// DiscoverEvalLabAlertDeliveries inserts one delivery per enabled channel and
-// fresh active incident. Immutable snapshots prevent content drift across retries.
-func (r *EvalLabAlertDeliveryRepo) DiscoverEvalLabAlertDeliveries(ctx context.Context, now time.Time, limit int) (int, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 1000
-	}
-	res, err := r.db.Exec(ctx, `
-WITH sources AS (
+// Both discovery and audit use the same active-incident, severity and opt-in rules.
+// $2 is the observation cutoff.
+const evalLabDeliveryCandidates = `sources AS (
  SELECT a.user_id,'golden_drift'::text scope,a.id alert_id,a.first_detected_at observed_at,
         jsonb_build_object('severity',a.severity,'metric',a.metric_key,'reason_code',a.reason_code,
           'provider',r.plan->'manifest'->>'provider','model',r.plan->'manifest'->>'requested_model',
@@ -135,11 +130,21 @@ WITH sources AS (
           'sample_count',a.evidence->'articles','baseline_start',b.period_start,
           'baseline_end',b.period_end,'purpose',a.purpose)
  FROM eval_article_task_cost_alerts a JOIN eval_article_task_cost_baselines b ON b.id=a.baseline_id WHERE a.status='open' AND a.severity IN ('warning','critical')
-), eligible AS (
+), candidates AS (
  SELECT s.*,ch.channel FROM sources s JOIN eval_lab_alert_channel_settings st ON st.user_id=s.user_id
  CROSS JOIN LATERAL (VALUES ('email'::text,st.email_enabled_at),('push'::text,st.push_enabled_at)) ch(channel,enabled_at)
  WHERE ch.enabled_at IS NOT NULL AND s.observed_at BETWEEN ch.enabled_at AND $2::timestamptz
- AND NOT EXISTS (SELECT 1 FROM eval_lab_alert_deliveries d WHERE d.user_id=s.user_id AND d.scope=s.scope AND d.alert_id=s.alert_id AND d.channel=ch.channel)
+)`
+
+// DiscoverEvalLabAlertDeliveries inserts one delivery per enabled channel and
+// fresh active incident. Immutable snapshots prevent content drift across retries.
+func (r *EvalLabAlertDeliveryRepo) DiscoverEvalLabAlertDeliveries(ctx context.Context, now time.Time, limit int) (int, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
+	res, err := r.db.Exec(ctx, `WITH `+evalLabDeliveryCandidates+`, eligible AS (
+ SELECT s.* FROM candidates s
+ WHERE NOT EXISTS (SELECT 1 FROM eval_lab_alert_deliveries d WHERE d.user_id=s.user_id AND d.scope=s.scope AND d.alert_id=s.alert_id AND d.channel=s.channel)
  ORDER BY (s.snapshot->>'severity'='critical') DESC,s.observed_at,s.alert_id LIMIT $1
 )
 INSERT INTO eval_lab_alert_deliveries(user_id,scope,alert_id,channel,snapshot,next_attempt_at)

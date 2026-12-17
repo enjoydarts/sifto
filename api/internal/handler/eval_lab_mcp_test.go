@@ -310,3 +310,46 @@ func TestEvaluationLabMCPToolsRejectNonAdmin(t *testing.T) {
 		t.Fatal("expected non-admin request to be rejected")
 	}
 }
+
+func TestEvalLabMCPAlarmPageLimitsAfterStableMerge(t *testing.T) {
+	detected := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	items := []evaluationlab.Document{
+		{"id": "late-production", "signal_source": "production", "detected_at": detected.Add(time.Hour)},
+		{"id": "b", "signal_source": "golden", "last_detected_at": detected.Format(time.RFC3339)},
+		{"id": "a", "signal_source": "golden", "last_detected_at": detected.Format(time.RFC3339)},
+		{"id": "early-production", "signal_source": "production", "detected_at": detected.Add(-time.Hour)},
+	}
+	got := limitedEvalLabMCPAlerts(items, 2, false)
+	if len(got.Items) != 2 || !got.Truncated || got.Items[0]["id"] != "late-production" || got.Items[1]["id"] != "a" {
+		t.Fatalf("unexpected merge order or truncation: %+v", got)
+	}
+}
+
+func TestEvalLabMCPRunProjectionAndRegressionStatus(t *testing.T) {
+	run := evaluationlab.Document{
+		"id": "run", "status": "completed", "baseline_id": "baseline", "comparison_fingerprint": "run-fingerprint",
+		"prompt_hash": "prompt-hash", "plan": "private", "prompt": "private", "configuration": "private",
+		"aggregate_metrics": map[string]any{"baseline_comparison": map[string]any{"status": "comparable"}},
+	}
+	projected := projectEvalLabMCPRuns([]evaluationlab.Document{run})[0]
+	for _, field := range []string{"plan", "prompt", "configuration"} {
+		if _, ok := projected[field]; ok {
+			t.Fatalf("private field %q was returned", field)
+		}
+	}
+	if projected["prompt_hash"] != "prompt-hash" {
+		t.Fatalf("missing independent hash: %+v", projected)
+	}
+	wrong := evaluationlab.Document{"id": "baseline", "comparison_fingerprint": "other-fingerprint"}
+	right := evaluationlab.Document{"id": "baseline", "comparison_fingerprint": "run-fingerprint"}
+	if got := evalLabMCPRegressionStatus(projected, []evaluationlab.Document{wrong}); got != "fingerprint_mismatch" {
+		t.Fatalf("wrong baseline fingerprint status = %q", got)
+	}
+	if got := evalLabMCPRegressionStatus(projected, []evaluationlab.Document{right}); got != "comparable" {
+		t.Fatalf("recorded exact match status = %q", got)
+	}
+	projected["status"] = "partial"
+	if got := evalLabMCPRegressionStatus(projected, []evaluationlab.Document{right}); got != "partial" {
+		t.Fatalf("partial run status = %q", got)
+	}
+}

@@ -284,11 +284,21 @@ func (s Store) Baselines(ctx context.Context, user string) ([]Document, error) {
 		FROM eval_baselines b WHERE user_id=$1 ORDER BY activated_at DESC LIMIT 200`, user)
 }
 
+func (s Store) BaselinesForRuns(ctx context.Context, user string, fingerprints, baselineIDs []string) ([]Document, error) {
+	return documents(ctx, s.DB, `SELECT (to_jsonb(b)-'user_id'-'case_metrics') || jsonb_build_object('source_run_count',cardinality(source_run_ids))
+		FROM eval_baselines b WHERE user_id=$1 AND (comparison_fingerprint=ANY($2::text[]) OR id::text=ANY($3::text[]))
+		ORDER BY COALESCE(id::text=ANY($3::text[]),false) DESC, activated_at DESC, id LIMIT 200`, user, fingerprints, baselineIDs)
+}
+
 func (s Store) GoldenSeries(ctx context.Context, user string) ([]Document, error) {
+	return s.GoldenSeriesLimited(ctx, user, 200)
+}
+
+func (s Store) GoldenSeriesLimited(ctx context.Context, user string, limit int) ([]Document, error) {
 	return documents(ctx, s.DB, `SELECT (to_jsonb(g)-'user_id') || jsonb_build_object(
 		'baseline',CASE WHEN b.id IS NULL THEN NULL ELSE to_jsonb(b)-'user_id'-'case_metrics' END)
-		FROM eval_golden_series g LEFT JOIN eval_baselines b ON b.id=g.baseline_id
-		WHERE g.user_id=$1 ORDER BY g.created_at DESC LIMIT 200`, user)
+		FROM eval_golden_series g LEFT JOIN eval_baselines b ON b.id=g.baseline_id AND b.user_id=g.user_id
+		WHERE g.user_id=$1 ORDER BY g.created_at DESC,g.id LIMIT $2`, user, max(1, min(limit, 200)))
 }
 
 type GoldenSeriesTransitionInput struct {
@@ -769,6 +779,30 @@ func (s Store) Alerts(ctx context.Context, user string, limit int) ([]Document, 
 	return documents(ctx, s.DB, `SELECT (to_jsonb(a)-'user_id')||a.evidence||jsonb_build_object('signal_source','golden',
 		'observed_local_date',coalesce(r.scheduled_for,(r.created_at AT TIME ZONE 'Asia/Tokyo')::date))
 		FROM eval_drift_alerts a JOIN eval_runs r ON r.id=a.run_id WHERE a.user_id=$1 ORDER BY a.last_detected_at DESC LIMIT $2`, user, max(1, min(limit, 200)))
+}
+
+type AlertFilter struct {
+	From, To, AlertType, Severity, Status, Model string
+	Limit                                        int
+}
+
+// FilteredAlerts applies the Golden alert filters before limiting results.
+func (s Store) FilteredAlerts(ctx context.Context, user string, f AlertFilter) ([]Document, error) {
+	return documents(ctx, s.DB, `SELECT (to_jsonb(a)-'user_id')||a.evidence||jsonb_build_object(
+			'signal_source','golden','observed_local_date',r.scheduled_for)
+		FROM eval_drift_alerts a JOIN eval_runs r ON r.id=a.run_id AND r.user_id=a.user_id
+		CROSS JOIN LATERAL (SELECT COALESCE(
+			CASE WHEN length(a.evidence->>'detection_date_jst') >= 10 THEN left(a.evidence->>'detection_date_jst',10) END,
+			CASE WHEN length(a.evidence->>'local_date') >= 10 THEN left(a.evidence->>'local_date',10) END,
+			CASE WHEN length(a.evidence->>'suspected_start_day') >= 10 THEN left(a.evidence->>'suspected_start_day',10) END,
+			(a.last_detected_at AT TIME ZONE 'Asia/Tokyo')::date::text) AS local_date) d
+		WHERE a.user_id=$1 AND d.local_date BETWEEN $2 AND $3
+			AND ($4='' OR COALESCE(NULLIF(a.evidence->>'alert_type',''),a.reason_code)=$4)
+			AND ($5='' OR COALESCE(a.evidence->>'severity',a.severity)=$5)
+			AND ($6='' OR a.status=$6)
+			AND ($7='' OR $7 IN (a.evidence->>'model',a.evidence->>'model_id',a.evidence->>'requested_model',r.plan->'manifest'->>'requested_model'))
+		ORDER BY a.last_detected_at DESC,a.id LIMIT $8`,
+		user, f.From, f.To, f.AlertType, f.Severity, f.Status, f.Model, max(1, min(f.Limit, 200)))
 }
 
 func (s Store) AckAlert(ctx context.Context, user, id, reason string, resolve bool) (Document, error) {

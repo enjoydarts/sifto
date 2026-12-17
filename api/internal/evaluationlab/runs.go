@@ -511,6 +511,7 @@ const runDocument = `(to_jsonb(r)-'user_id'-'plan'-'idempotency_key') || (r.plan
 
 type RunFilter struct {
 	ID, DatasetVersionID, Provider, Model, From, To string
+	Mode, Status, ComparisonFingerprint             string
 	Limit, Offset                                   int
 }
 
@@ -519,7 +520,9 @@ func (s Store) Runs(ctx context.Context, user string, f RunFilter) ([]Document, 
 		AND ($2='' OR id::text=$2) AND ($3='' OR dataset_version_id::text=$3)
 		AND ($4='' OR plan->'manifest'->>'provider'=$4) AND ($5='' OR plan->'manifest'->>'requested_model'=$5)
 		AND ($6='' OR scheduled_for>=NULLIF($6,'')::date) AND ($7='' OR scheduled_for<=NULLIF($7,'')::date)
-		ORDER BY created_at DESC,id LIMIT $8 OFFSET $9`, user, f.ID, f.DatasetVersionID, f.Provider, f.Model, f.From, f.To, max(1, min(f.Limit, 200)), max(f.Offset, 0))
+		AND ($8='' OR run_mode=$8) AND ($9='' OR status=$9) AND ($10='' OR plan->'manifest'->>'comparison_fingerprint'=$10)
+		ORDER BY created_at DESC,id LIMIT $11 OFFSET $12`, user, f.ID, f.DatasetVersionID, f.Provider, f.Model, f.From, f.To,
+		f.Mode, f.Status, f.ComparisonFingerprint, max(1, min(f.Limit, 200)), max(f.Offset, 0))
 }
 
 func (s Store) Run(ctx context.Context, user, id string) (Document, error) {

@@ -1,0 +1,141 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestEvalLabAuditDeliveryFiltersAndProjectsTenantHistory(t *testing.T) {
+	dsn := os.Getenv("EVAL_LAB_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("EVAL_LAB_TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loc := time.FixedZone("JST", 9*60*60)
+	start := time.Date(2026, 12, 12, 0, 0, 0, 0, loc)
+	asOf := start.Add(12 * time.Hour)
+	created := asOf.Add(-30 * time.Minute)
+	user, otherUser := uuid.NewString(), uuid.NewString()
+	for _, id := range []string{user, otherUser} {
+		exec(`INSERT INTO users(id,email) VALUES($1,$2)`, id, id+"@eval-audit-delivery.test")
+		exec(`INSERT INTO eval_lab_alert_channel_settings(user_id,email_enabled_at) VALUES($1,$2)`, id, asOf.Add(-3*time.Hour))
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id IN ($1,$2)`, user, otherUser)
+	})
+	addAlert := func(owner, state, severity string, observed time.Time) string {
+		t.Helper()
+		id := uuid.NewString()
+		exec(`INSERT INTO eval_change_points(id,user_id,signal_source,series_key,metric_key,detector_version,algorithm,direction,
+                 suspected_start_day,detected_at,state,evidence_snapshot,dedupe_key)
+ VALUES($1,$2,'production','evaluation-test','pass_rate','v1','step','down',$3,$4,$5,jsonb_build_object('severity',$6::text),$1::uuid::text)`,
+			id, owner, start, observed, state, severity)
+		return id
+	}
+	addDelivery := func(owner, alert, scope, status string, at time.Time, failure *string) string {
+		t.Helper()
+		id := uuid.NewString()
+		exec(`INSERT INTO eval_lab_alert_deliveries(id,user_id,scope,alert_id,channel,status,created_at,updated_at,next_attempt_at,accepted_at,
+                 lease_token,lease_until,failure_code,attempt_count,first_claimed_at,snapshot,provider_reference,recipient_fingerprint)
+ VALUES($1,$2,$3,$4,'email',$5,$6,$6,$6, CASE WHEN $5='accepted' THEN $6::timestamptz END,
+        CASE WHEN $5='leased' THEN gen_random_uuid() END, CASE WHEN $5='leased' THEN $6::timestamptz+interval '1 minute' END,
+        $7,1,$6,'{"private_marker":"hidden-delivery-payload"}','hidden-provider-reference','hidden-recipient')`,
+			id, owner, scope, alert, status, at, failure)
+		return id
+	}
+	accepted := addAlert(user, "open", "warning", created)
+	leased := addAlert(user, "acknowledged", "critical", created)
+	missing := addAlert(user, "open", "critical", created)
+	addAlert(user, "resolved", "critical", created)
+	addAlert(user, "open", "info", created)
+	addAlert(user, "open", "critical", asOf.Add(-4*time.Hour))
+	otherAlert := addAlert(otherUser, "open", "critical", created)
+	addDelivery(user, accepted, "production_change_point", "accepted", created, nil)
+	addDelivery(user, leased, "production_change_point", "leased", created, nil)
+	failure := "recipient_unavailable"
+	addDelivery(user, uuid.NewString(), "golden_drift", "suppressed", created, &failure)
+	addDelivery(otherUser, otherAlert, "production_change_point", "accepted", created, nil)
+	addDelivery(user, uuid.NewString(), "production_change_point", "accepted", start.Add(-time.Microsecond), nil)
+
+	filter := EvalLabAuditDeliveryFilter{Window: EvalLabAuditWindow{From: start, Until: start.AddDate(0, 0, 1), AsOf: asOf},
+		Scope: "production_change_point", Channel: "email", Limit: 1}
+	repo := NewEvalLabAlertDeliveryRepo(pool)
+	audit := func(f EvalLabAuditDeliveryFilter) EvalLabAuditDeliveryReport {
+		t.Helper()
+		result, err := repo.AuditDeliveries(ctx, user, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first := audit(filter)
+	s := first.Summary
+	if len(first.Entries) != 1 || !first.Truncated || s.Total != 2 || s.EligibleCount != 3 ||
+		s.MissingEligibleCount != 1 || s.OverdueMissingCount != 1 || s.AcceptedCount != 1 ||
+		s.LeasedCount != 1 || s.ExpiredLeaseCount != 1 || s.EmailEnabledAt == nil || s.PushEnabledAt != nil {
+		t.Fatalf("unexpected delivery page: %+v", first)
+	}
+	filter.AfterCreatedAt, filter.AfterID = first.Entries[0].CreatedAt, first.Entries[0].ID
+	second := audit(filter)
+	if len(second.Entries) != 1 || second.Truncated || second.Entries[0].ID == filter.AfterID || second.Summary.Total != 2 {
+		t.Fatalf("unstable delivery page: %+v", second)
+	}
+	payload, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"snapshot", "user_id", "lease_token", "provider_reference", "provider_idempotency_key",
+		"recipient_fingerprint", "hidden-", user, otherUser, second.Entries[0].ID} {
+		if strings.Contains(string(payload), forbidden) {
+			t.Fatalf("auditor projection exposes %q in %s", forbidden, payload)
+		}
+	}
+	filter.AfterCreatedAt, filter.AfterID = time.Time{}, ""
+	filter.AlertID = missing
+	if result := audit(filter); result.Summary.MissingEligibleCount != 1 || len(result.Entries) != 0 {
+		t.Fatalf("missing outbox row not visible: %+v", result)
+	}
+	filter.AlertID = otherAlert
+	if result := audit(filter); result.Summary.EligibleCount != 0 || result.Summary.Total != 0 {
+		t.Fatalf("cross-tenant lookup exposed a row: %+v", result)
+	}
+	filter.AlertID, filter.Scope, filter.Status = "", "golden_drift", "suppressed"
+	if result := audit(filter); result.Summary.SuppressedCount != 1 || len(result.Summary.Reasons) != 1 ||
+		result.Summary.Reasons[0].Code == nil || *result.Summary.Reasons[0].Code != failure {
+		t.Fatalf("suppression reasons missing: %+v", result)
+	}
+	// Same-channel acceptances outside this scope still consume the JST-day quota.
+	for i := 0; i < 9; i++ {
+		addDelivery(user, uuid.NewString(), "golden_drift", "accepted", created, nil)
+	}
+	retry := addAlert(user, "open", "warning", created)
+	addDelivery(user, retry, "production_change_point", "pending", created, nil)
+	futureRetry := addAlert(user, "open", "warning", created)
+	futureID := addDelivery(user, futureRetry, "production_change_point", "pending", created, nil)
+	exec(`UPDATE eval_lab_alert_deliveries SET next_attempt_at=$2 WHERE id=$1`, futureID, asOf.Add(time.Hour))
+	filter.Scope, filter.Status = "production_change_point", "pending"
+	if result := audit(filter); result.Summary.PendingCount != 2 || result.Summary.DueRetryCount != 1 ||
+		result.Summary.QuotaBlockedCount != 1 || result.Summary.OverduePendingCount != 0 ||
+		result.Summary.OverdueMissingCount != 1 {
+		t.Fatalf("quota and overdue evidence mixed: %+v", result)
+	}
+
+}

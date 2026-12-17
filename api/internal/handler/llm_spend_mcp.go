@@ -143,6 +143,7 @@ func NewLLMSpendMCPHandler(usage llmSpendUsageReader, evalLab ...EvalLabMCPDepen
 	if len(evalLab) > 0 && evalLab[0].Store != nil {
 		evalLabDeps = &evalLab[0]
 		registerEvaluationLabMCPTools(server, *evalLabDeps)
+		registerEvaluationLabAuditTools(server, *evalLabDeps)
 	}
 	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

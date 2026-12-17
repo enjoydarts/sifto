@@ -64,6 +64,14 @@ go run ./cmd/eval-lab-replay \
 
 追加ツールは `get_eval_production_pairs`、`get_eval_article_task_costs`、`get_eval_article_task_cost_baselines`、`get_eval_article_task_cost_alerts`、`get_eval_input_composition`、`get_eval_baseline_transitions`、`get_eval_golden_series`、`get_eval_rolling_versions`、`get_eval_backtests`。Prompt administratorとして認証された利用者が、同一テナントに限定された集計だけを読める。
 
+### 日次の読み取り監査
+
+JST 04:00以降に `get_eval_lab_health` で昨日までの確定日を確認する。既定範囲は7日。ジョブの予定と成果物を `get_eval_lab_job_history`、通知の対象、受付、待機、失敗を `get_eval_alert_delivery_status` で確認する。03:00 JSTの日次集計と、記事作成日の終了から24時間後に成熟するコホートは時刻を分けて扱う。
+
+ジョブ履歴の成果物は間接証拠。ジョブの開始・完了、無処理成功、テナント別エラーは実行証跡がある範囲で判定する。通知の受付は配信サービスからの応答で、最終到達は未確認。監査ツールはジョブ起動、評価実行、通知再送、閾値変更を行わない。監査ツールが一覧に出ない場合は接続先と認証済みサーバーの `tools/list` を照合し、監査不能と記録する。
+
+入力・応答契約、ツール公開の確認手順、日次監査の依頼文は [Evaluation Lab の読み取り監査](MCP-AUDIT.md) を参照。
+
 ## 管理APIの追加契約
 
 - `GET /api/admin/eval-lab/production-pairs` と `GET /article-task-costs` は `start_date` / `end_date` で期間指定する。未指定時は過去30日のJST日付を使う。

@@ -85,6 +85,14 @@ def _is_gpt_oss_model(model: str) -> bool:
     return str(model or "").strip().lower() == "gpt-oss-120b"
 
 
+def _is_otari_mimo_v26_flash(model: str) -> bool:
+    return str(model or "").strip().lower() in {
+        "xiaomi/mimo-v2.6-flash",
+        "deepinfra:xiaomimimo/mimo-v2.6-flash",
+        "tokenhub:mimo-v2.6-flash",
+    }
+
+
 def _normalize_openai_compat_max_tokens(provider_name: str, max_output_tokens: int) -> int:
     try:
         value = int(max_output_tokens)
@@ -132,6 +140,11 @@ def _apply_openai_compat_request_overrides(provider_name: str, normalized_model:
         # budget with the JSON answer. Reserve that budget for the summary.
         body["thinking"] = {"type": "disabled"}
         body["max_completion_tokens"] = body.pop("max_tokens")
+        return
+    if provider_name == "otari" and schema_name == "summary" and _is_otari_mimo_v26_flash(normalized_model):
+        # Otari's Chat Completions API accepts the standard reasoning_effort field;
+        # MiMo otherwise spends the bounded summary output budget on thinking.
+        body["reasoning_effort"] = "none"
         return
     if provider_name == "cerebras":
         if _is_gpt_oss_model(normalized_model):

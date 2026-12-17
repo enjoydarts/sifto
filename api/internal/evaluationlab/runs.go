@@ -573,6 +573,10 @@ func (s Store) Confirm(ctx context.Context, user, run string, in RunInput) (Docu
 }
 
 func (s Store) QueueDaily(ctx context.Context, day string) (int, error) {
+	return s.QueueDailyObserved(ctx, day, nil)
+}
+
+func (s Store) QueueDailyObserved(ctx context.Context, day string, observe JobObserver) (int, error) {
 	rows, err := s.DB.Query(ctx, `SELECT user_id::text,dataset_version_id::text,target_version_ids::text[]
 		FROM eval_schedules WHERE enabled AND dataset_version_id IS NOT NULL ORDER BY user_id`)
 	if err != nil {
@@ -593,12 +597,19 @@ func (s Store) QueueDaily(ctx context.Context, day string) (int, error) {
 	count := 0
 	var failures error
 	for _, entry := range schedules {
-		_, err := s.Queue(ctx, entry.User, RunInput{DatasetVersionID: entry.Version, TargetVersionIDs: entry.Targets,
+		finish := startJobObservation(ctx, observe, entry.User, 1)
+		result, err := s.Queue(ctx, entry.User, RunInput{DatasetVersionID: entry.Version, TargetVersionIDs: entry.Targets,
 			RunMode: "pinned_daily", RequestID: "daily-" + day, scheduled: true}, day)
 		if err != nil {
 			failures = errors.Join(failures, err)
+			finish("failed", 1, 0, 1, "queue_daily_failed")
 		} else {
 			count++
+			if result["duplicate"] == true {
+				finish("noop", 0, 0, 0)
+			} else {
+				finish("succeeded", 1, 1, 0)
+			}
 		}
 	}
 	return count, failures

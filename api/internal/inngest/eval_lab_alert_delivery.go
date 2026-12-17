@@ -50,8 +50,10 @@ type evalLabAlertDeliverySummary struct {
 }
 
 func deliverEvalLabAlertsFn(client inngestgo.Client, db *pgxpool.Pool, resend *service.ResendClient, oneSignal *service.OneSignalClient) (inngestgo.ServableFunction, error) {
+	store := repository.NewEvalLabAlertDeliveryRepo(db)
+	observations := repository.NewEvalLabJobObservationRepo(db)
 	dispatcher := evalLabAlertDispatcher{
-		store: repository.NewEvalLabAlertDeliveryRepo(db), mail: resend, push: oneSignal,
+		store: store, mail: resend, push: oneSignal,
 		admins: service.NewPromptAdminAuthServiceFromEnv(), url: evalLabAlertPageURL(),
 	}
 	if dispatcher.url == "" {
@@ -65,8 +67,12 @@ func deliverEvalLabAlertsFn(client inngestgo.Client, db *pgxpool.Pool, resend *s
 		return nil, err
 	}
 	return inngestgo.CreateFunction(client, options, inngestgo.CronTrigger("*/5 * * * *"),
-		func(ctx context.Context, _ inngestgo.Input[any]) (any, error) {
-			return dispatcher.run(ctx, time.Now())
+		func(ctx context.Context, input inngestgo.Input[any]) (any, error) {
+			if !observations.Enabled() {
+				return dispatcher.run(ctx, time.Now())
+			}
+			invocation := evalLabJobInvocation(input.InputCtx, "deliver-evaluation-lab-alerts", "dispatch", input.Event.Timestamp, 5*time.Minute)
+			return dispatcher.runObserved(ctx, time.Now(), store, observations, invocation)
 		},
 	)
 }
@@ -99,12 +105,108 @@ func (d evalLabAlertDispatcher) run(ctx context.Context, now time.Time) (evalLab
 	if err != nil {
 		return summary, err
 	}
+	return d.dispatch(ctx, deliveries, summary, nil)
+}
+
+func (d evalLabAlertDispatcher) runObserved(ctx context.Context, now time.Time, store *repository.EvalLabAlertDeliveryRepo, observations *repository.EvalLabJobObservationRepo, invocation repository.EvalLabJobInvocation) (evalLabAlertDeliverySummary, error) {
+	var summary evalLabAlertDeliverySummary
+	discovery := invocation
+	discovery.Segment = "discover"
+	discovery.StartedAt = now
+	found, err := store.DiscoverEvalLabAlertDeliveriesByUser(ctx, now, 100)
+	if err != nil {
+		return summary, err
+	}
+	for userID, count := range found {
+		summary.Queued += count
+		observations.Start(ctx, userID, discovery, count)("succeeded", count, count, 0)
+	}
+	cleaned := make(map[string]int)
+	exhausted := make(map[string]int)
+	cleanup := invocation
+	cleanup.Segment = "cleanup"
+	cleanup.StartedAt = time.Now()
+	deliveries, err := store.ClaimEvalLabAlertDeliveriesObserved(ctx, now, 2*time.Minute, 8, func(counts map[string]int, failed bool) {
+		for userID, count := range counts {
+			cleaned[userID] += count
+			if failed {
+				exhausted[userID] += count
+			}
+		}
+	})
+	for userID, count := range cleaned {
+		finish := observations.Start(ctx, userID, cleanup, count)
+		if failed := exhausted[userID]; failed > 0 {
+			finish("failed", count, 0, failed, "delivery_failed")
+		} else {
+			finish("noop", count, 0, 0)
+		}
+	}
+	if err != nil {
+		return summary, err
+	}
+	if len(deliveries) == 0 && len(found) == 0 && len(cleaned) == 0 {
+		observations.ObserveIdle(ctx, invocation)
+	}
+	counts := make(map[string]int)
+	for _, delivery := range deliveries {
+		counts[delivery.UserID]++
+	}
+	batch := make(map[string]*deliveryJobObservation, len(counts))
+	for userID, count := range counts {
+		batch[userID] = &deliveryJobObservation{planned: count, complete: observations.Start(ctx, userID, invocation, count)}
+	}
+	defer func() {
+		for _, entry := range batch {
+			entry.finish()
+		}
+	}()
+	return d.dispatch(ctx, deliveries, summary, batch)
+}
+
+type deliveryJobObservation struct {
+	planned, processed, accepted int
+	codes                        []string
+	complete                     func(string, int, int, int, ...string)
+}
+
+func (o *deliveryJobObservation) record(accepted bool, code string) {
+	if o == nil {
+		return
+	}
+	o.processed++
+	if accepted {
+		o.accepted++
+	}
+	if code != "" {
+		o.codes = append(o.codes, code)
+	}
+}
+
+func (o *deliveryJobObservation) finish() {
+	status := "noop"
+	switch {
+	case len(o.codes) > 0 && o.accepted > 0:
+		status = "partial"
+	case len(o.codes) > 0:
+		status = "failed"
+	case o.processed < o.planned:
+		// Execution stopped before all leases could be processed.
+		return
+	case o.accepted > 0:
+		status = "succeeded"
+	}
+	o.complete(status, o.processed, o.accepted, len(o.codes), o.codes...)
+}
+
+func (d evalLabAlertDispatcher) dispatch(ctx context.Context, deliveries []repository.EvalLabAlertDelivery, summary evalLabAlertDeliverySummary, batch map[string]*deliveryJobObservation) (evalLabAlertDeliverySummary, error) {
 	var finalizeErr error
 	for _, delivery := range deliveries {
 		if ctx.Err() != nil {
 			return summary, errors.Join(finalizeErr, ctx.Err())
 		}
 		outcome := d.deliver(ctx, delivery)
+		observation := batch[delivery.UserID]
 		if !outcome.Accepted && !outcome.Skipped {
 			slog.WarnContext(ctx, "Evaluation Lab notification delivery attempt failed",
 				"channel", delivery.Channel, "attempt", delivery.AttemptCount,
@@ -113,20 +215,26 @@ func (d evalLabAlertDispatcher) run(ctx context.Context, now time.Time) (evalLab
 		if err := d.store.FinalizeEvalLabAlertDelivery(ctx, delivery.ID, delivery.LeaseToken, outcome); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				summary.Skipped++
+				observation.record(false, "")
 				continue
 			}
+			observation.record(false, "delivery_finalize_failed")
 			finalizeErr = errors.Join(finalizeErr, err)
 			continue
 		}
 		switch {
 		case outcome.Accepted:
 			summary.Accepted++
+			observation.record(true, "")
 		case outcome.Skipped:
 			summary.Skipped++
+			observation.record(false, "")
 		case outcome.Retry:
 			summary.Retried++
+			observation.record(false, "delivery_retry")
 		default:
 			summary.Failed++
+			observation.record(false, "delivery_failed")
 		}
 	}
 	return summary, finalizeErr

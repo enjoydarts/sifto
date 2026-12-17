@@ -163,3 +163,46 @@ func TestEvalLabAlertDispatcherRetriesWithoutPublicURL(t *testing.T) {
 		}
 	}
 }
+
+func TestEvalLabAlertDispatchObservationSeparatesTenantOutcomes(t *testing.T) {
+	store := &evalLabAlertDeliveryTestStore{
+		results: make(map[string]repository.EvalLabDeliveryOutcome),
+	}
+	snapshot := []byte(`{"severity":"warning","metric":"pass_rate"}`)
+	dispatcher := evalLabAlertDispatcher{
+		store: store, admins: service.NewPromptAdminAuthService([]string{"admin@example.test"}), url: "https://sifto.example.test/eval-lab",
+		mail: evalLabAlertMailerFunc(func(_ context.Context, _, _, _, key string) (string, error) {
+			if key == "retry" {
+				return "", &service.EvalLabDeliveryError{Code: "provider_rate_limited", Retry: true}
+			}
+			return "accepted", nil
+		}),
+	}
+	type outcome struct {
+		status                      string
+		processed, accepted, failed int
+	}
+	got := make(map[string]outcome)
+	batch := make(map[string]*deliveryJobObservation)
+	for userID, planned := range map[string]int{"first": 2, "other": 1} {
+		batch[userID] = &deliveryJobObservation{planned: planned, complete: func(status string, processed, accepted, failed int, codes ...string) {
+			got[userID] = outcome{status, processed, accepted, failed}
+			if userID == "first" && (len(codes) != 1 || codes[0] != "delivery_retry") {
+				t.Fatalf("unexpected retry codes: %v", codes)
+			}
+		}}
+	}
+	deliveries := []repository.EvalLabAlertDelivery{
+		{ID: "1", UserID: "first", Channel: "email", LeaseToken: "lease", Snapshot: snapshot},
+		{ID: "2", UserID: "first", Channel: "email", LeaseToken: "lease", Snapshot: snapshot, ProviderIdempotencyKey: "retry"},
+		{ID: "3", UserID: "other", Channel: "email", LeaseToken: "lease", Snapshot: snapshot},
+	}
+	summary, err := dispatcher.dispatch(context.Background(), deliveries, evalLabAlertDeliverySummary{}, batch)
+	for _, entry := range batch {
+		entry.finish()
+	}
+	if err != nil || summary.Accepted != 2 || summary.Retried != 1 ||
+		got["first"] != (outcome{"partial", 2, 1, 1}) || got["other"] != (outcome{"succeeded", 1, 1, 0}) {
+		t.Fatalf("summary=%+v observations=%v err=%v", summary, got, err)
+	}
+}

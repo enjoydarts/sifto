@@ -95,7 +95,7 @@ func registerEvaluationLabAuditTools(server *mcp.Server, deps EvalLabMCPDependen
 	cursorCipher := newEvalLabAuditCursorCipher()
 
 	if deps.Health != nil {
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_lab_health", Description: "Read JST Evaluation Lab configuration, scheduling and coverage evidence, production freshness, baseline readiness, queue and budget, delivery, replay and integrity. Direct scheduler status may be unknown.", Annotations: readOnly},
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_lab_health", Description: "Read JST Evaluation Lab configuration, scheduling and coverage evidence, production freshness, baseline readiness, queue and budget, delivery, replay, integrity, and observed per-tenant job execution.", Annotations: readOnly},
 			func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabAuditHealthInput) (*mcp.CallToolResult, *evalLabAuditHealthResult, error) {
 				user, err := requireEvalLabMCPAdmin(ctx)
 				if err != nil {
@@ -117,7 +117,8 @@ func registerEvaluationLabAuditTools(server *mcp.Server, deps EvalLabMCPDependen
 						{"production_config", "get_eval_datasets"}, {"golden_execution", "get_eval_run_history"},
 						{"golden_coverage", "get_eval_regression_metrics"}, {"production_freshness", "get_eval_leading_signals"},
 						{"detector_readiness", "get_eval_baseline_transitions"}, {"queue_and_budget", "get_eval_run_history"},
-						{"replay_readiness", "get_eval_backtests"}, {"data_integrity", "get_eval_run_history"},
+						{"replay_readiness", "get_eval_backtests"}, {"data_integrity", "get_eval_lab_job_history"},
+						{"job_execution", "get_eval_lab_job_history"},
 					} {
 						report.Checks = append(report.Checks, repository.EvalLabAuditCheck{Key: source[0], Status: "unknown",
 							ReasonCodes: []string{"source_unavailable"}, DetailTool: source[1]})
@@ -167,7 +168,7 @@ func registerEvaluationLabAuditTools(server *mcp.Server, deps EvalLabMCPDependen
 			})
 	}
 	if deps.Jobs != nil {
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_lab_job_history", Description: "Read scheduled slots and tenant Evaluation Lab artifacts in JST. Artifacts are indirect evidence; successful, failed and no-op scheduler executions remain unknown.", Annotations: readOnly},
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_lab_job_history", Description: "Read tenant Evaluation Lab execution observations, retries, and related artifacts by JST day. Artifacts are indirect evidence when tenant execution observations are absent.", Annotations: readOnly},
 			func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabAuditJobsInput) (*mcp.CallToolResult, *evalLabAuditJobsResult, error) {
 				user, err := requireEvalLabMCPAdmin(ctx)
 				if err != nil {

@@ -139,3 +139,99 @@ func TestEvalLabAuditJobsAggregateArtifactsWithoutInferringJobStatus(t *testing.
 		t.Errorf("artifact absence should stay visible independently of job status: %+v", entry)
 	}
 }
+
+func TestEvalLabAuditJobObservationsRespectSnapshotAndTenant(t *testing.T) {
+	dsn := os.Getenv("EVAL_LAB_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("EVAL_LAB_TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	owner, outsider := uuid.NewString(), uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO users(id,email) VALUES($1,$2),($3,$4)`,
+		owner, owner+"@eval-lab-observation.test", outsider, outsider+"@eval-lab-observation.test"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id IN ($1,$2)`, owner, outsider)
+	})
+	day := auditJobDay(time.Now())
+	slot := day.Add(3 * time.Hour)
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if _, err := pool.Exec(ctx, `INSERT INTO eval_lab_job_observations
+		(user_id,job_name,scheduled_slot,run_key,attempt,started_at,finished_at,status,planned_targets,
+		 processed_targets,succeeded_targets,failed_targets,error_codes)
+		VALUES ($1,$3,$5,$4,0,$5,$5,'failed',1,1,0,1,ARRAY['queue_daily_failed']),
+		       ($1,$3,$5,$4,1,$5+interval '1 minute',$5+interval '2 minutes','noop',0,0,0,0,'{}'),
+		       ($2,$6,$5,$4,0,$5,$5,'succeeded',1,1,1,0,'{}')`,
+		owner, outsider, auditQueueJob, key, slot, auditAggregateJob); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := NewEvalLabAuditJobRepo(pool)
+	filter := EvalLabAuditJobFilter{Window: EvalLabAuditWindow{From: day, Until: day.AddDate(0, 0, 1),
+		AsOf: slot.Add(90 * time.Second)}, Status: "running", Limit: 1}
+	report, err := repo.AuditJobs(ctx, owner, filter)
+	if err != nil || len(report.Entries) != 1 {
+		t.Fatalf("query at active retry: %+v, %v", report, err)
+	}
+	entry := report.Entries[0]
+	if entry.JobName != auditQueueJob || entry.Status != "running" || entry.ActualFinishedAt != nil ||
+		entry.ProcessedTargets != nil || entry.RetryCount == nil || *entry.RetryCount != 1 {
+		t.Fatalf("finish after as_of leaked or retry was hidden: %+v", entry)
+	}
+
+	filter.Window.AsOf = slot.Add(time.Hour)
+	filter.Status = "noop"
+	report, err = repo.AuditJobs(ctx, owner, filter)
+	if err != nil || len(report.Entries) != 1 || report.Truncated {
+		t.Fatalf("filtered no-op query: %+v, %v", report, err)
+	}
+	entry = report.Entries[0]
+	if entry.EvidenceSource != "job_observations" || entry.AttemptCount == nil || *entry.AttemptCount != 2 ||
+		entry.ErrorCodeCounts == nil || (*entry.ErrorCodeCounts)["queue_daily_failed"] != 1 ||
+		entry.ProcessedTargets == nil || *entry.ProcessedTargets != 0 {
+		t.Fatalf("no-op did not preserve retry evidence: %+v", entry)
+	}
+	filter.Status = "succeeded"
+	report, err = repo.AuditJobs(ctx, owner, filter)
+	if err != nil || len(report.Entries) != 0 {
+		t.Fatalf("different tenant influenced job filter: %+v, %v", report, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO eval_lab_job_observations
+		(user_id,job_name,scheduled_slot,run_key,attempt,started_at,finished_at,status,planned_targets,
+		 processed_targets,succeeded_targets,failed_targets,error_codes)
+		VALUES ($1,$2,$4,$3,0,$4,$4,'partial',3,3,2,1,ARRAY['change_detection_failed']),
+		       ($1,$5,NULL,$3,0,$4,NULL,'running',1,0,0,0,'{}')`,
+		owner, auditAggregateJob, key, slot, auditD1ShadowJob); err != nil {
+		t.Fatal(err)
+	}
+	filter.Status = "expired"
+	report, err = repo.AuditJobs(ctx, owner, filter)
+	if err != nil || len(report.Entries) != 1 || report.Entries[0].JobName != auditD1ShadowJob ||
+		report.Entries[0].FailedTargets != nil {
+		t.Fatalf("unfinished attempt should expire without proving failure: %+v, %v", report, err)
+	}
+	health, err := NewEvalLabAuditHealthRepo(pool).AuditHealth(ctx, owner, EvalLabAuditWindow{
+		From: day.AddDate(0, 0, -1), Until: day, AsOf: filter.Window.AsOf,
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range health.Checks {
+		if check.Key == "job_execution" {
+			e, ok := check.Evidence.(evalLabJobHealthEvidence)
+			if check.Status != "warning" || !ok || e.PartialOrFailedJobDays != 1 ||
+				e.ErrorCodeCounts["change_detection_failed"] != 1 {
+				t.Fatalf("aggregate failure was not tied to the preceding reporting day: %+v", check)
+			}
+			return
+		}
+	}
+	t.Fatal("missing job execution health check")
+
+}

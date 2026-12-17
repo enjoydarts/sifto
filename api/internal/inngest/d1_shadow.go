@@ -27,13 +27,22 @@ var (
 )
 
 func runD1ShadowChecks(ctx context.Context, config jevPrecheckConfig, key string, sleep func(context.Context, string, time.Duration)) (*jevPrecheckStepResult, error) {
+	return runD1ShadowChecksObserved(ctx, config, key, sleep, nil)
+}
+
+func runD1ShadowChecksObserved(ctx context.Context, config jevPrecheckConfig, key string, sleep func(context.Context, string, time.Duration), observe func(context.Context, int) func(string, int, int, int, ...string)) (*jevPrecheckStepResult, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		result, err := step.Run(ctx, fmt.Sprintf("%s-request-%d", config.StepName, attempt+1), func(callCtx context.Context) (*d1ShadowAttemptResult, error) {
+			finish := func(string, int, int, int, ...string) {}
+			if observe != nil {
+				finish = observe(callCtx, attempt+1)
+			}
 			evaluation, evalErr := config.Evaluate(callCtx, key)
 			if errors.Is(evalErr, errD1KeyNotConfigured) {
+				finish("noop", 0, 0, 0)
 				return &d1ShadowAttemptResult{Result: &jevPrecheckStepResult{Skipped: true}}, nil
 			}
 			if evalErr != nil {
@@ -41,12 +50,15 @@ func runD1ShadowChecks(ctx context.Context, config jevPrecheckConfig, key string
 				if errors.Is(evalErr, errD1KeyLookup) {
 					reason = service.JevEscalationConfigurationError
 				}
+				finish("failed", 1, 0, 1, "shadow_evaluation_failed")
 				return &d1ShadowAttemptResult{Result: jevErrorStepResult(reason, evalErr), RetryDelay: d1RetryDelay(evalErr, attempt)}, nil
 			}
 			if evaluation == nil {
+				finish("failed", 1, 0, 1, "shadow_evaluation_failed")
 				return &d1ShadowAttemptResult{Result: jevErrorStepResult(service.JevEscalationSchemaError, errors.New("D1 returned no evaluation"))}, nil
 			}
 			gate := service.EvaluateJevGate(evaluation.Dimensions, evaluation.Signals, config.Critical, config.Catalog.GatePolicy)
+			finish("succeeded", 1, 1, 0)
 			return &d1ShadowAttemptResult{Result: &jevPrecheckStepResult{Evaluation: evaluation, Gate: gate, EscalationReason: string(gate.EscalationReason)}}, nil
 		})
 		if err != nil {
@@ -123,6 +135,7 @@ func d1ShadowFn(client inngestgo.Client, db *pgxpool.Pool, keys *service.UserKey
 	}
 	deps := processItemDeps{d1: service.NewD1ClientFromCatalog(catalog), d1Catalog: catalog, keyProvider: keys, cache: cache,
 		qualityRepo: repository.NewItemQualityEvaluationRepo(db), llmUsageRepo: repository.NewLLMUsageLogRepo(db), llmExecutionRepo: repository.NewLLMExecutionEventRepo(db)}
+	observations := repository.NewEvalLabJobObservationRepo(db)
 	options, err := functionOptsWithStepConcurrency(inngestgo.FunctionOpts{
 		ID: "evaluate-d1-shadow", Name: "Evaluate D1 Shadow",
 	}, []inngestgo.ConfigStepConcurrency{{Limit: 1}})
@@ -160,7 +173,10 @@ func d1ShadowFn(client inngestgo.Client, db *pgxpool.Pool, keys *service.UserKey
 			}
 			return deps.d1.EvaluateFaithfulness(callCtx, *key, data.Title, data.Facts, data.Summary)
 		}
-		result, err := runD1ShadowChecks(ctx, config, "", step.Sleep)
+		result, err := runD1ShadowChecksObserved(ctx, config, "", step.Sleep, func(callCtx context.Context, attempt int) func(string, int, int, int, ...string) {
+			invocation := d1ShadowRequestInvocation(input.InputCtx, attempt)
+			return observations.StartForItem(callCtx, data.UserID, data.ItemID, invocation, 1)
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -168,8 +184,27 @@ func d1ShadowFn(client inngestgo.Client, db *pgxpool.Pool, keys *service.UserKey
 			return result, nil
 		}
 		_, err = step.Run(ctx, "persist-d1-evaluation", func(callCtx context.Context) (bool, error) {
-			return true, persistJevPrecheck(callCtx, deps, config, result)
+			invocation := evalLabJobInvocation(input.InputCtx, "evaluate-d1-shadow", "persist", 0, 0)
+			finish := observations.StartForItem(callCtx, data.UserID, data.ItemID, invocation, 1)
+			err := persistJevPrecheck(callCtx, deps, config, result)
+			switch {
+			case err != nil:
+				finish("failed", 1, 0, 1, "shadow_persistence_failed")
+			case result.Evaluation == nil:
+				finish("failed", 1, 0, 1, "shadow_evaluation_failed")
+			default:
+				finish("succeeded", 1, 1, 0)
+			}
+			return true, err
 		})
 		return result, err
 	})
+}
+
+func d1ShadowRequestInvocation(ctx inngestgo.InputCtx, requestNumber int) repository.EvalLabJobInvocation {
+	invocation := evalLabJobInvocation(ctx, "evaluate-d1-shadow", "request", 0, 0)
+	// Inngest counts retries independently for each durable step. Keep the
+	// application requests in order and retain each step's transport retries.
+	invocation.Attempt += (requestNumber - 1) * 1000
+	return invocation
 }

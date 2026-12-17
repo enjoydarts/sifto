@@ -109,10 +109,18 @@ func (s Store) reserve(ctx context.Context, run, item string) (*claim, error) {
 	})
 }
 
-func (s Store) perform(ctx context.Context, evaluator Evaluator, run, item string) error {
+type caseOutcome int
+
+const (
+	caseSkipped caseOutcome = iota
+	caseSucceeded
+	caseFailed
+)
+
+func (s Store) perform(ctx context.Context, evaluator Evaluator, run, item string) (caseOutcome, error) {
 	c, err := s.reserve(ctx, run, item)
 	if err != nil || c == nil {
-		return err
+		return caseSkipped, err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	result, callErr := evaluator.EvaluateFaithfulness(callCtx, c.user, c.plan.Target, c.plan.Catalog, caseInput(c.input), c.manifest)
@@ -122,19 +130,19 @@ func (s Store) perform(ctx context.Context, evaluator Evaluator, run, item strin
 	return s.complete(persistCtx, c, result, callErr)
 }
 
-func (s Store) complete(ctx context.Context, c *claim, result *service.EvalLabResult, callErr error) error {
-	_, err := transact(ctx, s.DB, func(tx pgx.Tx) (bool, error) {
+func (s Store) complete(ctx context.Context, c *claim, result *service.EvalLabResult, callErr error) (caseOutcome, error) {
+	return transact(ctx, s.DB, func(tx pgx.Tx) (caseOutcome, error) {
 		if err := reserveLock(ctx, tx, c.user); err != nil {
-			return false, err
+			return caseSkipped, err
 		}
 		var runStatus string
 		if err := tx.QueryRow(ctx, `SELECT status FROM eval_runs WHERE id=$1 FOR UPDATE`, c.run).Scan(&runStatus); err != nil {
-			return false, err
+			return caseSkipped, err
 		}
 		var finished bool
 		if err := tx.QueryRow(ctx, `SELECT finished_at IS NOT NULL FROM eval_attempts
 			WHERE run_id=$1 AND dataset_item_id=$2 AND attempt=$3 FOR UPDATE`, c.run, c.item, c.number).Scan(&finished); err != nil || finished {
-			return false, err
+			return caseSkipped, err
 		}
 		state, errorCode := "error", "provider_response_unknown"
 		observation := Document{"cost_status": "unknown", "attempts": c.number}
@@ -177,7 +185,7 @@ func (s Store) complete(ctx context.Context, c *claim, result *service.EvalLabRe
 				_, err := tx.Exec(ctx, `UPDATE eval_run_results SET status='skipped',finished_at=now(),error_code=$2
 					WHERE run_id=$1 AND status='pending'`, c.run, errorCode)
 				if err != nil {
-					return false, err
+					return caseSkipped, err
 				}
 			case providerErr.StatusCode >= 500:
 				errorCode = "provider_unavailable"
@@ -196,7 +204,7 @@ func (s Store) complete(ctx context.Context, c *claim, result *service.EvalLabRe
 			_, err := tx.Exec(ctx, `UPDATE eval_run_results SET status='skipped',finished_at=now(),error_code=$2
 				WHERE run_id=$1 AND status='pending'`, c.run, errorCode)
 			if err != nil {
-				return false, err
+				return caseSkipped, err
 			}
 		}
 		if isProviderAttempt {
@@ -215,7 +223,7 @@ func (s Store) complete(ctx context.Context, c *claim, result *service.EvalLabRe
 				RETURNING id::text`, fmt.Sprintf("eval-lab:%s:%s:%d", c.run, c.item, c.number), c.user, c.plan.Target.Provider, model,
 				c.plan.Target.RequestedModel, c.run, c.key, pricing, input, output, cost).Scan(&id)
 			if err != nil {
-				return false, err
+				return caseSkipped, err
 			}
 			usageID = &id
 		}
@@ -223,20 +231,25 @@ func (s Store) complete(ctx context.Context, c *claim, result *service.EvalLabRe
 			provider_attempted=$6,reserved_usd=CASE WHEN $6 THEN reserved_usd ELSE 0 END
 			WHERE run_id=$1 AND dataset_item_id=$2 AND attempt=$3`, c.run, c.item, c.number, cost, usageID, isProviderAttempt)
 		if err != nil {
-			return false, err
+			return caseSkipped, err
 		}
 		_, err = tx.Exec(ctx, `UPDATE eval_run_results SET status=$3,observation=$4,error_code=nullif($5,''),
 			finished_at=CASE WHEN $3='pending' THEN NULL ELSE now() END WHERE run_id=$1 AND dataset_item_id=$2`,
 			c.run, c.item, state, observation, errorCode)
 		if err != nil {
-			return false, err
+			return caseSkipped, err
 		}
-		return true, finishRun(ctx, tx, c.run)
+		if err := finishRun(ctx, tx, c.run); err != nil {
+			return caseSkipped, err
+		}
+		if state == "pass" || state == "review" {
+			return caseSucceeded, nil
+		}
+		return caseFailed, nil
 	})
-	return err
 }
 
-func (s Store) recoverExpired(ctx context.Context) error {
+func (s Store) recoverExpired(ctx context.Context, observe JobObserver) error {
 	rows, err := s.DB.Query(ctx, `SELECT a.run_id::text,a.dataset_item_id::text,a.user_id::text,a.attempt,r.plan,x.case_key
 		FROM eval_attempts a JOIN eval_runs r ON r.id=a.run_id JOIN eval_run_results x
 			ON x.run_id=a.run_id AND x.dataset_item_id=a.dataset_item_id
@@ -252,8 +265,16 @@ func (s Store) recoverExpired(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	counts := make(map[string]int)
+	for _, item := range expired {
+		counts[item.user]++
+	}
+	batch := startCaseObservations(ctx, observe, counts)
+	defer batch.finish()
 	for i := range expired {
-		if err := s.complete(ctx, &expired[i], nil, context.DeadlineExceeded); err != nil {
+		outcome, err := s.complete(ctx, &expired[i], nil, context.DeadlineExceeded)
+		batch.record(expired[i].user, outcome, err)
+		if err != nil {
 			return err
 		}
 	}
@@ -261,11 +282,15 @@ func (s Store) recoverExpired(ctx context.Context) error {
 }
 
 func (s Store) ProcessQueue(ctx context.Context, evaluator Evaluator) (int, error) {
-	if err := s.recoverExpired(ctx); err != nil {
+	return s.ProcessQueueObserved(ctx, evaluator, nil, nil)
+}
+
+func (s Store) ProcessQueueObserved(ctx context.Context, evaluator Evaluator, observe, observeExpired JobObserver) (int, error) {
+	if err := s.recoverExpired(ctx, observeExpired); err != nil {
 		return 0, err
 	}
-	rows, err := s.DB.Query(ctx, `SELECT run_id,dataset_item_id FROM (
-		SELECT x.run_id::text AS run_id,x.dataset_item_id::text AS dataset_item_id,r.created_at,
+	rows, err := s.DB.Query(ctx, `SELECT run_id,dataset_item_id,user_id FROM (
+		SELECT x.run_id::text AS run_id,x.dataset_item_id::text AS dataset_item_id,r.user_id::text AS user_id,r.created_at,
 			row_number() OVER(PARTITION BY r.user_id,r.plan->'manifest'->>'provider' ORDER BY r.created_at,r.id,x.case_key) AS slot
 		FROM eval_run_results x JOIN eval_runs r ON r.id=x.run_id
 		WHERE r.status IN ('queued','running') AND x.status='pending'
@@ -276,24 +301,40 @@ func (s Store) ProcessQueue(ctx context.Context, evaluator Evaluator) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) ([2]string, error) {
-		var ids [2]string
-		err := row.Scan(&ids[0], &ids[1])
-		return ids, err
+	type workItem struct{ run, item, user string }
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (workItem, error) {
+		var c workItem
+		err := row.Scan(&c.run, &c.item, &c.user)
+		return c, err
 	})
 	if err != nil {
 		return 0, err
 	}
+	counts := make(map[string]int)
+	for _, item := range items {
+		counts[item.user]++
+	}
+	batch := startCaseObservations(ctx, observe, counts)
+	defer batch.finish()
+	type workResult struct {
+		user    string
+		outcome caseOutcome
+		err     error
+	}
 	var wg sync.WaitGroup
-	failures := make(chan error, len(items))
-	for _, ids := range items {
-		wg.Go(func() { failures <- s.perform(ctx, evaluator, ids[0], ids[1]) })
+	results := make(chan workResult, len(items))
+	for _, item := range items {
+		wg.Go(func() {
+			outcome, err := s.perform(ctx, evaluator, item.run, item.item)
+			results <- workResult{item.user, outcome, err}
+		})
 	}
 	wg.Wait()
-	close(failures)
+	close(results)
 	var result error
-	for err := range failures {
-		result = errors.Join(result, err)
+	for work := range results {
+		batch.record(work.user, work.outcome, work.err)
+		result = errors.Join(result, work.err)
 	}
 	return len(items), result
 }

@@ -2,9 +2,9 @@
 
 ## 接続とツール公開の確認
 
-調査基準は `1b9f96f4200bf19981c56bb6204ebea8c24c2cfa` (#234)。この時点のローカル HTTP サーバーでは、利用状況・運用ツール14個と Evaluation Lab ツール19個の計33個を確認した。本変更では監査ツールを3個追加するため、依存関係がそろったサーバーでの期待値は計36個。既存ツールの引数・既定期間・管理APIの契約は従来どおり。
+監査ツール追加前の `1b9f96f4200bf19981c56bb6204ebea8c24c2cfa` (#234) では、利用状況・運用ツール14個と Evaluation Lab ツール19個の計33個を確認した。#235 の本番稼働版 `ac28e6e3` では、2026-12-17 JST に認可済み接続で監査ツール3個を含む計36個の公開と、監査ツールの読み取りを確認した。P2は既存ツールの応答にジョブ観測を追加するため、公開ツールの期待値は36個。
 
-2026-12-17 JST の読み取り確認では、本番 API・Worker・Web のヘルスと Inngest 同期、migration `182` / `dirty=false` を確認した。正規の保護リソースは `https://api.sifto.net/mcp`。OAuth issuer は `https://clerk.sifto.net`、必要スコープは `llm_usage:read`。ChatGPT 接続では同スコープの許可が確認でき、公開ツールは従来の14個だった。確認用のクライアントに対する Clerk の動的登録は HTTP 403 を返した。既存の認可済みクライアントからの本番一覧と、ツール数の差が生じている箇所は未確認。
+正規の保護リソースは `https://api.sifto.net/mcp`。OAuth issuer は `https://clerk.sifto.net`、必要スコープは `llm_usage:read`。#235 の確認時には本番 API・Worker・Web のヘルスと Inngest 同期、migration `182` / `dirty=false` を確認した。P2の確認時は稼働 SHA と migration `183` / `dirty=false` を照合する。
 
 本番で確認する場合は、利用環境への読み取り承認を得た Prompt administrator が、認可済みの Clerk OAuth クライアントを使用する。
 
@@ -70,7 +70,7 @@
 }
 ```
 
-`job_name` の許可値は次の表の5つ。現行の `status` は `unknown` のみ指定できる。文字列フィルターの空文字はフィルター省略と同じ扱い。
+`job_name` の許可値は次の表の5つ。P2の `status` は `unknown`、`running`、`expired`、`succeeded`、`noop`、`partial`、`failed`。文字列フィルターの空文字はフィルター省略と同じ扱い。
 
 ## 応答と判定
 
@@ -97,6 +97,13 @@
 
 総合状態は重大、低下・警告、未確認の順で優先する。意図的な無効化がある場合は理由を確認する。日次確認は昨日までを対象に04:00 JST以降に行う。Golden と本番の主要日次ジョブは03:00 JSTが予定時刻。遅延分は直近3日の再集計で改訂される。記事コホートは記事作成日の終了から24時間後に成熟する。過去の設定証跡が欠ける期間は、現在の設定から当時の予定を確定できない。
 
+日次運用は昨日の1日分で予定Runと集計成果物を確認し、昨日までの7日間で系列の比較可能性と基準の不足を確認する。直近の実行が完了していても、比較基準を集めている間や過去の設定証跡が不足している間は、期間全体の判定に `degraded` または `unknown` が残る。
+
+- Goldenの基準不足は `get_eval_golden_series` で確認する。同一fingerprintで、固定50ケースの完了済み日次Runが有効45件以上かつcoverage 90%以上の日を、異なるJST日で7日以上集める。
+- 本番の基準不足は `get_eval_baseline_transitions` と `get_eval_leading_signals` で確認する。設定が確認できる同一系列・同一fingerprintで、既定のサンプル条件を満たす日を7日以上集める。評価器は有効100件以上、ルーティングは既知の決定100件以上かつ決定coverage 90%以上が目安。設定不明の過去データは参考観測として読む。
+- 候補作成と管理者による理由付き承認は管理画面の手順で行う。新しい基準の承認で過去のRunの比較結果や当時の予定を確定することはできない。
+- `no_saved_backtest_report` は保存済みレポートが見つからない状態を示す。必要に応じて保持データを使う履歴リプレイを検討する。[導入と調査](V3-OPERATIONS.md#履歴リプレイ)
+
 ### 配送
 
 `entries` と配送状況集計は outbox の `created_at` を JST で絞り込む。適格性の `eligible_count`・`missing_eligible_count`・`overdue_missing_count` は、outbox がない場合も判定できるよう、対象期間中に観測されたアラートの日時を基準にする。現在の状態、severity、チャネルの現在の opt-in 時刻を適用する。状態フィルターは outbox の履歴と件数に適用され、適格性の集計には適用されない。対象アラートとチャネルの組ごとに数える。
@@ -121,7 +128,9 @@
 | `deliver-evaluation-lab-alerts` | 5分おき | outbox 行の作成・初回 claim・プロバイダー受付時刻 |
 | `evaluate-d1-shadow` | イベント起動 | `d1-shadow-v1` として保存された本番D1 shadow評価 |
 
-`evidence_source=derived_artifacts`、`observability=historical_execution_unavailable`、ジョブの `status=unknown` がP1の範囲。成果物の種類・件数・初回と最終時刻は `artifact_*` / `first_artifact_at` / `last_artifact_at` を見る。成果物がなければ `artifact_state=no_artifacts`。開始・終了、実行ID、最後の成功や試行、ジョブとしての処理数・失敗数は直接証跡がないため `null`。外側の Inngest 成功だけでは、個別テナントの集計が部分失敗したか判定できない。
+P2では直接観測がある行に `evidence_source=job_observations` と `observability=direct_tenant_observation` が付く。状態と処理件数は各論理実行の最新試行を基に日単位で集計する。実行中・期限切れの試行が含まれると処理件数は `null`。試行数・再試行数と `error_code_counts` は、再試行で復旧したものも含めて保持済み試行から集計する。単一の論理実行を示す行の `job_run_id` は不透明な相関ID。健全性の `job_execution` でも、直接観測された範囲の失敗・部分失敗、未完了や期限切れを確認できる。
+
+直接観測がない行の状態は `unknown`。導入前は `historical_execution_unavailable`、導入後に対象テナントの観測がない範囲は `tenant_execution_unobserved`、保持期限外は `observation_retention_expired` として扱う。予定前の枠は `scheduled_slot_not_due`。成果物の種類・件数・初回と最終時刻は `artifact_*` / `first_artifact_at` / `last_artifact_at` に残り、成果物だけの行は `evidence_source=derived_artifacts`。成果物がなければ `artifact_state=no_artifacts`。外側の Inngest 成功だけでは、個別テナントの集計が部分失敗したか判定できない。
 
 ### 応答例
 
@@ -149,6 +158,9 @@
     "succeeded_targets":null,
     "failed_targets":null,
     "error_code_counts":null,
+    "attempt_count":null,
+    "retry_count":null,
+    "expired_runs":null,
     "last_success":null,
     "last_attempt":null,
     "evidence_source":"derived_artifacts",
@@ -182,14 +194,16 @@ docker compose exec -T api /usr/local/go/bin/go test ./...
 docker compose exec -T -e EVAL_LAB_TEST_DATABASE_URL api /usr/local/go/bin/go test ./internal/repository -run 'TestEvalLabAudit' -count=1 -v
 ```
 
-統合テストの `EVAL_LAB_TEST_DATABASE_URL` に使い捨てローカル DB の接続先を指定し、その DB に現行 migration を適用しておく。本追加に専用 migration はない。MCP の `initialize` / `tools/list` と3ツールのテスト、期限切れ・改ざんカーソル、JST 境界、別テナント、古い配送履歴と opt-in、異常時の `unknown`、出力項目を確認する。検証中の実行、送信、再評価、閾値変更は行わず、実プロバイダーの代わりにモックを使用する。
+統合テストの `EVAL_LAB_TEST_DATABASE_URL` に使い捨てローカル DB の接続先を指定し、migration `183` を含む現行 migration を適用しておく。MCP の `initialize` / `tools/list` と3ツールのテスト、期限切れ・改ざんカーソル、JST 境界、別テナント、古い配送履歴と opt-in、異常時の `unknown`、出力項目を確認する。プロバイダーを使うテストではモックを使用する。
 
-## P2 の検討範囲
+## P2 ジョブ観測の運用
 
-追跡対象のコード上では、既存 Inngest クライアントにテナント単位で安全に直接履歴を読む境界がない。現行P1の直接ジョブ状態は `unknown`。P2 は、適切なユーザー単位の読み取り境界が本番にあると確認できた場合に、その保持期間とアクセス制約をレビューするところから始める。
+Migration `183` は `eval_lab_job_observations` に、上表の5ジョブの直接証跡を保存する。テナントと論理実行のダイジェスト、再試行番号で試行を区別し、同一試行の重複を防ぐ。D1 shadowは永続化されるステップの単位で観測する。保持期間は90日。通常の日次集計ジョブで期限を過ぎた行を少量ずつ削除する。
 
-境界がなければ、専用 migration でジョブの観測を追加する案を検討する。対象ユーザーが分かった実行で、テナントID、ジョブ名、予定枠、論理実行の不透明な相関ID、試行、開始・終了、処理・成功・失敗の件数、許可された失敗コードと revision を記録する。インデックスはテナント、ジョブ、予定枠の範囲読みを中心に設計し、同じ試行の再送を冪等化しながら、再試行による初回失敗の消失を防ぐ。Retention の初期案は90日。運用承認の上で適用し、導入前・保持期限切れ・対象テナント不明・期限切れ heartbeat を区別する。無処理の完了は対象確定後に明示的に記録し、外側の全体失敗を各テナントに複製しない。監査での読み取りは既存の Prompt administrator とテナント境界で行う。
+無処理の完了 `noop` は対象テナントを確定して処理対象がなかったことを確認した場合に記録する。配送とキュー処理の無処理観測はそれぞれ通知を有効にしたテナント、日次スケジュールを有効にしたテナントが対象で、対象確認が完了した場合に最大で1時間に1件記録する。全体ジョブが対象テナントを確定する前に失敗した場合、その失敗を個別テナントに帰属させない。開始から30分経過して終了記録がない最新試行は監査上 `expired` として読む。
 
-観測処理は既存ジョブの評価結果と再試行を変えない。記録経路の障害や計測の負荷で既存ジョブに影響が出た場合は観測の有効化を止め、影響範囲の直接証跡を未確認に戻す。計測開始・停止、保持、ロールバック、読み取り性能の基準を別変更で確定する。
+観測の保存には短いタイムアウトを設け、書き込みが失敗しても元のジョブの処理と再試行を続ける。読み取り時にも保持期間を適用するため、削除処理が遅れても保持期限を過ぎた試行は集計から外れる。記録経路に問題が起きた場合は、APIの実行時環境に `EVAL_LAB_JOB_TELEMETRY_DISABLED=true` を設定してAPIを再起動すると新しい観測の収集を停止できる。既存の観測は保持期限内なら同じ読み取りツールで参照でき、収集停止期間に記録がない枠の直接証跡は未確認となる。
 
-独立した20ケースの日次 Canary、代表・挑戦セットの昇格・退役、旧新評価器を7日間並走させる移行管理と自動中止条件は別検討。現行の固定Golden、更新型Dataset、非同期本番D1 shadowだけから、これらが稼働しているとは判定できない。
+導入後は通常のスケジュールによる実行を待ち、観測されたテナントの範囲で同じMCPツールから状態と試行数を照合する。直近の実行だけを確認する場合は当日を含む範囲を指定し、`period.provisional` を確認する。
+
+独立した20ケースの日次 Canary、代表・挑戦セットの昇格・退役、旧新評価器を7日間並走させる移行管理と自動中止条件は、評価ラボ仕様の別範囲。

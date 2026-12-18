@@ -99,7 +99,7 @@ Shadowの期待ラベルに対する誤通過やケース単位の差分はこ�
 
 `compare_eval_runs` の `comparison_kind` と `changed_fields` は、保存済みハッシュで確認した実効評価条件（リクエストと判定ルール）に基づく。`configured_comparison_kind` と `configured_changed_fields` は記録上の設定値の差も考慮した分類で、`configuration_differences` には確認できる設定値の差とその用途、または設定値が不明であることを記録する。Jev/D1のSystemOne APIでは `max_output_tokens` は費用見積もり用の設定であり、評価リクエストには送信されない。そのため、モデルと見積もり上限が異なる場合は実行条件の比較と設定値の比較で分類が異なる。
 
-ケース単位の保存済み評価値を確認するときは、`compare_eval_runs` の `old_run_id` と `new_run_id` に加えて `include_case_scores=true` を指定する。`case_limit`（既定・最大50）と `case_offset`（既定0）で取得ページを指定できる。比較可能な共通ケースについて、各側の判定、保存された総合スコア、最低confidence、および評価項目ごとの正規化スコア、providerの生スコア、confidenceを返す。総合スコアとconfidenceは0〜1、項目別生スコアは0〜4で、保存されていない値は `null` とする。未加工のproviderレスポンスは保存されておらず、MCPでは取得できない。記事本文、プロンプト、providerリクエストID、評価レスポンス由来の任意の文字列は返さない。
+`compare_eval_runs` は `old_run_id` と `new_run_id` の指定だけで、ケース単位の保存済み評価値を最大50件返す。集計のみ必要なら `include_case_scores=false` を指定する。`case_limit`（既定・最大50）と `case_offset`（既定0）で取得ページを指定できる。比較可能な共通ケースについて、各側の判定、保存された総合スコア、最低confidence、および評価項目ごとの正規化スコア、providerの生スコア、confidenceを返す。総合スコアとconfidenceは0〜1、項目別生スコアは0〜4で、保存されていない値は `null` とする。未加工のproviderレスポンスは保存されておらず、MCPでは取得できない。記事本文、プロンプト、providerリクエストID、評価レスポンス由来の任意の文字列は返さない。
 
 ### 健全性
 

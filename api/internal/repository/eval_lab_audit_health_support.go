@@ -10,6 +10,13 @@ import (
 )
 
 type evalLabAuditBudgetEvidence struct {
+	BudgetDay              string     `json:"budget_day"`
+	DailyProviderAttempts  int        `json:"daily_provider_attempts"`
+	DailyInFlightCalls     int        `json:"daily_in_flight_calls"`
+	DailyCallsRemaining    *int       `json:"daily_calls_remaining"`
+	DailyCallLimitReached  *bool      `json:"daily_call_limit_reached"`
+	DailyBudgetAccounted   float64    `json:"daily_budget_accounted_usd"`
+	DailyCostRemaining     *float64   `json:"daily_cost_remaining_usd"`
 	Queued                 int        `json:"queued"`
 	Running                int        `json:"running"`
 	OldestQueuedAt         *time.Time `json:"oldest_queued_at"`
@@ -35,6 +42,8 @@ type evalLabAuditBudgetEvidence struct {
 
 func evalLabAuditBudget(ctx context.Context, tx pgx.Tx, user string, w EvalLabAuditWindow) (string, string, any, error) {
 	var e evalLabAuditBudgetEvidence
+	day := w.AsOf.In(evaluationReportingZone).Format(time.DateOnly)
+	e.BudgetDay = day
 	err := tx.QueryRow(ctx, `
 	WITH reserved AS (
 		SELECT a.*,r.experiment_group_id FROM eval_attempts a JOIN eval_runs r ON r.id=a.run_id AND r.user_id=a.user_id
@@ -56,6 +65,12 @@ func evalLabAuditBudget(ctx context.Context, tx pgx.Tx, user string, w EvalLabAu
 			   count(*) FILTER (WHERE a.started_at<$4::timestamptz-interval '5 minutes') expired
 		FROM eval_attempts a JOIN eval_runs r ON r.id=a.run_id AND r.user_id=a.user_id
 		WHERE a.user_id=$1 AND a.finished_at IS NULL AND a.started_at<=$4 AND r.status IN ('queued','running')
+	), daily AS (
+		SELECT count(*) FILTER(WHERE a.provider_attempted) calls,
+			count(*) FILTER(WHERE a.provider_attempted AND a.finished_at IS NULL AND r.status IN ('queued','running')) in_flight,
+			coalesce(sum(greatest(a.reserved_usd,coalesce(a.cost_usd,0))),0)::float8 accounted
+		FROM eval_attempts a JOIN eval_runs r ON r.id=a.run_id AND r.user_id=a.user_id
+		WHERE a.user_id=$1 AND a.reserved_day=$5::date AND a.started_at<=$4
 	)
 	SELECT (SELECT queued FROM queue),(SELECT running FROM queue),(SELECT queued_at FROM queue),(SELECT running_at FROM queue),
 		(SELECT expires_at FROM expiry),(SELECT expired FROM expiry),
@@ -68,11 +83,13 @@ func evalLabAuditBudget(ctx context.Context, tx pgx.Tx, user string, w EvalLabAu
 		(SELECT coalesce(max(accounted),0)::float8 FROM groups),
 		(SELECT daily_cost_limit::float8 FROM eval_schedules WHERE user_id=$1),
 		(SELECT call_limit FROM eval_schedules WHERE user_id=$1),
-		(SELECT group_cost_limit::float8 FROM eval_schedules WHERE user_id=$1)
-	FROM reserved`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf).
+		(SELECT group_cost_limit::float8 FROM eval_schedules WHERE user_id=$1),
+		(SELECT calls FROM daily),(SELECT in_flight FROM daily),(SELECT accounted FROM daily)
+	FROM reserved`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf, day).
 		Scan(&e.Queued, &e.Running, &e.OldestQueuedAt, &e.OldestRunningAt, &e.OldestAttemptExpiresAt, &e.ExpiredAttempts,
 			&e.ProviderAttempts, &e.UnknownPriceAttempts, &e.ReservedUSD, &e.KnownCostUSD, &e.BudgetAccountedUSD, &e.SkippedDueToBudget,
-			&e.PeakDailyAccountedUSD, &e.PeakDailyCalls, &e.PeakGroupAccountedUSD, &e.CurrentDailyLimitUSD, &e.CurrentCallLimit, &e.CurrentGroupLimitUSD)
+			&e.PeakDailyAccountedUSD, &e.PeakDailyCalls, &e.PeakGroupAccountedUSD, &e.CurrentDailyLimitUSD, &e.CurrentCallLimit, &e.CurrentGroupLimitUSD,
+			&e.DailyProviderAttempts, &e.DailyInFlightCalls, &e.DailyBudgetAccounted)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -82,10 +99,18 @@ func evalLabAuditBudget(ctx context.Context, tx pgx.Tx, user string, w EvalLabAu
 	}
 	if e.CurrentCallLimit != nil {
 		e.PeakCallLimitRatio = evaluationFraction(e.PeakDailyCalls, *e.CurrentCallLimit)
+		remaining := max(0, *e.CurrentCallLimit-e.DailyProviderAttempts)
+		reached := e.DailyProviderAttempts >= *e.CurrentCallLimit
+		e.DailyCallsRemaining = &remaining
+		e.DailyCallLimitReached = &reached
 	}
 	if e.CurrentGroupLimitUSD != nil {
 		value := e.PeakGroupAccountedUSD / *e.CurrentGroupLimitUSD
 		e.PeakGroupLimitRatio = &value
+	}
+	if e.CurrentDailyLimitUSD != nil {
+		remaining := max(0, *e.CurrentDailyLimitUSD-e.DailyBudgetAccounted)
+		e.DailyCostRemaining = &remaining
 	}
 	switch {
 	case e.ExpiredAttempts > 0:

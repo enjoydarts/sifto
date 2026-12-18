@@ -166,11 +166,15 @@ func (r *EvaluationLabProductionRepo) MarkReviewCompleted(ctx context.Context, i
 }
 
 func (r *EvaluationLabProductionRepo) BackfillSignals(ctx context.Context, userID string, since, until time.Time) error {
-	return r.BackfillSignalsAsOf(ctx, userID, since, until, time.Now())
+	return r.backfillSignalsAsOf(ctx, userID, since, until, time.Now(), true)
 }
 
 // BackfillSignalsAsOf uses the same scheduled cutoff on retried cron deliveries.
 func (r *EvaluationLabProductionRepo) BackfillSignalsAsOf(ctx context.Context, userID string, since, until, cutoff time.Time) error {
+	return r.backfillSignalsAsOf(ctx, userID, since, until, cutoff, false)
+}
+
+func (r *EvaluationLabProductionRepo) backfillSignalsAsOf(ctx context.Context, userID string, since, until, cutoff time.Time, allowLegacyPairReaggregation bool) error {
 	start := since.In(evaluationReportingZone)
 	end := until.In(evaluationReportingZone)
 	if end.Before(start) {
@@ -180,7 +184,7 @@ func (r *EvaluationLabProductionRepo) BackfillSignalsAsOf(ctx context.Context, u
 		return fmt.Errorf("production signal backfill is limited to 366 days")
 	}
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
-		if err := r.aggregateDayAsOf(ctx, userID, day, cutoff); err != nil {
+		if err := r.aggregateDayAsOf(ctx, userID, day, cutoff, allowLegacyPairReaggregation); err != nil {
 			return err
 		}
 	}
@@ -490,7 +494,7 @@ func (r *EvaluationLabProductionRepo) DetectChangesAsOf(ctx context.Context, use
 			return err
 		}
 	}
-	if err := detectProductionPairChanges(ctx, tx, userID, localDay); err != nil {
+	if err := detectProductionPairChanges(ctx, tx, userID, localDay, cutoff); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

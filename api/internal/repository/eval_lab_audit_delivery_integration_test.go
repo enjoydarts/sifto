@@ -139,3 +139,27 @@ func TestEvalLabAuditDeliveryFiltersAndProjectsTenantHistory(t *testing.T) {
 	}
 
 }
+
+func TestEvalLabDeliveryChannelStatus(t *testing.T) {
+	enabledAt := time.Now()
+	for _, tc := range []struct {
+		name    string
+		channel EvalLabAuditDeliveryChannel
+		want    string
+	}{
+		{"disabled", EvalLabAuditDeliveryChannel{}, "disabled"},
+		{"no target", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt}, "no_target"},
+		{"daily quota", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, QuotaBlockedCount: 2}, "daily_quota"},
+		{"pending retry", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, RetryPendingCount: 1}, "retry_pending"},
+		{"configuration stopped", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ConfigurationStoppedCount: 1}, "configuration_stop"},
+		{"exhausted", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ExhaustedCount: 1}, "attempts_exhausted"},
+		{"no successful post-fix acceptance", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, AcceptedCount: 1}, "no_success_since_fix"},
+		{"provider accepted", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, AcceptedCount: 1, AcceptedSinceFixCount: 1}, "provider_accepted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := evalLabDeliveryChannelStatus(tc.channel); got != tc.want {
+				t.Fatalf("status=%s want=%s", got, tc.want)
+			}
+		})
+	}
+}

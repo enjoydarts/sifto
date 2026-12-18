@@ -48,14 +48,13 @@ type jevPrecheckConfig struct {
 }
 
 func executeFactsQualityGate(ctx context.Context, deps processItemDeps, data processItemEventData, itemID string, userID *string, attempt int, title *string, content string, facts []string) string {
-	paired := deps.jev != nil && deps.d1 != nil
 	jevConfig := jevPrecheckConfig{
 		Provider: "jev", Catalog: deps.jevCatalog, Client: deps.jev,
 		StepName: jevStepName("check-facts", deps.jevCatalog.GatePolicy.Version, attempt), Kind: "facts", Purpose: "facts_check_precheck",
 		Attempt: attempt, UserID: userID, SourceID: &data.SourceID, ItemID: &itemID,
 		Critical:       []string{"source_support", "contradiction_free"},
-		LogicalTrigger: data.TriggerID, PairPlanned: &paired,
-		Title: ptrStringValue(title), Facts: facts, Content: content,
+		LogicalTrigger: data.TriggerID,
+		Title:          ptrStringValue(title), Facts: facts, Content: content,
 		Evaluate: func(callCtx context.Context, key string) (*service.JevEvaluation, error) {
 			return deps.jev.EvaluateFacts(callCtx, key, ptrStringValue(title), content, facts)
 		},
@@ -72,14 +71,13 @@ func executeFactsQualityGate(ctx context.Context, deps processItemDeps, data pro
 }
 
 func executeFaithfulnessQualityGate(ctx context.Context, deps processItemDeps, data processItemEventData, itemID string, userID *string, attempt int, title *string, facts []string, summary string) string {
-	paired := deps.jev != nil && deps.d1 != nil
 	jevConfig := jevPrecheckConfig{
 		Provider: "jev", Catalog: deps.jevCatalog, Client: deps.jev,
 		StepName: jevStepName("check-summary-faithfulness", deps.jevCatalog.GatePolicy.Version, attempt), Kind: "faithfulness", Purpose: "faithfulness_check_precheck",
 		Attempt: attempt, UserID: userID, SourceID: &data.SourceID, ItemID: &itemID,
 		Critical: []string{"facts_support", "contradiction_free"},
 		Title:    ptrStringValue(title), Facts: facts, Candidate: summary,
-		LogicalTrigger: data.TriggerID, PairPlanned: &paired,
+		LogicalTrigger: data.TriggerID,
 		Evaluate: func(callCtx context.Context, key string) (*service.JevEvaluation, error) {
 			return deps.jev.EvaluateFaithfulness(callCtx, key, ptrStringValue(title), facts, summary)
 		},

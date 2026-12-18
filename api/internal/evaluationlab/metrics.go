@@ -20,6 +20,7 @@ type caseResult struct {
 	Request    string
 	Semantic   string
 	Status     string
+	ErrorCode  string
 	Truth      string
 	Action     string
 	Severity   string
@@ -82,7 +83,7 @@ func frozenGoldenReady(planned, validCount int, coverage float64) bool {
 }
 
 func resultRows(ctx context.Context, db queryer, run string) ([]caseResult, error) {
-	rows, err := db.Query(ctx, `SELECT x.case_key,x.manifest->>'request_hash',x.manifest->>'semantic_input_hash',x.status,
+	rows, err := db.Query(ctx, `SELECT x.case_key,coalesce(x.manifest->>'request_hash',''),coalesce(x.manifest->>'semantic_input_hash',''),x.status,coalesce(x.error_code,''),
 		i.snapshot->>'expected_truth',i.snapshot->>'expected_action',i.snapshot->>'severity',i.snapshot->'issue_tags',
 		x.observation->'raw_score',x.observation->'confidence',coalesce(x.observation->'criteria_scores','{}'),
 		coalesce(x.observation->>'returned_model_id',''),x.observation->'latency_ms',x.observation->'cost_usd'
@@ -92,7 +93,7 @@ func resultRows(ctx context.Context, db queryer, run string) ([]caseResult, erro
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (caseResult, error) {
 		var x caseResult
-		err := row.Scan(&x.Key, &x.Request, &x.Semantic, &x.Status, &x.Truth, &x.Action, &x.Severity, &x.Tags,
+		err := row.Scan(&x.Key, &x.Request, &x.Semantic, &x.Status, &x.ErrorCode, &x.Truth, &x.Action, &x.Severity, &x.Tags,
 			&x.Score, &x.Confidence, &x.Criteria, &x.Model, &x.LatencyMS, &x.CostUSD)
 		return x, err
 	})
@@ -1075,7 +1076,7 @@ func (s Store) Compare(ctx context.Context, user, oldID, newID string) (Document
 	oldThreshold, _ := old["criterion_threshold"].(float64)
 	newThreshold, _ := newRun["criterion_threshold"].(float64)
 	return Document{"comparison_kind": kind, "changed_fields": changed, "matched_count": n, "coverage": coverage, "paired_summary": paired,
-		"calibration_delta_pp": delta, "transitions": transitions, "transition_breakdown": transitionBreakdown(left, right), "cases": pairs, "status": status, "policy_flags": flags,
+		"calibration_delta_pp": delta, "case_audit": caseAudit(oldRows, newRows), "transitions": transitions, "transition_breakdown": transitionBreakdown(left, right), "cases": pairs, "status": status, "policy_flags": flags,
 		"baseline": old, "candidate": newRun, "baseline_paired_metrics": aggregate(left, oldThreshold), "candidate_paired_metrics": aggregate(right, newThreshold)}, nil
 }
 
@@ -1122,4 +1123,333 @@ func (s Store) ReviewUpgrade(ctx context.Context, user string, in UpgradeInput) 
 		}
 		return doc, audit(ctx, tx, user, "upgrade_review_saved", Document{"review_id": doc["id"], "status": in.Status})
 	})
+}
+
+// signedDeltas summarizes candidate minus reference on common observed cases.
+// The signed distribution retains direction even when average change is zero.
+func signedDeltas(values []float64) Document {
+	if len(values) == 0 {
+		return Document{"count": 0, "mean": nil, "p10": nil, "median": nil, "p90": nil, "mean_absolute_delta": nil, "increased": 0, "decreased": 0, "unchanged": 0}
+	}
+	d := summarize(values, 0)
+	var abs float64
+	var increased, decreased, unchanged int
+	for _, v := range values {
+		abs += math.Abs(v) / float64(len(values))
+		switch {
+		case v > 1e-10:
+			increased++
+		case v < -1e-10:
+			decreased++
+		default:
+			unchanged++
+		}
+	}
+	return Document{"count": d.Count, "mean": d.Mean, "p10": d.P10, "median": d.Median, "p90": d.P90, "mean_absolute_delta": abs, "increased": increased, "decreased": decreased, "unchanged": unchanged}
+}
+
+func caseAuditSafeError(code string) string {
+	switch code {
+	case "provider_response_unknown", "returned_model_mismatch", "rate_limited", "provider_authentication", "provider_unavailable", "provider_rejected", "dispatch_preflight_failed", "schedule_disabled", "budget_exhausted", "canceled":
+		return code
+	default:
+		return "unknown"
+	}
+}
+
+func caseAuditCriterion(key string) bool {
+	return oneOf(key, "source_support", "facts_support", "contradiction_free", "coverage", "inference_control", "specificity", "entity_numeric_accuracy")
+}
+
+func scoreDelta(a, b *float64, dest []float64) []float64 {
+	if a != nil && b != nil && !math.IsNaN(*a) && !math.IsNaN(*b) && !math.IsInf(*a, 0) && !math.IsInf(*b, 0) {
+		return append(dest, *b-*a)
+	}
+	return dest
+}
+
+func caseAudit(reference, candidate []caseResult) Document {
+	left := make(map[string]caseResult, len(reference))
+	right := make(map[string]caseResult, len(candidate))
+	for _, x := range reference {
+		left[x.Key] = x
+	}
+	for _, x := range candidate {
+		right[x.Key] = x
+	}
+	counts := map[string]int{"planned_cases": len(left), "reference_only": 0, "candidate_only": 0, "shared_case_key": 0, "shared_semantic_input": 0, "semantic_mismatch": 0, "semantic_unknown": 0, "exact_request": 0, "different_request": 0, "unknown_request": 0, "common_valid": 0, "common_valid_exact_request": 0, "common_error": 0, "reference_only_error": 0, "candidate_only_error": 0, "label_mismatch": 0, "unsupported_common": 0, "reference_unsupported_pass": 0, "candidate_unsupported_pass": 0, "unsupported_both_pass": 0, "expected_review_common": 0, "reference_unexpected_pass": 0, "candidate_unexpected_pass": 0, "unexpected_both_pass": 0, "expected_pass_common": 0, "reference_extra_review": 0, "candidate_extra_review": 0}
+	transitions := map[string]int{"pass_to_pass": 0, "pass_to_review": 0, "review_to_pass": 0, "review_to_review": 0}
+	commonErrors := map[string]int{}
+	var score, confidence []float64
+	criteria := map[string][]float64{}
+	criterionConfidence := map[string][]float64{}
+	for _, a := range left {
+		b, ok := right[a.Key]
+		if !ok {
+			counts["reference_only"]++
+			continue
+		}
+		counts["shared_case_key"]++
+		if a.Semantic == "" || b.Semantic == "" {
+			counts["semantic_unknown"]++
+			continue
+		}
+		if a.Semantic != b.Semantic {
+			counts["semantic_mismatch"]++
+			continue
+		}
+		counts["shared_semantic_input"]++
+		switch {
+		case a.Request == "" || b.Request == "":
+			counts["unknown_request"]++
+		case a.Request == b.Request:
+			counts["exact_request"]++
+		default:
+			counts["different_request"]++
+		}
+		switch {
+		case a.Status == "error" && b.Status == "error":
+			counts["common_error"]++
+			aa, bb := caseAuditSafeError(a.ErrorCode), caseAuditSafeError(b.ErrorCode)
+			if aa == bb {
+				commonErrors[aa]++
+			} else {
+				commonErrors["different_codes"]++
+			}
+		case a.Status == "error":
+			counts["reference_only_error"]++
+		case b.Status == "error":
+			counts["candidate_only_error"]++
+		}
+		if !valid(a) || !valid(b) {
+			continue
+		}
+		counts["common_valid"]++
+		if a.Request != "" && a.Request == b.Request {
+			counts["common_valid_exact_request"]++
+		}
+		transitions[a.Status+"_to_"+b.Status]++
+		score = scoreDelta(a.Score, b.Score, score)
+		confidence = scoreDelta(a.Confidence, b.Confidence, confidence)
+		for key, x := range a.Criteria {
+			if y, ok := b.Criteria[key]; ok && caseAuditCriterion(key) {
+				criteria[key] = scoreDelta(&x.Score, &y.Score, criteria[key])
+				criterionConfidence[key] = scoreDelta(&x.Confidence, &y.Confidence, criterionConfidence[key])
+			}
+		}
+		if a.Truth != b.Truth || a.Action != b.Action {
+			counts["label_mismatch"]++
+			continue
+		}
+		if a.Truth == "unsupported" {
+			counts["unsupported_common"]++
+			if a.Status == "pass" {
+				counts["reference_unsupported_pass"]++
+			}
+			if b.Status == "pass" {
+				counts["candidate_unsupported_pass"]++
+			}
+			if a.Status == "pass" && b.Status == "pass" {
+				counts["unsupported_both_pass"]++
+			}
+		}
+		if a.Action == "review" {
+			counts["expected_review_common"]++
+			if a.Status == "pass" {
+				counts["reference_unexpected_pass"]++
+			}
+			if b.Status == "pass" {
+				counts["candidate_unexpected_pass"]++
+			}
+			if a.Status == "pass" && b.Status == "pass" {
+				counts["unexpected_both_pass"]++
+			}
+		}
+		if a.Action == "pass" {
+			counts["expected_pass_common"]++
+			if a.Status == "review" {
+				counts["reference_extra_review"]++
+			}
+			if b.Status == "review" {
+				counts["candidate_extra_review"]++
+			}
+		}
+	}
+	for key := range right {
+		if _, ok := left[key]; !ok {
+			counts["candidate_only"]++
+			counts["planned_cases"]++
+		}
+	}
+	criterionDeltas := map[string]Document{}
+	for key, deltas := range criteria {
+		criterionDeltas[key] = Document{"score_delta": signedDeltas(deltas), "confidence_delta": signedDeltas(criterionConfidence[key])}
+	}
+	return Document{"counts": counts, "transitions": transitions, "score_delta": signedDeltas(score), "confidence_delta": signedDeltas(confidence), "criterion_deltas": criterionDeltas, "common_error_code_counts": commonErrors, "disagreement_rate": ratio(transitions["pass_to_review"]+transitions["review_to_pass"], counts["common_valid"])}
+}
+
+// fixedBaselineCaseAudit compares the current case to the frozen mean of its
+// approved source-run samples. A baseline contains pass frequencies, rather
+// than a single reference decision, so reversals are described against an
+// explicit strict historical majority and ties are counted separately.
+func fixedBaselineCaseAudit(cases map[string]baselineCase, current []caseResult) Document {
+	counts := map[string]int{"planned_cases": len(current), "baseline_cases": len(cases), "missing_baseline_case": 0, "request_mismatch": 0, "unknown_request": 0, "exact_request": 0, "common_valid": 0, "current_error": 0, "baseline_majority_pass_to_review": 0, "baseline_majority_review_to_pass": 0, "baseline_majority_pass_to_pass": 0, "baseline_majority_review_to_review": 0, "baseline_ties": 0, "unsupported_common": 0, "current_unsupported_pass": 0, "expected_review_common": 0, "current_unexpected_pass": 0}
+	var pass, confidence []float64
+	criteria := map[string][]float64{}
+	historicalUnsupportedPass, historicalUnexpectedPass := 0.0, 0.0
+	for _, x := range current {
+		c, ok := cases[x.Key]
+		if !ok || c.Count <= 0 {
+			counts["missing_baseline_case"]++
+			continue
+		}
+		if x.Request == "" || c.Request == "" {
+			counts["unknown_request"]++
+			continue
+		}
+		if x.Request != c.Request {
+			counts["request_mismatch"]++
+			continue
+		}
+		counts["exact_request"]++
+		if x.Status == "error" {
+			counts["current_error"]++
+		}
+		if !valid(x) {
+			continue
+		}
+		counts["common_valid"]++
+		reference := float64(c.Passes) / float64(c.Count)
+		observed := 0.0
+		if x.Status == "pass" {
+			observed = 1
+		}
+		pass = append(pass, observed-reference)
+		switch {
+		case c.Passes*2 == c.Count:
+			counts["baseline_ties"]++
+		case c.Passes*2 > c.Count:
+			counts["baseline_majority_pass_to_"+x.Status]++
+		default:
+			counts["baseline_majority_review_to_"+x.Status]++
+		}
+		if x.Truth == "unsupported" {
+			counts["unsupported_common"]++
+			historicalUnsupportedPass += reference
+			if observed == 1 {
+				counts["current_unsupported_pass"]++
+			}
+		}
+		if x.Action == "review" {
+			counts["expected_review_common"]++
+			historicalUnexpectedPass += reference
+			if observed == 1 {
+				counts["current_unexpected_pass"]++
+			}
+		}
+		if x.Confidence != nil && len(c.Confidence) > 0 {
+			mean := sampleMean(c.Confidence)
+			confidence = scoreDelta(&mean, x.Confidence, confidence)
+		}
+		for key, v := range x.Criteria {
+			if caseAuditCriterion(key) && len(c.Criteria[key]) > 0 {
+				mean := sampleMean(c.Criteria[key])
+				criteria[key] = scoreDelta(&mean, &v.Score, criteria[key])
+			}
+		}
+	}
+	criterionDeltas := map[string]Document{}
+	for key, deltas := range criteria {
+		criterionDeltas[key] = Document{"score_delta": signedDeltas(deltas)}
+	}
+	var historicalUnsupportedRate, historicalUnexpectedRate any
+	if n := counts["unsupported_common"]; n > 0 {
+		historicalUnsupportedRate = historicalUnsupportedPass / float64(n)
+	}
+	if n := counts["expected_review_common"]; n > 0 {
+		historicalUnexpectedRate = historicalUnexpectedPass / float64(n)
+	}
+	return Document{"counts": counts, "pass_frequency_delta": signedDeltas(pass), "confidence_delta": signedDeltas(confidence), "criterion_deltas": criterionDeltas, "historical_unsupported_pass_rate": historicalUnsupportedRate, "historical_unexpected_pass_rate": historicalUnexpectedRate}
+}
+
+func sampleMean(values []float64) float64 {
+	var out float64
+	for _, v := range values {
+		out += v / float64(len(values))
+	}
+	return out
+}
+
+// GoldenRunCaseAudit reads evidence for the exact preceding JST day and the
+// approved fixed baseline attached to this run. It never reconstructs missing
+// baseline history from a later approval or substitutes the latest other day.
+func (s Store) GoldenRunCaseAudit(ctx context.Context, user, runID string) (Document, error) {
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	prior := Document{"status": "not_applicable"}
+	fixed := Document{"status": "not_applicable"}
+	out := Document{"prior_day": prior, "fixed_baseline": fixed}
+	var mode, state, dataset, baseline string
+	var day *string
+	var rolling bool
+	var planned, validCount int
+	var coverage float64
+	var plan runPlan
+	err = tx.QueryRow(ctx, `SELECT run_mode,status,dataset_version_id::text,coalesce(baseline_id::text,''),scheduled_for::text,rolling_version_id IS NOT NULL,planned_count,valid_count,coalesce(coverage,0),plan FROM eval_runs WHERE user_id=$1 AND id=$2`, user, runID).Scan(&mode, &state, &dataset, &baseline, &day, &rolling, &planned, &validCount, &coverage, &plan)
+	if err != nil {
+		return nil, err
+	}
+	if mode != "pinned_daily" || rolling || !plan.Full || day == nil {
+		return out, nil
+	}
+	if state != "completed" || !frozenGoldenReady(planned, validCount, coverage) || plan.Manifest.ComparisonFingerprint == "" {
+		prior["status"], fixed["status"] = "insufficient_data", "insufficient_data"
+		return out, nil
+	}
+	current, err := resultRows(ctx, tx, runID)
+	if err != nil {
+		return nil, err
+	}
+	prior["status"] = "prior_day_unavailable"
+	rows, err := tx.Query(ctx, `SELECT id::text FROM eval_runs WHERE user_id=$1 AND dataset_version_id=$2 AND scheduled_for=$3::date-1 AND plan->'manifest'->>'comparison_fingerprint'=$4 AND run_mode='pinned_daily' AND rolling_version_id IS NULL AND status='completed' AND planned_count=50 AND valid_count>=45 AND coverage>=.9 AND plan->>'full'='true' ORDER BY id LIMIT 2`, user, dataset, *day, plan.Manifest.ComparisonFingerprint)
+	if err != nil {
+		return nil, err
+	}
+	priorIDs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (id string, err error) { err = row.Scan(&id); return })
+	if err != nil {
+		return nil, err
+	}
+	if len(priorIDs) > 1 {
+		prior["status"] = "ambiguous_prior_day"
+	}
+	if len(priorIDs) == 1 {
+		reference, err := resultRows(ctx, tx, priorIDs[0])
+		if err != nil {
+			return nil, err
+		}
+		audit := caseAudit(reference, current)
+		prior["reference_run_id"], prior["case_audit"], prior["status"] = priorIDs[0], audit, "insufficient_data"
+		if audit["counts"].(map[string]int)["common_valid_exact_request"] >= 45 {
+			prior["status"] = "comparable"
+		}
+	}
+	fixed["status"] = "approved_baseline_unavailable"
+	if baseline != "" {
+		var cases map[string]baselineCase
+		err := tx.QueryRow(ctx, `SELECT b.case_metrics FROM eval_baselines b JOIN eval_runs r ON r.baseline_id=b.id AND r.user_id=b.user_id WHERE b.user_id=$1 AND b.id=$2 AND r.id=$3 AND b.comparison_fingerprint=$4 AND b.activated_at IS NOT NULL AND b.activated_at<=r.finished_at AND b.status IN ('active','retired')`, user, baseline, runID, plan.Manifest.ComparisonFingerprint).Scan(&cases)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil {
+			audit := fixedBaselineCaseAudit(cases, current)
+			fixed["baseline_id"], fixed["case_audit"], fixed["status"] = baseline, audit, "insufficient_data"
+			if audit["counts"].(map[string]int)["common_valid"] >= 45 {
+				fixed["status"] = "comparable"
+			}
+		}
+	}
+	return out, tx.Commit(ctx)
 }

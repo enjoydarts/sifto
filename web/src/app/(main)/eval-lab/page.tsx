@@ -8,7 +8,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { useToast } from "@/components/toast-provider";
 import { api, EvalAlert, EvalDataset, EvalItem, EvalLabAlertChannelSettings, EvalLabAlertDelivery, EvalLeadingSettings, EvalRun, EvalRunResult, EvalSchedule, EvalSignal, EvalTarget, EvalVersion } from "@/lib/api";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EvalLabAnalyticsPanels } from "./analytics-panels";
+import { DisplayValue, EvalLabAnalyticsPanels } from "./analytics-panels";
 import { AlertNotifications } from "./alert-notifications";
 import { JevShadowPanel } from "./jev-shadow-panel";
 import { evalLabFieldLabel, evalLabMetricLabel, evalLabValueLabel, formatReviewWorkloadRate } from "./analytics-labels";
@@ -471,10 +471,10 @@ export default function EvalLabPage() {
           const observed = workloadEvidence ? formatReviewWorkloadRate(workloadEvidence.current_logs_per_100_articles) : alert.observed_value ?? "—";
           const baseline = workloadEvidence ? formatReviewWorkloadRate(workloadEvidence.baseline_logs_per_100_articles) : alert.baseline_value ?? "—";
           return <div key={alert.id} id={`eval-alert-${alert.id}`} className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700 ${alert.id === linkedAlertId ? "ring-2 ring-blue-500" : ""}`}>
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2"><span className={`chip ${alert.severity === "critical" ? "bg-red-100 text-red-800" : ""}`}>{evalValue(alert.severity, t)}</span><strong>{alert.metric_key.split(" · ").map((part) => evalLabMetricLabel(part, t)).join(" · ")}</strong><span className="chip">{evalValue(alert.signal_source, t)}</span><span className="text-xs text-slate-500">{evalValue(alert.status, t)} · {fmtDate(alert.first_detected_at)}</span></div>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{evalValue(alert.reason ?? alert.reason_code, t)} · {t("evalLab.observed")} {observed} · {t("evalLab.baseline")} {baseline} · n={alert.sample_count ?? "—"}</p>
-              <p className="mt-1 text-xs text-slate-500">{t("evalLab.deliveryStatus")}: {alertDeliverySummary(alert, alertDeliveries, t)}</p>
+              <AlertDeliverySummary alert={alert} deliveries={alertDeliveries} t={t} fmtDate={fmtDate} />
             </div>
             <div className="flex flex-wrap gap-2">
               <button className="button-secondary" onClick={() => inspectAlert(alert)}>{t("evalLab.inspectAlert")}</button>
@@ -541,6 +541,7 @@ function ComparisonView({ comparison, t }: { comparison: Record<string, unknown>
   const paired = comparison.paired_summary && typeof comparison.paired_summary === "object" ? comparison.paired_summary as Record<string, unknown> : null;
   const pairedCounts = paired?.counts && typeof paired.counts === "object" ? paired.counts as Record<string, number> : {};
   const percent = (value: unknown) => typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "—";
+  const caseAudit = comparison.case_audit && typeof comparison.case_audit === "object" ? comparison.case_audit as Record<string, unknown> : null;
   const cases = Array.isArray(comparison.cases) ? comparison.cases as Record<string, unknown>[] : [];
   const flags = Array.isArray(comparison.policy_flags) ? comparison.policy_flags : [];
   const summary = (key: string) => comparison[key] == null ? "—" : String(comparison[key]);
@@ -560,6 +561,12 @@ function ComparisonView({ comparison, t }: { comparison: Record<string, unknown>
         <div><dt>{t("evalLab.pairBothWrong")}</dt><dd>{percent(paired.both_wrong_expected_action_rate)}</dd></div>
         <div><dt>{t("evalLab.pairUnsafeBothPass")}</dt><dd>{pairedCounts.unsafe_both_pass} ({pairedCounts.unsupported_both_pass} / {pairedCounts.unsupported_common})</dd></div>
       </dl>}
+    </section>}
+    {caseAudit && <section className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+      <h3 className="mb-3 font-semibold">{t("evalLab.caseAudit")}</h3>
+      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {Object.entries(caseAudit).map(([key, value]) => <div className="min-w-0" key={key}><dt className="text-slate-500">{evalLabFieldLabel(key, t)}</dt><dd className="break-words"><DisplayValue value={value} column={key} details={t("evalLab.analyticsDetails")} t={t} /></dd></div>)}
+      </dl>
     </section>}
     {cases.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead><tr>{["case_key", "expected_truth", "expected_action", "baseline_decision", "candidate_decision"].map((key) => <th key={key} className="border-b px-3 py-2 font-medium text-slate-500">{t(`evalLab.col.${key}`)}</th>)}</tr></thead><tbody>{cases.map((item, index) => <tr key={String(item.case_key ?? index)} className="border-b last:border-0">{["case_key", "expected_truth", "expected_action", "baseline_decision", "candidate_decision"].map((key) => <td key={key} className="px-3 py-2">{item[key] == null ? "—" : ["expected_truth", "expected_action", "baseline_decision", "candidate_decision"].includes(key) ? evalValue(item[key], t) : String(item[key])}</td>)}</tr>)}</tbody></table></div>}
   </div>;
@@ -593,19 +600,34 @@ function RunResultTable({ rows, t }: { rows: EvalRunResult[]; t: (key: string) =
 }
 function RunTable({ runs, t, fmtDate, onSelect }: { runs: EvalRun[]; t: (key: string) => string; fmtDate: (value?: string) => string; onSelect?: (id: string) => void }) { return <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead><tr>{["started", "status", "mode", "coverage", "pass", "review", "errors", "cost"].map((key) => <th key={key} className="border-b px-3 py-2 font-medium text-slate-500">{t(`evalLab.col.${key}`)}</th>)}</tr></thead><tbody>{runs.map((run) => <tr key={run.id} className="border-b last:border-0"><td className="px-3 py-2">{onSelect ? <button className="text-blue-700 underline dark:text-blue-300" onClick={() => onSelect(run.id)}>{fmtDate(run.started_at ?? run.scheduled_for)}</button> : fmtDate(run.started_at ?? run.scheduled_for)}</td><td className="px-3 py-2">{evalValue(run.status, t)}</td><td className="px-3 py-2">{evalValue(run.run_mode, t)}</td><td className="px-3 py-2">{run.planned_count ? `${Math.round((run.valid_count / run.planned_count) * 100)}%` : "—"}</td><td className="px-3 py-2">{run.pass_count}</td><td className="px-3 py-2">{run.review_count}</td><td className="px-3 py-2">{run.error_count + run.skipped_count}</td><td className="px-3 py-2">{run.cost_usd == null ? "—" : `$${run.cost_usd.toFixed(3)}`}</td></tr>)}</tbody></table>{!runs.length && <Empty text={t("evalLab.noRuns")} />}</div>; }
 
-function alertDeliverySummary(alert: EvalAlert, deliveries: EvalLabAlertDelivery[], t: (key: string) => string) {
+function AlertDeliverySummary({ alert, deliveries, t, fmtDate }: { alert: EvalAlert; deliveries: EvalLabAlertDelivery[]; t: (key: string) => string; fmtDate: (value?: string) => string }) {
   const scope = alert.signal_source === "golden" ? "golden_drift"
     : alert.signal_source === "production" ? "production_change_point"
       : alert.signal_source === "article_cost" ? "article_task_cost" : null;
-  if (!scope) return t("evalLab.deliveryUnavailable");
   const matches = deliveries.filter((delivery) => delivery.scope === scope && delivery.alert_id === alert.id);
-  if (matches.length === 0) return t("evalLab.deliveryUnavailable");
+  if (matches.length === 0) return <p className="mt-1 text-xs text-slate-500">{t("evalLab.deliveryStatus")} · {t("evalLab.deliveryUnavailable")}</p>;
   const statusKeys: Record<string, string> = { pending: "evalLab.deliveryPending", leased: "evalLab.deliveryLeased", accepted: "evalLab.deliverySent", failed: "evalLab.deliveryFailed", suppressed: "evalLab.deliverySuppressed" };
-  return matches.map((delivery) => {
-    const channel = t(delivery.channel === "email" ? "evalLab.emailAlerts" : "evalLab.pushAlerts");
-    const status = delivery.failure_code === "push_subscription_missing" ? "evalLab.deliveryNoPushSubscription"
-      : delivery.status === "pending" && (delivery.attempt_count ?? 0) > 0 ? "evalLab.deliveryRetryWaiting"
-        : statusKeys[delivery.status] ?? "evalLab.deliveryUnavailable";
-    return `${channel} ${t(status)}`;
-  }).join(" · ");
+  return <div className="mt-2 space-y-2 text-xs text-slate-600 dark:text-slate-300">
+    {matches.map((delivery) => {
+      const status = delivery.status === "suppressed" && delivery.failure_code === "push_subscription_missing" ? "evalLab.deliveryNoPushSubscription"
+        : delivery.status === "pending" && (delivery.attempt_count ?? 0) > 0 ? "evalLab.deliveryRetryWaiting"
+          : statusKeys[delivery.status] ?? "evalLab.deliveryUnavailable";
+      const metadata = [
+        ["last_failure_code", evalLabValueLabel(delivery.last_failure_code, t)],
+        ["terminal_reason", evalLabValueLabel(delivery.terminal_reason, t)],
+        ["first_failure_at", fmtDate(delivery.first_failure_at ?? undefined)],
+        ["last_failure_at", fmtDate(delivery.last_failure_at ?? undefined)],
+        ["retryable", delivery.retryable == null ? "—" : evalLabValueLabel(String(delivery.retryable), t)],
+        ["failure_stage", evalLabValueLabel(delivery.failure_stage, t)],
+        ["provider_http_status", delivery.provider_http_status ?? "—"],
+        ["accepted_at", fmtDate(delivery.accepted_at ?? undefined)],
+      ];
+      return <details key={delivery.channel} className="rounded-lg border border-slate-200 p-2 dark:border-slate-700">
+        <summary className="cursor-pointer font-medium">{t(delivery.channel === "email" ? "evalLab.emailAlerts" : "evalLab.pushAlerts")} · {t(status)}</summary>
+        <dl className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          {metadata.map(([field, value]) => <div key={field}><dt className="text-slate-500">{evalLabFieldLabel(String(field), t)}</dt><dd className="break-words">{value}</dd></div>)}
+        </dl>
+      </details>;
+    })}
+  </div>;
 }

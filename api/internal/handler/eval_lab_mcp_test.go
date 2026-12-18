@@ -36,7 +36,7 @@ func (evalLabMCPAnalyticsTestProduction) ListArticleTaskCosts(context.Context, s
 	logCount, observedArticles := int64(25), int64(80)
 	rate, coverage, p95 := 25.0, 0.8, 90000.0
 	return []repository.ArticleTaskCostDay{{
-		Purpose: "faithfulness_check", Articles: 100, DetailedReviewLogs: &logCount, DetailedReviewLogsPer100: &rate,
+		Scope: "production", PricingDefinitionVersion: "v3.1", CostMonitoringState: "collecting", RegimeEligibleDays: 3, Purpose: "faithfulness_check", Articles: 100, DetailedReviewLogs: &logCount, DetailedReviewLogsPer100: &rate,
 		ArticleCompletionObservedArticles: &observedArticles, ArticleCompletionCoverage: &coverage,
 		ArticleCompletionP95MS: &p95, ArticleCompletionSource: "item_summaries.summarized_at",
 	}}, nil
@@ -50,8 +50,15 @@ func (evalLabMCPAnalyticsTestProduction) ListArticleTaskCostBaselines(context.Co
 func (evalLabMCPAnalyticsTestProduction) CompareInputComposition(context.Context, string, time.Time, time.Time, time.Time, time.Time) (repository.InputCompositionComparison, error) {
 	return repository.InputCompositionComparison{}, nil
 }
-func (evalLabMCPAnalyticsTestProduction) ListProductionPairs(context.Context, string, time.Time, time.Time) ([]repository.ProductionEvaluatorPairDay, error) {
-	return nil, nil
+func (evalLabMCPAnalyticsTestProduction) ListProductionPairsAsOf(_ context.Context, _ string, _, _ time.Time, version string, cutoff *time.Time) ([]repository.ProductionEvaluatorPairDay, error) {
+	if version == "v3" {
+		return []repository.ProductionEvaluatorPairDay{{MetricDefinitionVersion: "v3", AggregationLevel: "legacy", ComparisonStatus: "legacy_definition", LegacyComparisonStatus: "insufficient_data", PlannedPairs: 100, ValidPairs: 50}}, nil
+	}
+	row := repository.ProductionEvaluatorPairDay{MetricDefinitionVersion: "v3.1", AggregationLevel: "overall", PlannedPairs: 100, ValidPairs: 98, UnassignedPlannedPairs: 2, MissingBoth: 1}
+	if cutoff != nil {
+		row.AsOf = *cutoff
+	}
+	return []repository.ProductionEvaluatorPairDay{row}, nil
 }
 func (evalLabMCPAnalyticsTestProduction) ListBacktests(context.Context, string, time.Time, time.Time) ([]repository.EvaluationBacktestSummary, error) {
 	return nil, nil
@@ -73,7 +80,10 @@ func (*evalLabMCPTestStore) Versions(context.Context, string, string) ([]evaluat
 	return []evaluationlab.Document{}, nil
 }
 func (*evalLabMCPTestStore) Runs(context.Context, string, evaluationlab.RunFilter) ([]evaluationlab.Document, error) {
-	return []evaluationlab.Document{}, nil
+	return []evaluationlab.Document{{"id": "run", "status": "completed", "comparison_fingerprint": "fixture", "run_mode": "pinned_daily"}}, nil
+}
+func (*evalLabMCPTestStore) GoldenRunCaseAudit(context.Context, string, string) (evaluationlab.Document, error) {
+	return evaluationlab.Document{"prior_day": map[string]any{"status": "comparable", "case_audit": map[string]any{"counts": map[string]int{"common_valid": 50}, "raw_response": "private"}}}, nil
 }
 
 func (s *evalLabMCPTestStore) Alerts(_ context.Context, user string, _ int) ([]evaluationlab.Document, error) {
@@ -274,6 +284,7 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 	costItems := costs.StructuredContent.(map[string]any)["items"].([]any)
 	costRow := costItems[0].(map[string]any)
 	for key, want := range map[string]any{
+		"cost_monitoring_state": "collecting", "pricing_definition_version": "v3.1", "regime_eligible_days": json.Number("3"),
 		"detailed_review_logs": json.Number("25"), "detailed_review_logs_per_100_articles": json.Number("25"),
 		"article_completion_observed_articles": json.Number("80"), "article_completion_coverage": json.Number("0.8"),
 		"article_completion_p50_ms": nil, "article_completion_p95_ms": json.Number("90000"),
@@ -283,6 +294,34 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 			t.Errorf("%s = %v (%T), want %v (%T)", key, got, got, want, want)
 		}
 	}
+	pairs, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_production_pairs", Arguments: map[string]any{"metric_definition_version": "v3.1", "as_of": "2026-12-18T03:00:00+09:00"}})
+	if err != nil || pairs.IsError {
+		t.Fatalf("pair history read: %v %v", pairs, err)
+	}
+	row := pairs.StructuredContent.(map[string]any)["items"].([]any)[0].(map[string]any)
+	if row["metric_definition_version"] != "v3.1" || row["aggregation_level"] != "overall" || row["unassigned_planned_pairs"] != json.Number("2") || row["missing_both"] != json.Number("1") {
+		t.Fatalf("pair projection: %v", row)
+	}
+	legacy, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_production_pairs", Arguments: map[string]any{"metric_definition_version": "v3"}})
+	if err != nil || legacy.IsError {
+		t.Fatalf("legacy pair read: %v %v", legacy, err)
+	}
+	old := legacy.StructuredContent.(map[string]any)["items"].([]any)[0].(map[string]any)
+	if _, ok := old["missing_both"]; ok || old["comparison_status"] != "legacy_definition" {
+		t.Fatalf("legacy evidence misrepresented: %v", old)
+	}
+	regression, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_regression_metrics", Arguments: map[string]any{"include_case_audit": true, "limit": 1}})
+	if err != nil || regression.IsError {
+		t.Fatalf("case audit read: %v %v", regression, err)
+	}
+	evidence := regression.StructuredContent.(map[string]any)["runs"].([]any)[0].(map[string]any)["golden_case_audit"].(map[string]any)["prior_day"].(map[string]any)["case_audit"].(map[string]any)
+	if _, ok := evidence["raw_response"]; ok {
+		t.Fatal("private response exposed by case audit")
+	}
+	if evidence["counts"].(map[string]any)["common_valid"] != json.Number("50") {
+		t.Fatalf("case audit invalid: %v", evidence)
+	}
+
 }
 
 func TestEvaluationLabMCPToolsRejectNonAdmin(t *testing.T) {

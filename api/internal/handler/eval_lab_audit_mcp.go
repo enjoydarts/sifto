@@ -75,7 +75,14 @@ type evalLabAuditPeriod struct {
 type evalLabAuditHealthResult struct {
 	evalLabAuditMeta
 	repository.EvalLabAuditHealthReport
-	Status string `json:"status"`
+	Status             string                          `json:"status"`
+	DegradationReasons []evalLabAuditDegradationReason `json:"degradation_reasons"`
+}
+
+type evalLabAuditDegradationReason struct {
+	Check       string   `json:"check"`
+	Kind        string   `json:"kind"`
+	ReasonCodes []string `json:"reason_codes"`
 }
 
 type evalLabAuditDeliveryResult struct {
@@ -126,7 +133,7 @@ func registerEvaluationLabAuditTools(server *mcp.Server, deps EvalLabMCPDependen
 				}
 				report.Checks = append(report.Checks, check)
 				return nil, &evalLabAuditHealthResult{evalLabAuditMeta: auditMeta(window), EvalLabAuditHealthReport: report,
-					Status: overallEvalLabAuditStatus(report.Checks)}, nil
+					Status: overallEvalLabAuditStatus(report.Checks), DegradationReasons: overallEvalLabAuditDegradationReasons(report.Checks)}, nil
 			})
 	}
 	if deps.Delivery != nil {
@@ -332,6 +339,53 @@ func evalLabAuditDeliveryHealth(ctx context.Context, repo EvalLabMCPDeliveryRead
 	}
 	s := report.Summary
 	check.Evidence = s
+	// Treat channels independently; a push acceptance cannot resolve an email
+	// configuration failure or demonstrate acceptance since the policy fix.
+	if len(s.Channels) > 0 {
+		var channelChecks []repository.EvalLabAuditCheck
+		for _, channel := range s.Channels {
+			c := repository.EvalLabAuditCheck{Key: channel.Channel, Status: "unknown", ReasonCodes: []string{channel.Channel + "_" + channel.Status}}
+			switch channel.Status {
+			case "disabled":
+				c.Status = "disabled"
+			case "configuration_stop", "attempts_exhausted", "failed":
+				c.Status = "warning"
+			case "daily_quota", "retry_pending", "pending":
+				c.Status = "not_due"
+			case "suppressed":
+				c.Status = "degraded"
+			case "no_target":
+				c.Status = "not_applicable"
+			case "provider_accepted":
+				c.Status = "healthy"
+			case "no_success_since_fix":
+				c.Status = "unknown"
+			}
+			channelChecks = append(channelChecks, c)
+		}
+		var enabledChecks []repository.EvalLabAuditCheck
+		for _, c := range channelChecks {
+			if c.Status != "disabled" {
+				enabledChecks = append(enabledChecks, c)
+			}
+		}
+		check.Status = "disabled"
+		if len(enabledChecks) > 0 {
+			check.Status = overallEvalLabAuditStatus(enabledChecks)
+		}
+		check.ReasonCodes = []string{}
+		for _, c := range channelChecks {
+			check.ReasonCodes = append(check.ReasonCodes, c.ReasonCodes...)
+		}
+		if s.ExpiredLeaseCount > 0 || s.OverdueMissingCount > 0 || s.OverduePendingCount > 0 {
+			check.Status = "warning"
+			check.ReasonCodes = append(check.ReasonCodes, "delivery_overdue")
+		}
+		if check.Status == "warning" || check.Status == "degraded" {
+			check.DegradationKind = "operational_incident"
+		}
+		return check, nil
+	}
 	switch {
 	case s.FailedCount > 0:
 		check.Status, check.ReasonCodes = "warning", []string{"failed_deliveries"}
@@ -353,7 +407,7 @@ func evalLabAuditDeliveryHealth(ctx context.Context, repo EvalLabMCPDeliveryRead
 
 func overallEvalLabAuditStatus(checks []repository.EvalLabAuditCheck) string {
 	priority := map[string]int{"not_applicable": 1, "not_due": 2, "healthy": 3, "disabled": 4,
-		"unknown": 5, "warning": 6, "degraded": 6, "critical": 7}
+		"unknown": 5, "provisional": 2, "collecting": 6, "warning": 7, "degraded": 7, "missing": 7, "critical": 8}
 	status := "unknown"
 	if len(checks) > 0 {
 		status = "not_applicable"
@@ -374,7 +428,7 @@ func overallEvalLabAuditStatus(checks []repository.EvalLabAuditCheck) string {
 			status = check.Status
 		}
 	}
-	if status == "critical" || status == "degraded" || status == "warning" {
+	if status == "critical" || status == "degraded" || status == "warning" || status == "collecting" || status == "missing" {
 		return status
 	}
 	if (monitoringDisabled && deliveryDisabled) || (disabled && !active) {
@@ -384,4 +438,23 @@ func overallEvalLabAuditStatus(checks []repository.EvalLabAuditCheck) string {
 		return "degraded"
 	}
 	return status
+}
+
+func overallEvalLabAuditDegradationReasons(checks []repository.EvalLabAuditCheck) []evalLabAuditDegradationReason {
+	reasons := []evalLabAuditDegradationReason{}
+	for _, check := range checks {
+		kind := check.DegradationKind
+		if kind == "" {
+			switch check.Status {
+			case "collecting":
+				kind = "initial_readiness"
+			case "degraded", "warning", "missing", "critical":
+				kind = "operational_incident"
+			}
+		}
+		if kind != "" {
+			reasons = append(reasons, evalLabAuditDegradationReason{Check: check.Key, Kind: kind, ReasonCodes: check.ReasonCodes})
+		}
+	}
+	return reasons
 }

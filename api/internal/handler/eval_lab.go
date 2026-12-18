@@ -604,7 +604,11 @@ func registerEvalProductionRoutes(r chi.Router, store evaluationlab.Store, produ
 		if err != nil {
 			return nil, err
 		}
-		return production.ListProductionPairs(r.Context(), user, since, until)
+		version, cutoff, err := evalPairViewParameters(r.URL.Query().Get("metric_definition_version"), r.URL.Query().Get("as_of"))
+		if err != nil {
+			return nil, err
+		}
+		return production.ListProductionPairsAsOf(r.Context(), user, since, until, version, cutoff)
 	}))
 	r.Get("/input-composition", serveEval(func(user string, r *http.Request) (any, error) {
 		beforeSince, beforeUntil, err := evalAnalyticsPeriod(r, "before_since", "before_until")
@@ -722,4 +726,21 @@ func registerEvalProductionRoutes(r chi.Router, store evaluationlab.Store, produ
 			return evaluationlab.Document{"ok": err == nil}, err
 		}))
 	}
+}
+
+func evalPairViewParameters(version, rawCutoff string) (string, *time.Time, error) {
+	if version == "" {
+		version = "latest"
+	}
+	if version != "latest" && version != "v3" && version != "v3.1" {
+		return "", nil, evaluationlab.ErrInvalid
+	}
+	if rawCutoff == "" {
+		return version, nil, nil
+	}
+	cutoff, err := time.Parse(time.RFC3339, rawCutoff)
+	if err != nil {
+		return "", nil, evaluationlab.ErrInvalid
+	}
+	return version, &cutoff, nil
 }

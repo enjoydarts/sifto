@@ -187,7 +187,7 @@ func TestEvalLabAlertDispatchObservationSeparatesTenantOutcomes(t *testing.T) {
 	for userID, planned := range map[string]int{"first": 2, "other": 1} {
 		batch[userID] = &deliveryJobObservation{planned: planned, complete: func(status string, processed, accepted, failed int, codes ...string) {
 			got[userID] = outcome{status, processed, accepted, failed}
-			if userID == "first" && (len(codes) != 1 || codes[0] != "delivery_retry") {
+			if userID == "first" && (len(codes) != 1 || codes[0] != "provider_rate_limited") {
 				t.Fatalf("unexpected retry codes: %v", codes)
 			}
 		}}

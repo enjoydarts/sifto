@@ -6,11 +6,12 @@ import { evalLabFieldLabel, evalLabValueLabel } from "./analytics-labels";
 
 function jstYesterday() { return new Date(Date.now() + 9 * 3600000 - 86400000).toISOString().slice(0, 10); }
 
-export function EvalLabLifecyclePanels({ datasetId, start, end, onVersionCreated, t }: { datasetId: string; start: string; end: string; onVersionCreated: (versionId: string) => void; t: (key: string) => string }) {
+export function EvalLabLifecyclePanels({ datasetId, costRows, onCostBaselineChange, onVersionCreated, t }: { datasetId: string; costRows: EvalLabAnalyticsRow[]; onCostBaselineChange: () => void; onVersionCreated: (versionId: string) => void; t: (key: string) => string }) {
   const [series, setSeries] = useState<EvalGoldenSeries[]>([]);
   const [rolling, setRolling] = useState<EvalLabAnalyticsRow[]>([]);
   const [costBaselines, setCostBaselines] = useState<EvalArticleTaskCostBaseline[]>([]);
   const [costPurpose, setCostPurpose] = useState("facts");
+  const [selectedCostWindow, setSelectedCostWindow] = useState("");
   const [asOf, setAsOf] = useState("");
   const [seed, setSeed] = useState("initial-review");
   const [busy, setBusy] = useState(false);
@@ -27,19 +28,29 @@ export function EvalLabLifecyclePanels({ datasetId, start, end, onVersionCreated
     if (!reason?.trim()) return;
     void perform(() => action === "approve" ? api.transitionEvalGoldenSeries(row.id, reason.trim()) : api.restoreEvalGoldenSeries(row.id, reason.trim()));
   };
-  const endDateMs = Date.parse(`${end}T00:00:00Z`);
-  const costBaselinePeriod = Number.isFinite(endDateMs) ? {
-    start: new Date(endDateMs - 7 * 86400000).toISOString().slice(0, 10),
-    end: new Date(endDateMs - 86400000).toISOString().slice(0, 10),
-  } : null;
+  const costWindows = costRows.flatMap((row) => {
+    if (row.purpose !== costPurpose || row.regime_eligible_days !== 7 || row.cost_monitoring_reason !== "candidate_ready_for_admin_review" || typeof row.regime_window_start !== "string" || typeof row.regime_window_end !== "string") return [];
+    const start = row.regime_window_start;
+    const end = row.regime_window_end;
+    return [{ id: `${costPurpose}/${start}/${end}`, start, end }];
+  });
+  const costBaselinePeriod = costWindows.find((window) => window.id === selectedCostWindow);
   const createCostBaseline = () => {
     if (!costBaselinePeriod) return;
-    void perform(() => api.createEvalArticleTaskCostBaseline(costPurpose, costBaselinePeriod.start, costBaselinePeriod.end, new Date().toISOString()));
+    void perform(async () => {
+      await api.createEvalArticleTaskCostBaseline(costPurpose, costBaselinePeriod.start, costBaselinePeriod.end, new Date().toISOString());
+      setSelectedCostWindow("");
+      onCostBaselineChange();
+    });
   };
   const reviewCostBaseline = (row: EvalArticleTaskCostBaseline, action: "approve" | "reject") => {
     const reason = window.prompt(t("evalLab.costBaselineReviewReason"));
     if (!reason?.trim()) return;
-    void perform(() => action === "approve" ? api.approveEvalArticleTaskCostBaseline(row.id, reason.trim()) : api.rejectEvalArticleTaskCostBaseline(row.id, reason.trim()));
+    void perform(async () => {
+      if (action === "approve") await api.approveEvalArticleTaskCostBaseline(row.id, reason.trim());
+      else await api.rejectEvalArticleTaskCostBaseline(row.id, reason.trim());
+      onCostBaselineChange();
+    });
   };
   return <div className="mt-4 space-y-4">
     {error && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-100">{error}</p>}
@@ -53,17 +64,20 @@ export function EvalLabLifecyclePanels({ datasetId, start, end, onVersionCreated
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <label className="block min-w-0 flex-[1_1_15rem] text-sm sm:max-w-xs">
           {t("evalLab.taskPurpose")}
-          <select className="field block" value={costPurpose} onChange={(event) => setCostPurpose(event.target.value)}>
+          <select className="field block" value={costPurpose} onChange={(event) => { setCostPurpose(event.target.value); setSelectedCostWindow(""); }}>
             {["facts", "facts_localization", "facts_check", "facts_check_precheck", "faithfulness_check", "faithfulness_check_precheck", "summary"].map((purpose) => (
               <option value={purpose} key={purpose}>{evalLabValueLabel(purpose, t)}</option>
             ))}
           </select>
         </label>
-        <dl className="min-w-0 text-sm">
-          <dt className="text-slate-500">{t("evalLab.baselinePeriod")}</dt>
-          <dd className="mt-1 tabular-nums">{costBaselinePeriod ? `${costBaselinePeriod.start} – ${costBaselinePeriod.end}` : "—"}</dd>
-        </dl>
-        <button type="button" className="button-primary" disabled={busy || !start || !costBaselinePeriod} onClick={createCostBaseline}>
+        <label className="block min-w-0 flex-[1_1_15rem] text-sm sm:max-w-xs">
+          {t("evalLab.baselinePeriod")}
+          <select className="field block" value={costBaselinePeriod?.id ?? ""} onChange={(event) => setSelectedCostWindow(event.target.value)} disabled={busy || costWindows.length === 0}>
+            <option value="">{t(costWindows.length ? "evalLab.selectEligibleCostWindow" : "evalLab.noEligibleCostWindow")}</option>
+            {costWindows.map((window) => <option key={window.id} value={window.id}>{window.start} – {window.end}</option>)}
+          </select>
+        </label>
+        <button type="button" className="button-primary" disabled={busy || !costBaselinePeriod} onClick={createCostBaseline}>
           {t("evalLab.createCostBaseline")}
         </button>
       </div>
@@ -84,6 +98,10 @@ export function EvalLabLifecyclePanels({ datasetId, start, end, onVersionCreated
                   <div>
                     <dt className="text-slate-500">{t("evalLab.field.cost_per_article_usd")}</dt>
                     <dd className="tabular-nums">${row.baseline_cost_per_article_usd.toFixed(4)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">{t("evalLab.field.pricing_definition_version")}</dt>
+                    <dd>{row.pricing_definition_version ?? "—"}</dd>
                   </div>
                 </dl>
               </div>

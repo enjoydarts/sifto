@@ -493,6 +493,27 @@ func TestStoreRegressionAndPairedComparison(t *testing.T) {
 	if transitions["pass_to_pass"] != 22 || transitions["pass_to_review"] != 22 || transitions["review_to_review"] != 6 {
 		t.Fatalf("unexpected paired decisions: %#v", transitions)
 	}
+	audit, err := store.GoldenRunCaseAudit(ctx, userID, candidateRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priorAudit := audit["prior_day"].(Document)
+	fixedAudit := audit["fixed_baseline"].(Document)
+	if priorAudit["status"] != "comparable" || priorAudit["reference_run_id"] != baselineIDs[6] || fixedAudit["status"] != "comparable" || fixedAudit["baseline_id"] != baseline["id"] {
+		t.Fatalf("case audit comparison availability: %+v", audit)
+	}
+	priorTransitions := priorAudit["case_audit"].(Document)["transitions"].(map[string]int)
+	fixedCounts := fixedAudit["case_audit"].(Document)["counts"].(map[string]int)
+	if priorTransitions["pass_to_review"] != 22 || fixedCounts["baseline_majority_pass_to_review"] != 22 || fixedCounts["exact_request"] != 50 {
+		t.Fatalf("case audit regression evidence: %+v", audit)
+	}
+	historicalAudit, err := store.GoldenRunCaseAudit(ctx, userID, baselineIDs[0])
+	if err != nil || historicalAudit["prior_day"].(Document)["status"] != "prior_day_unavailable" || historicalAudit["fixed_baseline"].(Document)["status"] != "approved_baseline_unavailable" {
+		t.Fatalf("historical run should not gain retrospective baseline: %+v %v", historicalAudit, err)
+	}
+	if _, err := store.GoldenRunCaseAudit(ctx, uuid.NewString(), candidateRunID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant case audit: %v", err)
+	}
 	metrics := candidate["aggregate_metrics"].(map[string]any)
 	comparisonMetrics := metrics["baseline_comparison"].(map[string]any)
 	if comparisonMetrics["status"] != "comparable" || integer(comparisonMetrics["matched_count"]) != 50 {

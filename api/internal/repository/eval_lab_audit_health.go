@@ -18,20 +18,30 @@ func NewEvalLabAuditHealthRepo(db *pgxpool.Pool) *EvalLabAuditHealthRepo {
 }
 
 type EvalLabAuditCheck struct {
-	Key         string   `json:"key"`
-	Status      string   `json:"status"`
-	ReasonCodes []string `json:"reason_codes"`
-	Evidence    any      `json:"evidence,omitempty"`
-	DetailTool  string   `json:"detail_tool"`
+	DegradationKind string   `json:"degradation_kind,omitempty"`
+	Key             string   `json:"key"`
+	Status          string   `json:"status"`
+	ReasonCodes     []string `json:"reason_codes"`
+	Evidence        any      `json:"evidence,omitempty"`
+	DetailTool      string   `json:"detail_tool"`
 }
 
 type EvalLabAuditCoverage struct {
-	ExpectedSeries   int `json:"expected_series"`
-	ComparableSeries int `json:"comparable_series"`
-	UnverifiedSeries int `json:"unverified_series"`
+	CurrentSeries                 int `json:"current_series"`
+	CurrentApprovedBaselineSeries int `json:"current_approved_baseline_series"`
+	CurrentComparableSeries       int `json:"current_comparable_series"`
+	CollectingSeries              int `json:"collecting_series"`
+	HistoricalUnknownSeries       int `json:"historical_unknown_series"`
+	RetiredSeries                 int `json:"retired_series"`
+	UnavailableSeries             int `json:"unavailable_series"`
+	ExpectedSeries                int `json:"expected_series"`
+	ComparableSeries              int `json:"comparable_series"`
+	UnverifiedSeries              int `json:"unverified_series"`
 }
 
 type EvalLabAuditSeries struct {
+	CurrentSeries         bool       `json:"current_series"`
+	ApprovedBaseline      bool       `json:"approved_baseline"`
 	Scope                 string     `json:"scope"`
 	EvaluationType        string     `json:"evaluation_type"`
 	Provider              string     `json:"provider"`
@@ -63,7 +73,14 @@ type EvalLabAuditHealthReport struct {
 }
 
 func evalLabAuditCheck(key, tool, status, reason string, evidence any) EvalLabAuditCheck {
-	return EvalLabAuditCheck{Key: key, DetailTool: tool, Status: status, ReasonCodes: []string{reason}, Evidence: evidence}
+	check := EvalLabAuditCheck{Key: key, DetailTool: tool, Status: status, ReasonCodes: []string{reason}, Evidence: evidence}
+	switch status {
+	case "collecting":
+		check.DegradationKind = "initial_readiness"
+	case "critical", "warning", "degraded", "missing":
+		check.DegradationKind = "operational_incident"
+	}
+	return check
 }
 
 type evalLabAuditHealthSection func(context.Context, pgx.Tx, string, EvalLabAuditWindow) (string, string, any, error)
@@ -78,8 +95,10 @@ func (r *EvalLabAuditHealthRepo) AuditHealth(ctx context.Context, user string, w
 	report.Limitations = []string{
 		"job_execution_covers_observed_tenant_work_only",
 		"historical_configuration_requires_retained_audit_evidence",
-		"series_scope_is_observed_scheduled_or_has_an_active_production_baseline",
+		"series_scope_is_observed_scheduled_or_has_a_retained_production_baseline",
+		"current_production_series_is_latest_observed_configuration_per_model",
 		"current_snapshot_does_not_reconstruct_historical_state",
+		"pair_coverage_legacy_observed_mean_is_not_population_coverage",
 	}
 	report.Series = []EvalLabAuditSeries{}
 	sections := []struct {
@@ -145,6 +164,51 @@ func auditLatestSignalDue(asOf time.Time) time.Time {
 		return today.AddDate(0, 0, -2)
 	}
 	return today.AddDate(0, 0, -1)
+}
+
+// Audit calendar dates describe different observation clocks. A scheduled slot
+// opens at 03:00 JST; a daily report is due after the one-hour grace.
+type EvalLabAuditDateEvidence struct {
+	LatestRequestedDate string    `json:"latest_requested_date"`
+	RequestedDateStatus string    `json:"requested_date_status"`
+	LatestDueDate       string    `json:"latest_due_date"`
+	LatestObservedDate  *string   `json:"latest_observed_date"`
+	NextExpectedAt      time.Time `json:"next_expected_at"`
+	ObservationStatus   string    `json:"observation_status"`
+}
+
+func auditDateEvidence(w EvalLabAuditWindow, due time.Time, next time.Time) EvalLabAuditDateEvidence {
+	requested := w.Until.AddDate(0, 0, -1)
+	requestedStatus := "due"
+	if requested.After(due) {
+		requestedStatus = "not_due"
+	}
+	if requested.Equal(auditLocalDay(w.AsOf)) && requested.After(due) {
+		requestedStatus = "provisional"
+	}
+	return EvalLabAuditDateEvidence{
+		RequestedDateStatus: requestedStatus,
+		LatestRequestedDate: w.Until.AddDate(0, 0, -1).Format(time.DateOnly),
+		LatestDueDate:       due.Format(time.DateOnly),
+		NextExpectedAt:      next,
+		ObservationStatus:   "unknown",
+	}
+}
+
+func auditNextDailySlot(asOf time.Time) time.Time {
+	slot := auditLocalDay(asOf).Add(3 * time.Hour)
+	if !asOf.Before(slot) {
+		slot = slot.AddDate(0, 0, 1)
+	}
+	return slot
+}
+
+func auditLatestGoldenDue(asOf time.Time) time.Time {
+	return auditLatestSignalDue(asOf).AddDate(0, 0, 1)
+}
+
+func auditLatestMatureCohort(asOf time.Time) time.Time {
+	return auditLocalDay(asOf).AddDate(0, 0, -2)
 }
 
 type evalLabAuditConfigEvidence struct {

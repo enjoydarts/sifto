@@ -77,10 +77,24 @@ func TestEvalV3ProductionPairsFourCellsAndUnknownMaterial(t *testing.T) {
 		t.Fatal(err)
 	}
 	results, err := repo.ListProductionPairs(ctx, user, day, day)
-	if err != nil || len(results) != 1 {
+	if err != nil || len(results) != 3 {
 		t.Fatalf("read production pairs: %+v, %v", results, err)
 	}
-	got := results[0]
+	var got ProductionEvaluatorPairDay
+	for _, r := range results {
+		switch r.AggregationLevel {
+		case "overall":
+			got = r
+		case "series":
+			if r.PlannedPairs != 101 || r.ValidPairs != 100 || r.ComparisonStatus != "comparable" {
+				t.Fatalf("series %+v", r)
+			}
+		case "unassigned":
+			if r.PlannedPairs != 2 || r.PairCoverage == nil || *r.PairCoverage != 0 {
+				t.Fatalf("unassigned %+v", r)
+			}
+		}
+	}
 	if got.BothPass != 70 || got.AOnlyPass != 10 || got.BOnlyPass != 15 || got.BothReview != 5 ||
 		got.MissingA != 1 || got.MissingB != 1 || got.UnverifiedMaterial != 1 || got.ValidPairs != 100 ||
 		got.DisagreementRate == nil || *got.DisagreementRate != .25 || *got.APassRate != .80 || *got.BPassRate != .85 {

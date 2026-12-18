@@ -95,9 +95,17 @@ MCPクライアントにツールが表示されない場合は、上記の手�
 
 Shadowの期待ラベルに対する誤通過やケース単位の差分はこの集計だけでは判定できない。固定Goldenの期待ラベルとの比較は `compare_eval_runs` のケース監査（または `get_eval_regression_metrics` のGoldenケース監査）を参照する。期待ラベルとの一致は独立した人手正解率を意味しない。
 
+### Golden Runの比較条件とケーススコア
+
+`compare_eval_runs` の `comparison_kind` と `changed_fields` は、保存済みハッシュで確認した実効評価条件（リクエストと判定ルール）に基づく。`configured_comparison_kind` と `configured_changed_fields` は記録上の設定値の差も考慮した分類で、`configuration_differences` には確認できる設定値の差とその用途、または設定値が不明であることを記録する。Jev/D1のSystemOne APIでは `max_output_tokens` は費用見積もり用の設定であり、評価リクエストには送信されない。そのため、モデルと見積もり上限が異なる場合は実行条件の比較と設定値の比較で分類が異なる。
+
+`compare_eval_runs` は `old_run_id` と `new_run_id` の指定だけで、ケース単位の保存済み評価値を最大50件返す。集計のみ必要なら `include_case_scores=false` を指定する。`case_limit`（既定・最大50）と `case_offset`（既定0）で取得ページを指定できる。比較可能な共通ケースについて、各側の判定、保存された総合スコア、最低confidence、および評価項目ごとの正規化スコア、providerの生スコア、confidenceを返す。総合スコアとconfidenceは0〜1、項目別生スコアは0〜4で、保存されていない値は `null` とする。未加工のproviderレスポンスは保存されておらず、MCPでは取得できない。記事本文、プロンプト、providerリクエストID、評価レスポンス由来の任意の文字列は返さない。
+
 ### 健全性
 
 設定、Golden の日次予定と実績・網羅率、前日集計の鮮度、検知器の基準、キューと予算、配送、保存済みリプレイ、データ整合性を調べる。各チェックに `status`、`reason_codes`、取得できた `evidence`、詳しく調べるための `detail_tool` がある。系列の明細は既定で返し、100件で `series_truncated` を立てる。`include_series=false` でも対象・比較可能・未確認の系列数を確認できる。
+
+`queue_and_budget.evidence` の `budget_day` は `as_of` のJST日付。指定した検索期間の集計とは別に、当日の予約済みAPI呼び出し（`daily_provider_attempts`）、処理中の予約（`daily_in_flight_calls`）、上限までの残り（`daily_calls_remaining`）、上限到達（`daily_call_limit_reached`）、当日の予算消費額と残額を返す。上限到達は正常に予算制限が適用されている状態でも起こり得る。新規評価を検討する際は現在の残り回数と費用を確認する。
 
 | 状態 | 読み方 |
 | --- | --- |

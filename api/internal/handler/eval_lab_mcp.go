@@ -155,9 +155,9 @@ type evalLabMCPFilterInput struct {
 type evalLabMCPCompareInput struct {
 	OldRunID          string `json:"old_run_id" jsonschema:"ID of the older run."`
 	NewRunID          string `json:"new_run_id" jsonschema:"ID of the newer run."`
-	IncludeCaseScores bool   `json:"include_case_scores,omitempty" jsonschema:"Include saved per-case aggregate and criterion score/confidence for common valid cases. Provider raw responses are not saved or returned."`
-	CaseLimit         int    `json:"case_limit,omitempty" jsonschema:"Maximum cases to return when include_case_scores is true. Defaults to 50 and is capped at 50."`
-	CaseOffset        int    `json:"case_offset,omitempty" jsonschema:"Zero-based case offset for pagination when include_case_scores is true."`
+	IncludeCaseScores *bool  `json:"include_case_scores,omitempty" jsonschema:"Include saved per-case aggregate and criterion score/confidence for common valid cases (default true). Set false to omit details. Provider raw responses are not saved or returned."`
+	CaseLimit         int    `json:"case_limit,omitempty" jsonschema:"Maximum case score details to return. Defaults to 50 and is capped at 50."`
+	CaseOffset        int    `json:"case_offset,omitempty" jsonschema:"Zero-based case score offset for pagination."`
 }
 
 type evalLabMCPListResult struct {
@@ -710,7 +710,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		return nil, evalLabMCPListResult{Items: items}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "compare_eval_runs", Description: "Compare two Evaluation Lab runs by their run IDs, including common-case transitions, quality and cost deltas. Set include_case_scores to read saved per-case scores and confidence; provider raw responses are not saved or returned.", Annotations: readOnly,
+		Name: "compare_eval_runs", Description: "Compare two Evaluation Lab runs by their run IDs, including common-case transitions, quality and cost deltas, and up to 50 saved per-case scores and confidence. Set include_case_scores=false for aggregate comparison only. Provider raw responses are not saved or returned.", Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPCompareInput) (*mcp.CallToolResult, evalLabMCPCompareResult, error) {
 		userID, err := requireEvalLabMCPAdmin(ctx)
 		if err != nil {
@@ -724,13 +724,18 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			return nil, evalLabMCPCompareResult{}, err
 		}
 		reader, supportsCaseScores := deps.Store.(evalLabMCPCaseScoreReader)
-		comparison["case_score_availability"] = evaluationlab.Document{
+		includeCaseScores := supportsCaseScores
+		if input.IncludeCaseScores != nil {
+			includeCaseScores = *input.IncludeCaseScores
+		}
+		availability := evaluationlab.Document{
 			"supported":                    supportsCaseScores,
 			"input_parameter":              "include_case_scores",
-			"included":                     input.IncludeCaseScores,
+			"included":                     includeCaseScores,
 			"provider_raw_response_status": "not_saved_not_available",
 		}
-		if input.IncludeCaseScores {
+		comparison["case_score_availability"] = availability
+		if includeCaseScores {
 			if !supportsCaseScores {
 				return nil, evalLabMCPCompareResult{}, errors.New("case score comparison is unavailable")
 			}
@@ -747,9 +752,14 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			}
 			caseScores, scoreErr := reader.CompareCaseScores(ctx, userID, input.OldRunID, input.NewRunID, limit, offset)
 			if scoreErr != nil {
-				return nil, evalLabMCPCompareResult{}, scoreErr
+				if input.IncludeCaseScores != nil {
+					return nil, evalLabMCPCompareResult{}, scoreErr
+				}
+				availability["included"] = false
+				availability["status"] = "source_unavailable"
+			} else {
+				comparison["case_scores"] = sanitizeEvalLabDocument(caseScores)
 			}
-			comparison["case_scores"] = sanitizeEvalLabDocument(caseScores)
 		}
 		return nil, evalLabMCPCompareResult{Comparison: sanitizeEvalLabDocument(comparison)}, nil
 	})

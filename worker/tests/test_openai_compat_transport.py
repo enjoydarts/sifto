@@ -14,6 +14,7 @@ from app.services.openai_compat_transport import (
     _provider_user_max_concurrency,
     provider_request_context,
     run_chat_json,
+    run_chat_json_async,
     usage_from_chat_response,
 )
 
@@ -38,6 +39,26 @@ class _FakeClient:
                 "choices": [{"message": {"content": '{"answer":"ok"}'}}],
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1},
             },
+        )
+
+
+class _FakeAsyncClient:
+    last_json = None
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    async def post(self, url, headers=None, json=None):
+        _FakeAsyncClient.last_json = json
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"answer":"ok"}'}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}},
         )
 
 
@@ -389,6 +410,69 @@ class RunChatJsonTests(unittest.TestCase):
 
         self.assertIsNotNone(_FakeClient.last_json)
         self.assertEqual(_FakeClient.last_json.get("thinking"), {"type": "disabled"})
+
+    @patch("app.services.openai_compat_transport._redis_client")
+    @patch("app.services.openai_compat_transport.httpx.Client", _FakeClient)
+    def test_otari_mimo_v26_flash_summary_disables_reasoning_only_for_supported_selectors(self, redis_client):
+        redis_client.return_value.eval.return_value = 1
+        selectors = (
+            "xiaomi/mimo-v2.6-flash",
+            "DeepInfra:XiaomiMiMo/MiMo-V2.6-Flash",
+            "TokenHub:MiMo-V2.6-Flash",
+        )
+        for model in selectors:
+            with self.subTest(model=model):
+                run_chat_json(
+                    "Return JSON", model, "test-key",
+                    url="https://example.com/chat/completions",
+                    normalize_model_name=lambda value: value,
+                    supports_strict_schema=lambda value: False,
+                    timeout_sec=5, attempts=1, base_sleep_sec=0,
+                    provider_name="otari", logger=None,
+                    response_schema={"type": "object"}, schema_name="summary",
+                    max_output_tokens=1400,
+                )
+                body = _FakeClient.last_json
+                self.assertEqual(body.get("reasoning_effort"), "none")
+                self.assertEqual(body.get("max_tokens"), 1400)
+                self.assertNotIn("thinking", body)
+
+        for provider, model, schema_name in (
+            ("otari", "xiaomi/mimo-v2.6-flash", "facts"),
+            ("deepinfra", "XiaomiMiMo/MiMo-V2.6-Flash", "summary"),
+            ("xiaomi_mimo", "mimo-v2.6-flash", "summary"),
+        ):
+            with self.subTest(provider=provider, model=model, schema_name=schema_name):
+                run_chat_json(
+                    "Return JSON", model, "test-key",
+                    url="https://example.com/chat/completions",
+                    normalize_model_name=lambda value: value,
+                    supports_strict_schema=lambda value: False,
+                    timeout_sec=5, attempts=1, base_sleep_sec=0,
+                    provider_name=provider, logger=None,
+                    response_schema={"type": "object"}, schema_name=schema_name,
+                )
+                self.assertNotEqual(_FakeClient.last_json.get("reasoning_effort"), "none")
+
+    @patch("app.services.openai_compat_transport._redis_client")
+    @patch("app.services.openai_compat_transport.httpx.AsyncClient", _FakeAsyncClient)
+    def test_otari_mimo_v26_flash_async_summary_request_disables_reasoning(self, redis_client):
+        import asyncio
+
+        redis_client.return_value.eval.return_value = 1
+
+        asyncio.run(run_chat_json_async(
+            "Return JSON", "TokenHub:MiMo-V2.6-Flash", "test-key",
+            url="https://example.com/chat/completions",
+            normalize_model_name=lambda value: value,
+            supports_strict_schema=lambda value: False,
+            timeout_sec=5, attempts=1, base_sleep_sec=0,
+            provider_name="otari", logger=None,
+            response_schema={"type": "object"}, schema_name="summary",
+            max_output_tokens=1400,
+        ))
+        self.assertEqual(_FakeAsyncClient.last_json.get("reasoning_effort"), "none")
+        self.assertEqual(_FakeAsyncClient.last_json.get("max_tokens"), 1400)
 
     @patch("app.services.openai_compat_transport.httpx.Client", _FakeClient)
     def test_kimi_k3_requests_use_max_reasoning_and_omit_fixed_sampling(self):

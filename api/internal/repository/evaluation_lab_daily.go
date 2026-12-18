@@ -117,10 +117,10 @@ const productionDailyRowsSQL = `
 	)`
 
 func (r *EvaluationLabProductionRepo) AggregateDay(ctx context.Context, userID string, day time.Time) error {
-	return r.aggregateDayAsOf(ctx, userID, day, time.Now())
+	return r.aggregateDayAsOf(ctx, userID, day, time.Now(), false)
 }
 
-func (r *EvaluationLabProductionRepo) aggregateDayAsOf(ctx context.Context, userID string, day, cutoff time.Time) error {
+func (r *EvaluationLabProductionRepo) aggregateDayAsOf(ctx context.Context, userID string, day, cutoff time.Time, allowLegacyPairReaggregation bool) error {
 	localDay := day.In(evaluationReportingZone).Format(time.DateOnly)
 	if localDay >= cutoff.In(evaluationReportingZone).Format(time.DateOnly) {
 		return fmt.Errorf("production aggregation requires a completed JST date")
@@ -136,8 +136,20 @@ func (r *EvaluationLabProductionRepo) aggregateDayAsOf(ctx context.Context, user
 	if err = writeProductionDaily(ctx, tx, userID, localDay, cutoff); err != nil {
 		return err
 	}
-	if err = writeProductionPairDays(ctx, tx, userID, localDay, cutoff); err != nil {
-		return err
+	// The periodic late-arrival window continues to refresh v3.1 days.
+	// Historical v3 publications require an explicit administrator backfill.
+	var legacyOnly bool
+	if !allowLegacyPairReaggregation {
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM eval_evaluator_pair_days WHERE user_id=$1 AND local_date=$2::date AND metric_definition_version='v3')
+        AND NOT EXISTS(SELECT 1 FROM eval_pair_day_snapshots WHERE user_id=$1 AND local_date=$2::date)`, userID, localDay).Scan(&legacyOnly)
+		if err != nil {
+			return err
+		}
+	}
+	if !legacyOnly {
+		if err = writeProductionPairDays(ctx, tx, userID, localDay, cutoff); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

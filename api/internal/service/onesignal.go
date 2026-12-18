@@ -166,7 +166,7 @@ func (c *OneSignalClient) sendToExternalID(ctx context.Context, externalID, titl
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if idempotencyKey != "" {
-			return nil, &EvalLabDeliveryError{Code: "provider_unavailable", Retry: true}
+			return nil, evalLabTransportDeliveryError(err)
 		}
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func (c *OneSignalClient) sendToExternalID(ctx context.Context, externalID, titl
 			return nil, evalLabHTTPDeliveryError(resp, resp.StatusCode == http.StatusConflict)
 		}
 		if decodeErr != nil {
-			return nil, &EvalLabDeliveryError{Code: "invalid_provider_response", Retry: true}
+			return nil, &EvalLabDeliveryError{Code: "invalid_provider_response", Retry: true, HTTPStatus: &resp.StatusCode}
 		}
 	}
 	if resp.StatusCode >= 400 {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -51,6 +52,9 @@ func (r *EvaluationLabProductionRepo) CreateArticleTaskCostBaselineCandidate(ctx
 	if len(daily) != 7 {
 		return ArticleTaskCostBaseline{}, fmt.Errorf("baseline requires seven days with article data; got %d", len(daily))
 	}
+	if daily[6].RegimeEligibleDays != 7 || daily[6].RegimeWindowStart != start.Format(time.DateOnly) {
+		return ArticleTaskCostBaseline{}, fmt.Errorf("baseline requires seven consecutive eligible days with compatible recorded pricing")
+	}
 	dailyEvidence := make([]map[string]any, 0, 7)
 	metrics := make(map[string][]float64, len(articleTaskMetrics))
 	pricingSignature := map[string]bool{}
@@ -66,7 +70,7 @@ func (r *EvaluationLabProductionRepo) CreateArticleTaskCostBaselineCandidate(ctx
 		for source := range row.PricingSources {
 			pricingSignature[source] = true
 		}
-		dailyEvidence = append(dailyEvidence, map[string]any{"date": row.LocalDate, "articles": row.Articles, "reached_articles": row.ReachedArticles, "cost_per_article_usd": row.CostPerArticleUSD, "price_coverage": row.PriceCoverage, "pricing_sources": row.PricingSources, "tracking_coverage": row.RuntimeCoverage, "completion_rate": row.CompletionRate, "calls_per_article": row.CallsPerItem, "token_coverage": row.TokenCoverage, "input_tokens_per_article": row.InputTokensPerItem, "output_tokens_per_article": row.OutputTokensPerItem,
+		dailyEvidence = append(dailyEvidence, map[string]any{"date": row.LocalDate, "articles": row.Articles, "reached_articles": row.ReachedArticles, "cost_per_article_usd": row.CostPerArticleUSD, "price_coverage": row.PriceCoverage, "pricing_sources": row.PricingSources, "pricing_source_costs_usd": row.PricingSourceCostsUSD, "recorded_pricing_basis": row.RecordedPricingBasis, "model_mix_calls": row.ModelMixCalls, "tracking_coverage": row.RuntimeCoverage, "completion_rate": row.CompletionRate, "calls_per_article": row.CallsPerItem, "token_coverage": row.TokenCoverage, "input_tokens_per_article": row.InputTokensPerItem, "output_tokens_per_article": row.OutputTokensPerItem,
 			"detailed_review_logs": row.DetailedReviewLogs, articleTaskDetailedReviewMetric: row.DetailedReviewLogsPer100})
 	}
 	encoded, err := json.Marshal(dailyEvidence)
@@ -91,8 +95,8 @@ func (r *EvaluationLabProductionRepo) CreateArticleTaskCostBaselineCandidate(ctx
 		return ArticleTaskCostBaseline{}, err
 	}
 	var id string
-	err = r.db.QueryRow(ctx, `INSERT INTO eval_article_task_cost_baselines(user_id,purpose,period_start,period_end,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,daily_values,created_by)
-	 VALUES($1::uuid,$2,$3::date,$4::date,7,$5,$6,$7,$8,$9::uuid) RETURNING id::text`, user, purpose, start.Format(time.DateOnly), end.Format(time.DateOnly), baselineMetrics["cost_per_article_usd"], metricsJSON, signatureJSON, encoded, actor).Scan(&id)
+	err = r.db.QueryRow(ctx, `INSERT INTO eval_article_task_cost_baselines(user_id,purpose,period_start,period_end,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,daily_values,created_by,pricing_definition_version)
+	 VALUES($1::uuid,$2,$3::date,$4::date,7,$5,$6,$7,$8,$9::uuid,'v3.1') RETURNING id::text`, user, purpose, start.Format(time.DateOnly), end.Format(time.DateOnly), baselineMetrics["cost_per_article_usd"], metricsJSON, signatureJSON, encoded, actor).Scan(&id)
 	if err != nil {
 		return ArticleTaskCostBaseline{}, err
 	}
@@ -102,8 +106,8 @@ func (r *EvaluationLabProductionRepo) CreateArticleTaskCostBaselineCandidate(ctx
 func (r *EvaluationLabProductionRepo) GetArticleTaskCostBaseline(ctx context.Context, user, id string) (ArticleTaskCostBaseline, error) {
 	var b ArticleTaskCostBaseline
 	var metrics, signature []byte
-	err := r.db.QueryRow(ctx, `SELECT id::text,purpose,period_start::text,period_end::text,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,status,created_at,created_by::text,reviewed_at,reviewed_by::text,review_reason
-	 FROM eval_article_task_cost_baselines WHERE user_id=$1::uuid AND id=$2::uuid`, user, id).Scan(&b.ID, &b.Purpose, &b.PeriodStart, &b.PeriodEnd, &b.EligibleDayCount, &b.BaselineCostPerArticleUSD, &metrics, &signature, &b.Status, &b.CreatedAt, &b.CreatedBy, &b.ReviewedAt, &b.ReviewedBy, &b.ReviewReason)
+	err := r.db.QueryRow(ctx, `SELECT id::text,purpose,period_start::text,period_end::text,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,status,created_at,created_by::text,reviewed_at,reviewed_by::text,review_reason,pricing_definition_version
+	 FROM eval_article_task_cost_baselines WHERE user_id=$1::uuid AND id=$2::uuid`, user, id).Scan(&b.ID, &b.Purpose, &b.PeriodStart, &b.PeriodEnd, &b.EligibleDayCount, &b.BaselineCostPerArticleUSD, &metrics, &signature, &b.Status, &b.CreatedAt, &b.CreatedBy, &b.ReviewedAt, &b.ReviewedBy, &b.ReviewReason, &b.PricingDefinitionVersion)
 	if err == nil {
 		err = json.Unmarshal(metrics, &b.BaselineMetrics)
 		if err == nil {
@@ -114,7 +118,7 @@ func (r *EvaluationLabProductionRepo) GetArticleTaskCostBaseline(ctx context.Con
 }
 
 func (r *EvaluationLabProductionRepo) ListArticleTaskCostBaselines(ctx context.Context, user string) ([]ArticleTaskCostBaseline, error) {
-	rows, err := r.db.Query(ctx, `SELECT id::text,purpose,period_start::text,period_end::text,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,status,created_at,created_by::text,reviewed_at,reviewed_by::text,review_reason
+	rows, err := r.db.Query(ctx, `SELECT id::text,purpose,period_start::text,period_end::text,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,status,created_at,created_by::text,reviewed_at,reviewed_by::text,review_reason,pricing_definition_version
 	 FROM eval_article_task_cost_baselines WHERE user_id=$1::uuid ORDER BY created_at DESC`, user)
 	if err != nil {
 		return nil, err
@@ -124,7 +128,7 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostBaselines(ctx context.C
 	for rows.Next() {
 		var b ArticleTaskCostBaseline
 		var metrics, signature []byte
-		if err := rows.Scan(&b.ID, &b.Purpose, &b.PeriodStart, &b.PeriodEnd, &b.EligibleDayCount, &b.BaselineCostPerArticleUSD, &metrics, &signature, &b.Status, &b.CreatedAt, &b.CreatedBy, &b.ReviewedAt, &b.ReviewedBy, &b.ReviewReason); err != nil {
+		if err := rows.Scan(&b.ID, &b.Purpose, &b.PeriodStart, &b.PeriodEnd, &b.EligibleDayCount, &b.BaselineCostPerArticleUSD, &metrics, &signature, &b.Status, &b.CreatedAt, &b.CreatedBy, &b.ReviewedAt, &b.ReviewedBy, &b.ReviewReason, &b.PricingDefinitionVersion); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(metrics, &b.BaselineMetrics); err != nil {
@@ -330,6 +334,116 @@ func samePricingSignature(a, b map[string]bool) bool {
 	}
 	return true
 }
+
+// Price source keys have provider and source at the ends. A model identifier
+// may contain slashes (for example on OpenRouter or DeepInfra).
+type recordedPricing struct {
+	basis         string
+	sources       map[string]map[string]bool
+	subscriptions map[string]bool
+	mix           map[string]int64
+}
+
+func observedPricing(keys map[string]int64) recordedPricing {
+	p := recordedPricing{sources: map[string]map[string]bool{}, mix: map[string]int64{}, subscriptions: map[string]bool{}}
+	var subscription, usage, unknown bool
+	for key, n := range keys {
+		first, last := strings.IndexByte(key, '/'), strings.LastIndexByte(key, '/')
+		if first < 1 || last <= first+1 {
+			unknown = true
+			continue
+		}
+		model, source := key[:last], key[last+1:]
+		p.mix[model] += n
+		if source == "" || strings.HasPrefix(strings.ToLower(source), "unknown") {
+			unknown = true
+			continue
+		}
+		if p.sources[model] == nil {
+			p.sources[model] = map[string]bool{}
+		}
+		p.sources[model][source] = true
+		if strings.Contains(strings.ToLower(source), "subscription") || strings.Contains(strings.ToLower(source), "token_plan") {
+			subscription = true
+			p.subscriptions[key[:first]] = true
+		} else {
+			usage = true
+		}
+	}
+	switch {
+	case unknown || (!subscription && !usage):
+		p.basis = "unknown"
+	case subscription && usage:
+		p.basis = "subscription_and_usage"
+	case subscription:
+		p.basis = "subscription"
+	default:
+		p.basis = "usage"
+	}
+	return p
+}
+
+func pricingChanges(a, b recordedPricing) []string {
+	changes := []string{}
+	if a.basis == "unknown" || b.basis == "unknown" {
+		return []string{"pricing_evidence_unknown"}
+	}
+	if a.basis != b.basis {
+		changes = append(changes, "recorded_basis:"+a.basis+"->"+b.basis)
+	}
+	for provider := range a.subscriptions {
+		if !b.subscriptions[provider] {
+			changes = append(changes, "subscription_source_absent:"+provider)
+		}
+	}
+	for provider := range b.subscriptions {
+		if !a.subscriptions[provider] {
+			changes = append(changes, "subscription_source_added:"+provider)
+		}
+	}
+	for model, sources := range a.sources {
+		if src, ok := b.sources[model]; ok && !samePricingSignature(sources, src) {
+			changes = append(changes, "price_source_changed:"+model)
+		}
+	}
+	sort.Strings(changes)
+	return changes
+}
+
+func baselinePricing(b ArticleTaskCostBaseline) recordedPricing {
+	sources := map[string]int64{}
+	for k := range b.PricingSignature {
+		sources[k] = 1
+	}
+	return observedPricing(sources)
+}
+
+type pricingWindowDay struct {
+	day     string
+	pricing recordedPricing
+}
+
+// Keep the longest compatible suffix, up to the seven days needed for review.
+// A temporary model disappearance must not hide a change when it returns.
+func appendPricingDay(window []pricingWindowDay, day string, p recordedPricing, eligible bool) []pricingWindowDay {
+	if !eligible || p.basis == "unknown" {
+		return nil
+	}
+	date, _ := time.Parse(time.DateOnly, day)
+	if len(window) > 0 && window[len(window)-1].day != date.AddDate(0, 0, -1).Format(time.DateOnly) {
+		window = nil
+	}
+	if len(window) >= 7 {
+		window = window[len(window)-6:]
+	}
+	for i := len(window) - 1; i >= 0; i-- {
+		if len(pricingChanges(window[i].pricing, p)) != 0 {
+			window = window[i+1:]
+			break
+		}
+	}
+	return append(window, pricingWindowDay{day, p})
+}
 func medianFloat(values []float64) float64 {
 	if len(values) == 0 {
 		return 0
@@ -343,21 +457,36 @@ func medianFloat(values []float64) float64 {
 	return (x[n/2-1] + x[n/2]) / 2
 }
 
-func (r *EvaluationLabProductionRepo) applyArticleTaskCostBaselines(ctx context.Context, user string, rows []ArticleTaskCostDay) error {
+func (r *EvaluationLabProductionRepo) applyArticleTaskCostBaselines(ctx context.Context, user string, rows []ArticleTaskCostDay, asOf time.Time) error {
 	bases, err := r.ListArticleTaskCostBaselines(ctx, user)
 	if err != nil {
 		return err
 	}
+	applyRecordedCostBaselines(rows, bases, asOf)
+	return nil
+}
+
+func applyRecordedCostBaselines(rows []ArticleTaskCostDay, bases []ArticleTaskCostBaseline, asOf time.Time) {
 	active := map[string]ArticleTaskCostBaseline{}
-	pending := map[string]bool{}
+	pending := map[string][]ArticleTaskCostBaseline{}
 	for _, b := range bases {
-		if b.Status == "active" {
-			active[b.Purpose] = b
+		if b.CreatedAt.After(asOf) {
+			continue
 		}
-		if b.Status == "pending_review" {
-			pending[b.Purpose] = true
+		if b.Status == "pending_review" || (b.ReviewedAt != nil && b.ReviewedAt.After(asOf)) {
+			pending[b.Purpose] = append(pending[b.Purpose], b)
+			continue
+		}
+		// Approval retires the previous active baseline without changing its review time.
+		if b.ReviewedAt != nil && (b.Status == "active" || b.Status == "retired") {
+			prev, ok := active[b.Purpose]
+			if !ok || b.ReviewedAt.After(*prev.ReviewedAt) || (b.ReviewedAt.Equal(*prev.ReviewedAt) && b.Status == "active") {
+				active[b.Purpose] = b
+			}
 		}
 	}
+	windows := map[string][]pricingWindowDay{}
+	previousPricing := map[string]pricingWindowDay{}
 	previous := map[string]float64{}
 	for i := range rows {
 		x := &rows[i]
@@ -375,18 +504,90 @@ func (r *EvaluationLabProductionRepo) applyArticleTaskCostBaselines(ctx context.
 			x.CostEligibility = "insufficient_data"
 			x.CostEligibilityReason = eligibilityReason
 		}
+		pricing := observedPricing(x.PricingSources)
+		dayDate, _ := time.Parse(time.DateOnly, x.LocalDate)
+		if last, exists := previousPricing[x.Purpose]; exists && last.day == dayDate.AddDate(0, 0, -1).Format(time.DateOnly) {
+			x.PriorDayPricingChanges = pricingChanges(last.pricing, pricing)
+		}
+		previousPricing[x.Purpose] = pricingWindowDay{x.LocalDate, pricing}
+		x.Scope = "production"
+		x.RecordedPricingBasis = pricing.basis
+		x.ModelMixCalls = pricing.mix
+		x.PricingDefinitionVersion = "v3.1"
+		x.PricingChanges = []string{}
+		window := windows[x.Purpose]
+		if x.Mature {
+			window = appendPricingDay(window, x.LocalDate, pricing, eligibilityReason == "")
+			windows[x.Purpose] = window
+		}
+		x.RegimeEligibleDays = len(window)
+		if len(window) > 0 {
+			x.RegimeWindowStart = window[0].day
+			x.RegimeWindowEnd = window[len(window)-1].day
+		}
 		base, ok := active[x.Purpose]
+		compatiblePending := false
+		for _, candidate := range pending[x.Purpose] {
+			if candidate.PricingDefinitionVersion == "v3.1" && candidate.PeriodEnd <= x.LocalDate && len(pricingChanges(baselinePricing(candidate), pricing)) == 0 {
+				compatiblePending = true
+				break
+			}
+		}
+		x.CostMonitoringState = "collecting"
+		x.CostMonitoringReason = "collecting_seven_compatible_days"
+		if len(window) == 7 {
+			x.CostMonitoringReason = "candidate_ready_for_admin_review"
+		}
+		if compatiblePending {
+			x.CostMonitoringState = "pending_review"
+			x.CostMonitoringReason = "candidate_awaiting_approval"
+		}
+		if !x.Mature {
+			x.CostMonitoringState = "provisional"
+			x.CostMonitoringReason = "day_not_mature"
+		} else if eligibilityReason != "" || pricing.basis == "unknown" {
+			x.CostMonitoringState = "degraded"
+			x.CostMonitoringReason = eligibilityReason
+			if x.CostMonitoringReason == "" {
+				x.CostMonitoringReason = "pricing_evidence_unknown"
+			}
+		}
 		if !ok {
-			if pending[x.Purpose] {
+			if compatiblePending {
 				x.BaselineState = "pending_review"
 			} else {
 				x.BaselineState = "baseline_required"
 			}
 			continue
 		}
+		x.PricingDefinitionVersion = base.PricingDefinitionVersion
+		x.PricingChanges = pricingChanges(baselinePricing(base), pricing)
+		if base.PricingDefinitionVersion != "v3.1" && !samePricingSignature(base.PricingSignature, pricingSourceSignature(x.PricingSources)) {
+			x.PricingChanges = append(x.PricingChanges, "legacy_signature_mismatch")
+		}
+		if base.BaselineCostPerArticleUSD > 0 && x.CostPerArticleUSD != nil {
+			x.ReferenceCostDeltaPct = ptrFloat((*x.CostPerArticleUSD/base.BaselineCostPerArticleUSD - 1) * 100)
+		}
+		if x.Mature && x.CostMonitoringState != "degraded" {
+			if len(x.PricingChanges) == 0 {
+				x.CostMonitoringState = "active"
+				x.CostMonitoringReason = "approved_compatible_baseline"
+			} else if !compatiblePending && len(window) <= 1 {
+				x.CostMonitoringState = "pricing_changed"
+				x.CostMonitoringReason = "incompatible_recorded_pricing"
+			}
+		}
 		x.BaselineID = base.ID
 		x.BaselineState = "active"
 		x.BaselineCostPerArticleUSD = &base.BaselineCostPerArticleUSD
+		if x.LocalDate <= base.PeriodEnd {
+			if x.Mature && x.CostMonitoringState != "degraded" {
+				x.CostMonitoringState = "baseline_period"
+				x.CostMonitoringReason = "baseline_period"
+			}
+			// Training observations can describe the reference but cannot generate or recover an alert.
+			continue
+		}
 		day, parseErr := time.Parse(time.DateOnly, x.LocalDate)
 		metricKeys := make([]string, 0, len(base.BaselineMetrics))
 		for key := range base.BaselineMetrics {
@@ -397,7 +598,7 @@ func (r *EvaluationLabProductionRepo) applyArticleTaskCostBaselines(ctx context.
 			baselineValue := base.BaselineMetrics[metricKey]
 			value := articleTaskMetricValue(*x, metricKey)
 			reason := articleTaskMetricEligibilityFailure(*x, metricKey)
-			if metricKey == "cost_per_article_usd" && !samePricingSignature(base.PricingSignature, pricingSourceSignature(x.PricingSources)) {
+			if metricKey == "cost_per_article_usd" && len(x.PricingChanges) > 0 {
 				reason = "pricing_signature_changed"
 				x.MetricEligibility[metricKey] = reason
 				x.BaselineState = "pricing_signature_changed"
@@ -430,7 +631,6 @@ func (r *EvaluationLabProductionRepo) applyArticleTaskCostBaselines(ctx context.
 			}
 		}
 	}
-	return nil
 }
 
 func classifyArticleTaskCostDelta(delta float64, previous *float64) string {

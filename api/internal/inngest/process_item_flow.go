@@ -47,6 +47,7 @@ type processItemDeps struct {
 	readingGoalRepo    *repository.ReadingGoalRepo
 	qualityRepo        *repository.ItemQualityEvaluationRepo
 	productionEvalRepo *repository.EvaluationLabProductionRepo
+	jevShadowRepo      *repository.JevShadowRepo
 	worker             *service.WorkerClient
 	jev                *service.JevClient
 	jevCatalog         service.JevCatalog

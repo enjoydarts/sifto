@@ -29,6 +29,8 @@ var (
 		"queue_daily_failed", "queue_processing_failed", "signal_backfill_failed",
 		"change_detection_failed", "article_cost_failed", "delivery_retry", "delivery_failed",
 		"delivery_finalize_failed", "shadow_evaluation_failed", "shadow_persistence_failed",
+		"unknown", "app_url_unavailable", "channel_unavailable", "recipient_lookup_failed", "invalid_delivery",
+		"provider_rate_limited", "provider_unavailable", "provider_authentication", "provider_rejected", "provider_timeout", "invalid_provider_response",
 	}
 )
 
@@ -130,7 +132,15 @@ func (r *EvalLabJobObservationRepo) start(ctx context.Context, user, item string
 		}
 		known := make([]string, 0, len(evalLabJobErrorCodes))
 		for _, code := range evalLabJobErrorCodes {
-			if slices.Contains(codes, code) {
+			if inv.JobName == "deliver-evaluation-lab-alerts" {
+				// Each failed delivery attempt contributes one cause, even when several
+				// attempts in this job invocation have the same failure code.
+				for _, observed := range codes {
+					if observed == code {
+						known = append(known, code)
+					}
+				}
+			} else if slices.Contains(codes, code) {
 				known = append(known, code)
 			}
 		}

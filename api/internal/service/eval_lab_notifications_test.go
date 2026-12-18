@@ -38,7 +38,7 @@ func TestEvalLabResendUsesStableIdempotencyAndSafeProviderErrors(t *testing.T) {
 	}}
 	_, err := client.SendEvalLabAlert(context.Background(), "recipient@example.test", "Evaluation Lab", "Fixture alert", evalLabTestDeliveryID)
 	var deliveryErr *EvalLabDeliveryError
-	if !errors.As(err, &deliveryErr) || deliveryErr.Code != "provider_rate_limited" || !deliveryErr.Retry || deliveryErr.RetryAfter != 2*time.Minute {
+	if !errors.As(err, &deliveryErr) || deliveryErr.Code != "provider_rate_limited" || !deliveryErr.Retry || deliveryErr.RetryAfter != 2*time.Minute || deliveryErr.HTTPStatus == nil || *deliveryErr.HTTPStatus != 429 {
 		t.Fatalf("unexpected rate limit result: %#v", err)
 	}
 	id, err := client.SendEvalLabAlert(context.Background(), "recipient@example.test", "Evaluation Lab", "Fixture alert", evalLabTestDeliveryID)
@@ -66,5 +66,37 @@ func TestEvalLabPushUsesAuthenticatedAliasAndIdempotency(t *testing.T) {
 	alias := payload["include_aliases"].(map[string]any)["external_id"].([]any)[0].(string)
 	if !strings.HasPrefix(alias, "sifto_v2_") || payload["idempotency_key"] != evalLabTestDeliveryID || payload["target_channel"] != "push" || payload["url"] != target {
 		t.Fatal("push must use Sifto's authenticated alias, stable delivery key and alert link")
+	}
+}
+
+func TestEvalLabResendSafeAuthenticationAndTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		transport error
+		code      string
+		retry     bool
+	}{
+		{name: "authentication", status: 401, code: "provider_authentication"},
+		{name: "forbidden", status: 403, code: "provider_authentication"},
+		{name: "timeout HTTP", status: 504, code: "provider_timeout", retry: true},
+		{name: "timeout transport", transport: context.DeadlineExceeded, code: "provider_timeout", retry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &ResendClient{apiKey: "secret-key", from: "sender@example.test", http: &http.Client{Transport: oneSignalRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				if tc.transport != nil {
+					return nil, tc.transport
+				}
+				return &http.Response{StatusCode: tc.status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"message":"secret-key recipient@example.test"}`))}, nil
+			})}}
+			_, err := client.SendEvalLabAlert(context.Background(), "recipient@example.test", "Fixture", "Fixture", evalLabTestDeliveryID)
+			var deliveryErr *EvalLabDeliveryError
+			if !errors.As(err, &deliveryErr) || deliveryErr.Code != tc.code || deliveryErr.Retry != tc.retry || err.Error() != tc.code {
+				t.Fatalf("unsafe or unexpected provider error: %v", err)
+			}
+			if tc.status == 0 && deliveryErr.HTTPStatus != nil || tc.status != 0 && (deliveryErr.HTTPStatus == nil || *deliveryErr.HTTPStatus != tc.status) {
+				t.Fatalf("HTTP status: %+v", deliveryErr)
+			}
+		})
 	}
 }

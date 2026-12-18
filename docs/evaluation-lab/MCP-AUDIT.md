@@ -1,8 +1,10 @@
 # Evaluation Lab の読み取り監査
 
+集計定義、失敗原因、基準移行、読み取り専用プレビューのv3.1運用は [v3.1 監査・再集計の運用](V3.1-OPERATIONS.md) を参照。
+
 ## 接続とツール公開の確認
 
-監査ツール追加前の `1b9f96f4200bf19981c56bb6204ebea8c24c2cfa` (#234) では、利用状況・運用ツール14個と Evaluation Lab ツール19個の計33個を確認した。#235 の本番稼働版 `ac28e6e3` では、2026-12-17 JST に認可済み接続で監査ツール3個を含む計36個の公開と、監査ツールの読み取りを確認した。P2は既存ツールの応答にジョブ観測を追加するため、公開ツールの期待値は36個。
+監査ツール追加前の `1b9f96f4200bf19981c56bb6204ebea8c24c2cfa` (#234) では、利用状況・運用ツール14個と Evaluation Lab ツール19個の計33個を確認した。#235 の本番稼働版 `ac28e6e3` では、2026-12-17 JST に認可済み接続で監査ツール3個を含む計36個の公開と、監査ツールの読み取りを確認した。この記録は当時の公開数である。JevアップグレードShadowツールを含むリリースでは、ほかの変更がなければ期待値は37個となる。
 
 正規の保護リソースは `https://api.sifto.net/mcp`。OAuth issuer は `https://clerk.sifto.net`、必要スコープは `llm_usage:read`。#235 の確認時には本番 API・Worker・Web のヘルスと Inngest 同期、migration `182` / `dirty=false` を確認した。P2の確認時は稼働 SHA と migration `183` / `dirty=false` を照合する。
 
@@ -13,6 +15,9 @@
 3. `notifications/initialized` の後に `tools/list` を呼ぶ。応答に `nextCursor` があれば、次の `tools/list` の `params.cursor` として渡す。全ページの名前、合計、確認時刻を記録し、稼働 SHA の期待値と照合する。監査ツールの `next_cursor` はこのプロトコルのカーソルとは別。
 4. サーバーの一覧が期待値と一致し、ChatGPT の公開ツールだけが少ない場合は、接続先、ツールの再検出、許可設定を比較する。再認証や接続再作成は、必要性が確認できた場合に管理者が行う。
 5. 認証済みの Prompt administrator で3つの監査ツールを既定範囲で各1回呼ぶ。許可済みの非管理者アカウントでは、評価ラボツール呼び出しの拒否を確認する。自分のテナントの範囲内だけで検証し、実行権限や対応する確認用アカウントがない項目は未確認と記録する。
+6. Jev Shadowツールを含むリリースでは `get_eval_jev_upgrade_shadow` も一覧にあることを確認し、認証済みPrompt administratorから引数なしで読み取る。キャンペーンの開始・停止や外部評価API実行はこの確認に含めない。
+
+MCPクライアントにツールが表示されない場合は、上記の手順で接続先の `tools/list` に公開されていることを確認してから、クライアントのツール再検出または接続の再読み込みを行う。クライアント側の表示だけでサーバー未公開とは判断しない。
 
 ## 入力スキーマ
 
@@ -80,9 +85,27 @@
 
 ツールのエラーは `not_authorized`、`invalid_range`、`invalid_filter`、`invalid_limit`、`invalid_cursor`、`source_unavailable` を返す。入力の型違いや余分なキーは MCP の入力検証でも拒否される。健全性の個別ソースが読めない場合は該当チェックを `unknown` とし、取得できた証拠を返す。
 
+### Jev 1.16 Shadow
+
+`get_eval_jev_upgrade_shadow` は、認証ユーザーのテナントで最新のJev 1.14 / 1.16 Shadowキャンペーンを読み取る管理者専用・読み取り専用ツール。入力は空のJSONオブジェクト `{}` で、引数はない。キャンペーンの開始・停止や評価実行は行わない。キャンペーンがない場合も状態を返し、キャンペーン固有の値は未設定として扱う。
+
+結果には `as_of`（UTCで表した取得時刻。日付集計の `timezone` は `Asia/Tokyo`）、状態、基準／候補モデル、開始・終了時刻、基準Run ID・候補Run IDを含む。日別の最大7日分について、facts・faithfulnessそれぞれの予約件数と、合計予約数、有効ペア数、欠測数、エラー数を返す。欠測は予約済みの未完了・取り消しペア数であり、予約されていない時間枠は含まない。有効ペアは両モデルの素材が一致し、比較可能な結果が揃ったペア。
+
+4つの判定セルはキャンペーン全体の集計で、`both_pass`、`reference_only`、`candidate_only`、`both_review` を返す。判定反転率は片側だけPASSとなったペア数を全有効ペア数で割る。全有効ペア数が0なら率は `null`。criterion統計は観測された有効ペアがある項目だけを返し、該当項目がなければ `criteria` は空配列となる。各項目には件数と基準・候補それぞれのスコア平均／P10、confidence平均／P10が含まれる。
+
+Shadowの期待ラベルに対する誤通過やケース単位の差分はこの集計だけでは判定できない。固定Goldenの期待ラベルとの比較は `compare_eval_runs` のケース監査（または `get_eval_regression_metrics` のGoldenケース監査）を参照する。期待ラベルとの一致は独立した人手正解率を意味しない。
+
+### Golden Runの比較条件とケーススコア
+
+`compare_eval_runs` の `comparison_kind` と `changed_fields` は、保存済みハッシュで確認した実効評価条件（リクエストと判定ルール）に基づく。`configured_comparison_kind` と `configured_changed_fields` は記録上の設定値の差も考慮した分類で、`configuration_differences` には確認できる設定値の差とその用途、または設定値が不明であることを記録する。Jev/D1のSystemOne APIでは `max_output_tokens` は費用見積もり用の設定であり、評価リクエストには送信されない。そのため、モデルと見積もり上限が異なる場合は実行条件の比較と設定値の比較で分類が異なる。
+
+`compare_eval_runs` は `old_run_id` と `new_run_id` の指定だけで、ケース単位の保存済み評価値を最大50件返す。集計のみ必要なら `include_case_scores=false` を指定する。`case_limit`（既定・最大50）と `case_offset`（既定0）で取得ページを指定できる。比較可能な共通ケースについて、各側の判定、保存された総合スコア、最低confidence、および評価項目ごとの正規化スコア、providerの生スコア、confidenceを返す。総合スコアとconfidenceは0〜1、項目別生スコアは0〜4で、保存されていない値は `null` とする。未加工のproviderレスポンスは保存されておらず、MCPでは取得できない。記事本文、プロンプト、providerリクエストID、評価レスポンス由来の任意の文字列は返さない。
+
 ### 健全性
 
 設定、Golden の日次予定と実績・網羅率、前日集計の鮮度、検知器の基準、キューと予算、配送、保存済みリプレイ、データ整合性を調べる。各チェックに `status`、`reason_codes`、取得できた `evidence`、詳しく調べるための `detail_tool` がある。系列の明細は既定で返し、100件で `series_truncated` を立てる。`include_series=false` でも対象・比較可能・未確認の系列数を確認できる。
+
+`queue_and_budget.evidence` の `budget_day` は `as_of` のJST日付。指定した検索期間の集計とは別に、当日の予約済みAPI呼び出し（`daily_provider_attempts`）、処理中の予約（`daily_in_flight_calls`）、上限までの残り（`daily_calls_remaining`）、上限到達（`daily_call_limit_reached`）、当日の予算消費額と残額を返す。上限到達は正常に予算制限が適用されている状態でも起こり得る。新規評価を検討する際は現在の残り回数と費用を確認する。
 
 | 状態 | 読み方 |
 | --- | --- |

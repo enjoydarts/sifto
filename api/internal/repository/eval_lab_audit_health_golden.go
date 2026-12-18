@@ -8,6 +8,14 @@ import (
 )
 
 type evalLabAuditExecutionEvidence struct {
+	EvalLabAuditDateEvidence
+	ExecutionThroughDate string `json:"execution_through_date"`
+	LatestDayExpected    int    `json:"latest_due_day_expected_runs"`
+	LatestDayMissing     int    `json:"latest_due_day_missing_runs"`
+	LatestDayUnknown     bool   `json:"latest_due_day_configuration_unknown"`
+	LatestDayDisabled    bool   `json:"latest_due_day_disabled"`
+	LatestDayCompleted   int    `json:"latest_due_day_completed_runs"`
+
 	ExpectedRuns      int `json:"verified_expected_runs"`
 	UnknownDays       int `json:"schedule_unknown_days"`
 	DisabledDays      int `json:"disabled_days"`
@@ -26,6 +34,16 @@ type evalLabAuditExecutionEvidence struct {
 
 func evalLabAuditExecution(ctx context.Context, tx pgx.Tx, user string, w EvalLabAuditWindow) (string, string, any, error) {
 	var e evalLabAuditExecutionEvidence
+	due := auditLatestGoldenDue(w.AsOf)
+	e.EvalLabAuditDateEvidence = auditDateEvidence(w, due, auditNextDailySlot(w.AsOf))
+	// Current operational freshness also covers today's slot, even when the
+	// requested reporting period ends yesterday. Older ranges remain unchanged.
+	executionUntil := w.Until
+	today := auditLocalDay(w.AsOf)
+	if executionUntil.Equal(today) {
+		executionUntil = today.AddDate(0, 0, 1)
+	}
+	e.ExecutionThroughDate = executionUntil.AddDate(0, 0, -1).Format(time.DateOnly)
 	err := tx.QueryRow(ctx, `
 	WITH schedule_history AS MATERIALIZED (
 		SELECT id,created_at,details->'schedule' AS schedule FROM eval_audit
@@ -71,12 +89,38 @@ func evalLabAuditExecution(ctx context.Context, tx pgx.Tx, user string, w EvalLa
 		count(*) FILTER (WHERE due AND status IN ('queued','running')),
 		(SELECT count(*) FROM expected e LEFT JOIN keys k ON
 			(k.scheduled_for,k.dataset_version_id,k.target_version_id)=(e.day,e.dataset_id,e.id) WHERE k.n IS NULL),
-		(SELECT coalesce(sum(n-1),0) FROM keys WHERE n>1)
-	FROM actual`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf).Scan(
+		(SELECT coalesce(sum(n-1),0) FROM keys WHERE n>1),
+		max(scheduled_for)::text,
+		(SELECT count(*) FROM expected WHERE day=least($5::date,$3::date-1)),
+		(SELECT count(*) FROM expected e LEFT JOIN keys k ON
+			(k.scheduled_for,k.dataset_version_id,k.target_version_id)=(e.day,e.dataset_id,e.id)
+			WHERE e.day=least($5::date,$3::date-1) AND k.n IS NULL),
+		coalesce((SELECT enabled IS NULL OR enabled AND (dataset_id IS NULL OR
+			coalesce(jsonb_array_length(CASE WHEN jsonb_typeof(schedule->'target_version_ids')='array'
+				THEN schedule->'target_version_ids' ELSE '[]'::jsonb END),0)=0)
+			FROM configuration WHERE day=least($5::date,$3::date-1)),true),
+		coalesce((SELECT NOT enabled FROM configuration WHERE day=least($5::date,$3::date-1)),false),
+		count(*) FILTER (WHERE scheduled_for=least($5::date,$3::date-1) AND status='completed')
+	FROM actual`, user, w.From.Format(time.DateOnly), executionUntil.Format(time.DateOnly), w.AsOf, due.Format(time.DateOnly)).Scan(
 		&e.ExpectedRuns, &e.UnknownDays, &e.DisabledDays, &e.NotDueDays, &e.ObservedRuns, &e.StartedRuns, &e.CompletedRuns,
-		&e.PartialRuns, &e.FailedRuns, &e.CanceledRuns, &e.UnfinishedRuns, &e.OverdueUnfinished, &e.MissingRuns, &e.DuplicateRuns)
+		&e.PartialRuns, &e.FailedRuns, &e.CanceledRuns, &e.UnfinishedRuns, &e.OverdueUnfinished, &e.MissingRuns, &e.DuplicateRuns,
+		&e.LatestObservedDate, &e.LatestDayExpected, &e.LatestDayMissing, &e.LatestDayUnknown, &e.LatestDayDisabled, &e.LatestDayCompleted)
 	if err != nil {
 		return "", "", nil, err
+	}
+	switch {
+	case due.Before(w.From):
+		e.ObservationStatus = "not_due"
+	case e.LatestDayDisabled:
+		e.ObservationStatus = "disabled"
+	case e.LatestDayMissing > 0:
+		e.ObservationStatus = "missing"
+	case e.LatestDayUnknown:
+		e.ObservationStatus = "unknown"
+	case e.LatestDayExpected > 0 && e.LatestDayCompleted >= e.LatestDayExpected:
+		e.ObservationStatus = "observed"
+	case e.LatestDayExpected > 0:
+		e.ObservationStatus = "provisional"
 	}
 	switch {
 	case e.MissingRuns+e.FailedRuns+e.OverdueUnfinished > 0:
@@ -105,23 +149,25 @@ const auditGoldenComparisonStatusSQL = `
 	END`
 
 type evalLabAuditGoldenCoverageEvidence struct {
-	Planned                    int      `json:"planned"`
-	Valid                      int      `json:"valid"`
-	Pass                       int      `json:"pass"`
-	Review                     int      `json:"review"`
-	Error                      int      `json:"error"`
-	Skipped                    int      `json:"skipped"`
-	Pending                    int      `json:"pending_or_running"`
-	Coverage                   *float64 `json:"coverage"`
-	FrozenRuns                 int      `json:"frozen_runs"`
-	UnderMinimumFrozenRuns     int      `json:"under_minimum_frozen_runs"`
-	EligibleFrozenRuns         int      `json:"eligible_frozen_runs"`
-	ApprovedBaselineReadyRuns  int      `json:"current_matching_approved_baseline_runs"`
-	InsufficientComparisonRuns int      `json:"insufficient_comparison_runs"`
-	UnknownComparisonRuns      int      `json:"unknown_comparison_runs"`
-	ComparableFrozenRuns       int      `json:"comparable_frozen_runs"`
-	EligibleRollingRuns        int      `json:"eligible_rolling_runs"`
-	RollingRuns                int      `json:"rolling_runs"`
+	Planned                          int      `json:"planned"`
+	Valid                            int      `json:"valid"`
+	Pass                             int      `json:"pass"`
+	Review                           int      `json:"review"`
+	Error                            int      `json:"error"`
+	Skipped                          int      `json:"skipped"`
+	Pending                          int      `json:"pending_or_running"`
+	Coverage                         *float64 `json:"coverage"`
+	FrozenRuns                       int      `json:"frozen_runs"`
+	UnderMinimumFrozenRuns           int      `json:"under_minimum_frozen_runs"`
+	EligibleFrozenRuns               int      `json:"eligible_frozen_runs"`
+	ApprovedBaselineReadyRuns        int      `json:"current_matching_approved_baseline_runs"`
+	InsufficientComparisonRuns       int      `json:"insufficient_comparison_runs"`
+	UnknownComparisonRuns            int      `json:"unknown_comparison_runs"`
+	ComparableFrozenRuns             int      `json:"comparable_frozen_runs"`
+	EligibleRollingRuns              int      `json:"eligible_rolling_runs"`
+	RollingRuns                      int      `json:"rolling_runs"`
+	CollectingFrozenRuns             int      `json:"collecting_frozen_runs"`
+	RetiredOrUnavailableBaselineRuns int      `json:"retired_or_unavailable_baseline_runs"`
 }
 
 func evalLabAuditGoldenCoverage(ctx context.Context, tx pgx.Tx, user string, w EvalLabAuditWindow) (string, string, any, error) {
@@ -136,6 +182,9 @@ func evalLabAuditGoldenCoverage(ctx context.Context, tx pgx.Tx, user string, w E
 				WHERE g.user_id=r.user_id AND g.comparison_fingerprint=r.plan->'manifest'->>'comparison_fingerprint'
 				AND g.status='active' AND g.approved_at IS NOT NULL AND b.status='active' AND b.retired_at IS NULL
 				AND b.comparison_fingerprint=g.comparison_fingerprint) AS approved_baseline_ready,
+			EXISTS (SELECT 1 FROM eval_golden_series g WHERE g.user_id=r.user_id
+				AND g.comparison_fingerprint=r.plan->'manifest'->>'comparison_fingerprint'
+				AND (g.approved_at IS NOT NULL OR g.status='retired')) AS previously_approved,
 			(`+auditGoldenComparisonStatusSQL+`) AS comparison_status
 		FROM eval_runs r LEFT JOIN eval_baselines historical ON historical.id=r.baseline_id AND historical.user_id=r.user_id
 			AND historical.comparison_fingerprint=r.plan->'manifest'->>'comparison_fingerprint'
@@ -153,11 +202,13 @@ func evalLabAuditGoldenCoverage(ctx context.Context, tx pgx.Tx, user string, w E
 		   count(*) FILTER (WHERE frozen AND frozen_ready AND comparison_status='insufficient_data'),
 		   count(*) FILTER (WHERE frozen AND frozen_ready AND comparison_status='unknown'),
 		   count(*) FILTER (WHERE rolling_version_id IS NOT NULL AND status='completed' AND coverage>=.9 AND valid_count>=36),
-		   count(*) FILTER (WHERE rolling_version_id IS NOT NULL)
+		   count(*) FILTER (WHERE rolling_version_id IS NOT NULL),
+		   count(*) FILTER (WHERE frozen AND frozen_ready AND NOT approved_baseline_ready AND NOT previously_approved),
+		   count(*) FILTER (WHERE frozen AND frozen_ready AND NOT approved_baseline_ready AND previously_approved)
 	FROM runs`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf).
 		Scan(&e.Planned, &e.Valid, &e.Pass, &e.Review, &e.Error, &e.Skipped, &e.Pending, &e.Coverage, &e.FrozenRuns,
 			&e.UnderMinimumFrozenRuns, &e.EligibleFrozenRuns, &e.ApprovedBaselineReadyRuns, &e.ComparableFrozenRuns,
-			&e.InsufficientComparisonRuns, &e.UnknownComparisonRuns, &e.EligibleRollingRuns, &e.RollingRuns)
+			&e.InsufficientComparisonRuns, &e.UnknownComparisonRuns, &e.EligibleRollingRuns, &e.RollingRuns, &e.CollectingFrozenRuns, &e.RetiredOrUnavailableBaselineRuns)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -170,8 +221,10 @@ func evalLabAuditGoldenCoverage(ctx context.Context, tx pgx.Tx, user string, w E
 		return "unknown", "frozen_runs_unfinished", e, nil
 	case e.InsufficientComparisonRuns > 0:
 		return "degraded", "golden_historical_comparison_insufficient", e, nil
-	case e.ApprovedBaselineReadyRuns < e.EligibleFrozenRuns:
+	case e.RetiredOrUnavailableBaselineRuns > 0:
 		return "degraded", "approved_matching_golden_baseline_unavailable", e, nil
+	case e.CollectingFrozenRuns > 0:
+		return "collecting", "golden_baseline_collecting_or_pending_review", e, nil
 	case e.UnknownComparisonRuns > 0:
 		return "unknown", "golden_historical_comparison_unverified", e, nil
 	default:

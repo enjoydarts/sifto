@@ -283,7 +283,7 @@ func (c *JevClient) evaluate(ctx context.Context, apiKey string, state any, ques
 			return nil, fmt.Errorf("unsupported %s question type for %s", c.providerName, name)
 		}
 	}
-	pricing, ok := c.catalog.ResolvePricing(decoded.Model, requestedModel)
+	pricing, ok := c.catalog.ResolvePricingAt(decoded.Model, requestedModel, started)
 	if !ok {
 		return nil, fmt.Errorf("%s pricing not configured for model %s", c.providerName, decoded.Model)
 	}

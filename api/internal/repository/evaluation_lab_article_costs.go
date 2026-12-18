@@ -10,6 +10,20 @@ import (
 // Costs come from usage logs, task runtime comes from execution events, and
 // article completion time comes from the persisted summary timestamp.
 type ArticleTaskCostDay struct {
+	PriorDayPricingChanges   []string            `json:"prior_day_pricing_changes"`
+	PricingSourceCostsUSD    map[string]*float64 `json:"pricing_source_costs_usd"`
+	Scope                    string              `json:"scope"`
+	CostMonitoringState      string              `json:"cost_monitoring_state"`
+	CostMonitoringReason     string              `json:"cost_monitoring_reason"`
+	PricingDefinitionVersion string              `json:"pricing_definition_version"`
+	RecordedPricingBasis     string              `json:"recorded_pricing_basis"`
+	ModelMixCalls            map[string]int64    `json:"model_mix_calls"`
+	PricingChanges           []string            `json:"pricing_changes"`
+	RegimeEligibleDays       int                 `json:"regime_eligible_days"`
+	RegimeWindowStart        string              `json:"regime_window_start,omitempty"`
+	RegimeWindowEnd          string              `json:"regime_window_end,omitempty"`
+	ReferenceCostDeltaPct    *float64            `json:"reference_cost_delta_pct"`
+
 	LocalDate                         string                   `json:"local_date"`
 	Purpose                           string                   `json:"purpose"`
 	Articles                          int64                    `json:"articles"`         // N: all articles created in the JST cohort, including unrun articles
@@ -63,6 +77,7 @@ type ArticleTaskCostDay struct {
 }
 
 type ArticleTaskCostBaseline struct {
+	PricingDefinitionVersion  string             `json:"pricing_definition_version"`
 	ID                        string             `json:"id"`
 	Purpose                   string             `json:"purpose"`
 	PeriodStart               string             `json:"period_start"`
@@ -100,9 +115,7 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 		return nil, err
 	}
 	rows, err := r.db.Query(ctx, `
-		WITH days AS (
-		 SELECT generate_series($2::date,$3::date,'1 day'::interval)::date AS local_date
-		), cohort AS (
+		WITH cohort AS (
 		 SELECT i.id,i.created_at,(i.created_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date
 		 FROM items i JOIN sources s ON s.id=i.source_id
 		 WHERE s.user_id=$1::uuid
@@ -119,56 +132,40 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 		 WHERE sm.summarized_at>=c.created_at AND sm.summarized_at<=$4::timestamptz
 		   AND NULLIF(BTRIM(sm.summary),'') IS NOT NULL
 		 GROUP BY c.local_date
-		), purposes AS (
-		 SELECT unnest(ARRAY['facts','facts_localization','facts_check','facts_check_precheck','faithfulness_check','faithfulness_check_precheck','summary']::text[]) AS purpose
-		 UNION SELECT DISTINCT l.purpose FROM llm_usage_logs l JOIN items i ON i.id=l.item_id JOIN sources s ON s.id=i.source_id
-		   WHERE s.user_id=$1::uuid AND l.user_id=$1::uuid AND l.execution_scope='production'
-		     AND l.purpose NOT IN ('digest','evaluation_lab','audio_briefing_script','fish_preprocess','gemini_tts_preprocess','elevenlabs_tts_preprocess','xai_tts_preprocess','azure_speech_tts_preprocess')
-		     AND i.created_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Tokyo') AND i.created_at < (($3::date+1)::timestamp AT TIME ZONE 'Asia/Tokyo')
-		     AND i.created_at <= $4::timestamptz AND l.created_at <= $4::timestamptz
-		 UNION SELECT DISTINCT e.purpose FROM llm_execution_events e JOIN items i ON i.id=e.item_id JOIN sources s ON s.id=i.source_id
-		   WHERE s.user_id=$1::uuid AND e.user_id=$1::uuid
-		     AND e.purpose NOT IN ('digest','evaluation_lab','audio_briefing_script','fish_preprocess','gemini_tts_preprocess','elevenlabs_tts_preprocess','xai_tts_preprocess','azure_speech_tts_preprocess')
-		     AND i.created_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Tokyo') AND i.created_at < (($3::date+1)::timestamp AT TIME ZONE 'Asia/Tokyo')
-		     AND i.created_at <= $4::timestamptz AND e.created_at <= $4::timestamptz
+		), cohort_usage AS MATERIALIZED (
+		 SELECT c.local_date,c.id AS item_id,l.purpose,l.request_count,l.input_tokens,l.output_tokens,
+		   l.estimated_cost_usd,l.pricing_source,l.provider,l.model
+		 FROM cohort c JOIN llm_usage_logs l ON l.item_id=c.id
+		 WHERE l.user_id=$1::uuid AND l.execution_scope='production' AND l.created_at<=$4::timestamptz
+		   AND l.purpose NOT IN ('digest','evaluation_lab','audio_briefing_script','fish_preprocess','gemini_tts_preprocess','elevenlabs_tts_preprocess','xai_tts_preprocess','azure_speech_tts_preprocess')
 		), logs AS (
-		 SELECT (i.created_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date,l.purpose,
-		   count(DISTINCT i.id)::bigint AS reached,
+		 SELECT l.local_date,l.purpose,
+		   count(DISTINCT l.item_id)::bigint AS reached,
 		   count(*) FILTER (WHERE l.purpose IN ('facts_check','faithfulness_check')) AS detailed_review_logs,
 		   sum(COALESCE(l.request_count,1))::bigint AS calls,
 		   bool_or(l.request_count IS NULL) AS has_proxy_calls,
 		   sum(CASE WHEN l.request_count IS NULL THEN 0 ELSE greatest(l.request_count-1,0) END)::bigint AS retries,
 		   sum(l.input_tokens)::bigint AS input_tokens,sum(l.output_tokens)::bigint AS output_tokens,
-		   sum(l.estimated_cost_usd) FILTER (WHERE l.estimated_cost_usd>=0 AND coalesce(lower(l.pricing_source),'') NOT LIKE 'unknown%') AS known_cost,
-		   sum(COALESCE(l.request_count,1)) FILTER (WHERE l.estimated_cost_usd>=0 AND coalesce(lower(l.pricing_source),'') NOT LIKE 'unknown%')::bigint AS priced_calls,
-		   sum(COALESCE(l.request_count,1)) FILTER (WHERE coalesce(lower(l.pricing_source),'') LIKE 'unknown%' OR l.estimated_cost_usd<0)::bigint AS unpriced_calls,
+		   sum(l.estimated_cost_usd) FILTER (WHERE l.estimated_cost_usd>=0 AND coalesce(nullif(lower(trim(l.pricing_source)),''),'unknown') NOT LIKE 'unknown%') AS known_cost,
+		   sum(COALESCE(l.request_count,1)) FILTER (WHERE l.estimated_cost_usd>=0 AND coalesce(nullif(lower(trim(l.pricing_source)),''),'unknown') NOT LIKE 'unknown%')::bigint AS priced_calls,
+		   sum(COALESCE(l.request_count,1)) FILTER (WHERE coalesce(nullif(lower(trim(l.pricing_source)),''),'unknown') LIKE 'unknown%' OR l.estimated_cost_usd IS NULL OR l.estimated_cost_usd<0)::bigint AS unpriced_calls,
 		   sum(COALESCE(l.request_count,1)) FILTER (WHERE l.input_tokens>0 OR l.output_tokens>0)::bigint AS token_observed_calls
-		 FROM llm_usage_logs l JOIN items i ON i.id=l.item_id JOIN sources s ON s.id=i.source_id
-		 WHERE s.user_id=$1::uuid AND l.user_id=$1::uuid AND l.execution_scope='production'
-		   AND l.purpose NOT IN ('digest','evaluation_lab','audio_briefing_script','fish_preprocess','gemini_tts_preprocess','elevenlabs_tts_preprocess','xai_tts_preprocess','azure_speech_tts_preprocess')
-		   AND i.created_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Tokyo')
-		   AND i.created_at < (($3::date+1)::timestamp AT TIME ZONE 'Asia/Tokyo')
-		   AND i.created_at <= $4::timestamptz AND l.created_at <= $4::timestamptz
+		 FROM cohort_usage l
 		 GROUP BY 1,2
 		), pricing AS (
-		 SELECT local_date,purpose,jsonb_object_agg(price_key,calls) AS pricing_sources
+		 SELECT local_date,purpose,jsonb_object_agg(price_key,calls) AS pricing_sources,jsonb_object_agg(price_key,recorded_cost) AS pricing_source_costs
 		 FROM (
-		   SELECT (i.created_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date,l.purpose,concat_ws('/',l.provider,l.model,coalesce(l.pricing_source,'unknown')) AS price_key,sum(COALESCE(l.request_count,1))::bigint AS calls
-		   FROM llm_usage_logs l JOIN items i ON i.id=l.item_id JOIN sources s ON s.id=i.source_id
-		   WHERE s.user_id=$1::uuid AND l.user_id=$1::uuid AND l.execution_scope='production'
-		     AND l.purpose NOT IN ('digest','evaluation_lab','audio_briefing_script','fish_preprocess','gemini_tts_preprocess','elevenlabs_tts_preprocess','xai_tts_preprocess','azure_speech_tts_preprocess')
-		     AND i.created_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Tokyo') AND i.created_at < (($3::date+1)::timestamp AT TIME ZONE 'Asia/Tokyo')
-		     AND i.created_at <= $4::timestamptz AND l.created_at <= $4::timestamptz
+		   SELECT l.local_date,l.purpose,concat_ws('/',l.provider,l.model,coalesce(nullif(trim(l.pricing_source),''),'unknown')) AS price_key,sum(COALESCE(l.request_count,1))::bigint AS calls,
+		     sum(l.estimated_cost_usd) FILTER (WHERE l.estimated_cost_usd>=0 AND coalesce(nullif(lower(trim(l.pricing_source)),''),'unknown') NOT LIKE 'unknown%') AS recorded_cost
+		   FROM cohort_usage l
 		   GROUP BY 1,2,3
 		 ) source_counts GROUP BY local_date,purpose
 		), item_runtime AS (
-		 SELECT (i.created_at AT TIME ZONE 'Asia/Tokyo')::date AS local_date,e.purpose,i.id AS item_id,
+		 SELECT c.local_date,e.purpose,c.id AS item_id,
 		   sum(e.worker_elapsed_ms)::bigint AS duration_ms,bool_or(e.status='success') AS completed
-		 FROM llm_execution_events e JOIN items i ON i.id=e.item_id JOIN sources s ON s.id=i.source_id
-		 WHERE s.user_id=$1::uuid AND e.user_id=$1::uuid AND e.purpose NOT IN ('digest','evaluation_lab','audio_briefing_script','fish_preprocess','gemini_tts_preprocess','elevenlabs_tts_preprocess','xai_tts_preprocess','azure_speech_tts_preprocess')
-		   AND i.created_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Tokyo')
-		   AND i.created_at < (($3::date+1)::timestamp AT TIME ZONE 'Asia/Tokyo')
-		   AND i.created_at <= $4::timestamptz AND e.created_at <= $4::timestamptz
+		 FROM cohort c JOIN llm_execution_events e ON e.item_id=c.id
+		 WHERE e.user_id=$1::uuid AND e.created_at<=$4::timestamptz
+		   AND e.purpose NOT IN ('digest','evaluation_lab','audio_briefing_script','fish_preprocess','gemini_tts_preprocess','elevenlabs_tts_preprocess','xai_tts_preprocess','azure_speech_tts_preprocess')
 		 GROUP BY 1,2,3
 		), runtime AS (
 		 SELECT local_date,purpose,count(*)::bigint AS observed_articles,
@@ -176,18 +173,21 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 		   percentile_cont(.50) WITHIN GROUP (ORDER BY duration_ms) FILTER(WHERE duration_ms IS NOT NULL)::float8 AS p50_ms,
 		   percentile_cont(.95) WITHIN GROUP (ORDER BY duration_ms) FILTER(WHERE duration_ms IS NOT NULL)::float8 AS p95_ms
 		 FROM item_runtime GROUP BY 1,2
+		), purposes AS (
+		 SELECT unnest(ARRAY['facts','facts_localization','facts_check','facts_check_precheck','faithfulness_check','faithfulness_check_precheck','summary']::text[]) AS purpose
+		 UNION SELECT purpose FROM logs WHERE local_date >= $5::date
+		 UNION SELECT purpose FROM runtime WHERE local_date >= $5::date
 		)
-		SELECT d.local_date::text,p.purpose,coalesce(a.n,0),coalesce(l.reached,0),l.calls,NULLIF(l.detailed_review_logs,0),
+		SELECT a.local_date::text,p.purpose,coalesce(a.n,0),coalesce(l.reached,0),l.calls,NULLIF(l.detailed_review_logs,0),
 		 coalesce(l.has_proxy_calls,false),l.retries,l.input_tokens,l.output_tokens,l.known_cost,
-		 coalesce(l.priced_calls,0),coalesce(l.unpriced_calls,0),coalesce(l.token_observed_calls,0),pricing.pricing_sources,coalesce(rt.observed_articles,0),rt.p50_ms,rt.p95_ms,coalesce(rt.completed_articles,0),
+		 coalesce(l.priced_calls,0),coalesce(l.unpriced_calls,0),coalesce(l.token_observed_calls,0),pricing.pricing_sources,pricing.pricing_source_costs,coalesce(rt.observed_articles,0),rt.p50_ms,rt.p95_ms,coalesce(rt.completed_articles,0),
 		 ac.observed_articles,ac.p50_ms,ac.p95_ms
-		FROM days d CROSS JOIN purposes p LEFT JOIN articles a USING(local_date)
-		LEFT JOIN article_completion ac ON ac.local_date=d.local_date
-		LEFT JOIN logs l ON l.local_date=d.local_date AND l.purpose=p.purpose
-		LEFT JOIN pricing ON pricing.local_date=d.local_date AND pricing.purpose=p.purpose
-		LEFT JOIN runtime rt ON rt.local_date=d.local_date AND rt.purpose=p.purpose
-		WHERE coalesce(a.n,0)>0 OR coalesce(l.reached,0)>0
-		ORDER BY d.local_date,p.purpose`, user, since.Format(time.DateOnly), until.Format(time.DateOnly), asOf)
+		FROM articles a CROSS JOIN purposes p
+		LEFT JOIN article_completion ac ON ac.local_date=a.local_date
+		LEFT JOIN logs l ON l.local_date=a.local_date AND l.purpose=p.purpose
+		LEFT JOIN pricing ON pricing.local_date=a.local_date AND pricing.purpose=p.purpose
+		LEFT JOIN runtime rt ON rt.local_date=a.local_date AND rt.purpose=p.purpose
+		ORDER BY a.local_date,p.purpose`, user, since.AddDate(0, 0, -6).Format(time.DateOnly), until.Format(time.DateOnly), asOf, since.Format(time.DateOnly))
 	if err != nil {
 		return nil, err
 	}
@@ -197,9 +197,9 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 		var x ArticleTaskCostDay
 		var calls, retries, inputTokens, outputTokens, priced, unpriced, tokenObserved, runtimeObserved *int64
 		var cost, runtimeP50, runtimeP95 *float64
-		var pricingSources []byte
+		var pricingSources, pricingCosts []byte
 		var completed *int64
-		if err := rows.Scan(&x.LocalDate, &x.Purpose, &x.Articles, &x.ReachedArticles, &calls, &x.DetailedReviewLogs, &x.CallCountIsProxy, &retries, &inputTokens, &outputTokens, &cost, &priced, &unpriced, &tokenObserved, &pricingSources, &runtimeObserved, &runtimeP50, &runtimeP95, &completed,
+		if err := rows.Scan(&x.LocalDate, &x.Purpose, &x.Articles, &x.ReachedArticles, &calls, &x.DetailedReviewLogs, &x.CallCountIsProxy, &retries, &inputTokens, &outputTokens, &cost, &priced, &unpriced, &tokenObserved, &pricingSources, &pricingCosts, &runtimeObserved, &runtimeP50, &runtimeP95, &completed,
 			&x.ArticleCompletionObservedArticles, &x.ArticleCompletionP50MS, &x.ArticleCompletionP95MS); err != nil {
 			return nil, err
 		}
@@ -210,6 +210,11 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 		x.OutputTokens = valI64(outputTokens)
 		x.KnownCostUSD = cost
 		x.CostBasis = "usage_log_estimate; subscription fees are not apportioned"
+		if len(pricingCosts) > 0 {
+			if err := json.Unmarshal(pricingCosts, &x.PricingSourceCostsUSD); err != nil {
+				return nil, err
+			}
+		}
 		if len(pricingSources) > 0 {
 			if err := json.Unmarshal(pricingSources, &x.PricingSources); err != nil {
 				return nil, err
@@ -264,10 +269,16 @@ func (r *EvaluationLabProductionRepo) ListArticleTaskCostsAsOf(ctx context.Conte
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := r.applyArticleTaskCostBaselines(ctx, user, out); err != nil {
+	if err := r.applyArticleTaskCostBaselines(ctx, user, out, asOf); err != nil {
 		return nil, err
 	}
-	return out, nil
+	startDay := since.Format(time.DateOnly)
+	for i := range out {
+		if out[i].LocalDate >= startDay {
+			return out[i:], nil
+		}
+	}
+	return []ArticleTaskCostDay{}, nil
 }
 
 func valI64(v *int64) int64 {

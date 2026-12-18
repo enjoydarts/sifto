@@ -16,7 +16,7 @@ WORKDIR /app
 COPY api/ ./
 
 RUN go mod download && \
-    go install github.com/air-verse/air@v1.67.4
+    go install github.com/air-verse/air@v1.67.5
 
 ENV LLM_CATALOG_PATH=/shared/llm_catalog.json
 

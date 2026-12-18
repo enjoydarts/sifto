@@ -6,10 +6,11 @@ import { PageHeader } from "@/components/ui/page-header";
 import { PageTransition } from "@/components/page-transition";
 import { useI18n } from "@/components/i18n-provider";
 import { useToast } from "@/components/toast-provider";
-import { api, EvalAlert, EvalDataset, EvalItem, EvalLabAlertChannelSettings, EvalLabAlertDelivery, EvalLeadingSettings, EvalRun, EvalRunResult, EvalSchedule, EvalSignal, EvalTarget, EvalVersion } from "@/lib/api";
+import { api, EvalAlert, EvalDataset, EvalItem, EvalLabAlertChannelSettings, EvalLabAlertDelivery, EvalLeadingSettings, EvalRun, EvalRunComparison, EvalRunResult, EvalSchedule, EvalSignal, EvalTarget, EvalVersion } from "@/lib/api";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EvalLabAnalyticsPanels } from "./analytics-panels";
+import { DisplayValue, EvalLabAnalyticsPanels } from "./analytics-panels";
 import { AlertNotifications } from "./alert-notifications";
+import { JevShadowPanel } from "./jev-shadow-panel";
 import { evalLabFieldLabel, evalLabMetricLabel, evalLabValueLabel, formatReviewWorkloadRate } from "./analytics-labels";
 
 type Tab = "overview" | "datasets" | "runs" | "compare" | "insights" | "alerts";
@@ -53,7 +54,7 @@ export default function EvalLabPage() {
   const [jsonInput, setJsonInput] = useState("");
   const [baselineRun, setBaselineRun] = useState("");
   const [candidateRun, setCandidateRun] = useState("");
-  const [comparison, setComparison] = useState<{ baselineRunId: string; candidateRunId: string; result: Record<string, unknown> } | null>(null);
+  const [comparison, setComparison] = useState<{ baselineRunId: string; candidateRunId: string; result: EvalRunComparison } | null>(null);
   const compareRequestId = useRef(0);
   const [itemEdits, setItemEdits] = useState<Record<string, Partial<EvalItem>>>({});
   const [importPreview, setImportPreview] = useState<number | null>(null);
@@ -63,6 +64,7 @@ export default function EvalLabPage() {
   const [workloadBaselineType, setWorkloadBaselineType] = useState("facts");
   const [baselines, setBaselines] = useState<Awaited<ReturnType<typeof api.getEvalBaselines>>>([]);
   const [upgradeReviews, setUpgradeReviews] = useState<Awaited<ReturnType<typeof api.getEvalUpgradeReviews>>>([]);
+  const [jevShadow, setJevShadow] = useState<Awaited<ReturnType<typeof api.getEvalJevShadow>> | null>(null);
   const [baselineFingerprint, setBaselineFingerprint] = useState("");
   const [signalFingerprint, setSignalFingerprint] = useState("");
   const [focusDate, setFocusDate] = useState("");
@@ -96,11 +98,12 @@ export default function EvalLabPage() {
       setAllowed(capability.can_manage_eval_lab);
       if (!capability.can_manage_eval_lab) return;
       const start = new Date(Date.now() + 9 * 3600000 - lookback * 86400000).toISOString().slice(0, 10);
-      const [datasetRows, targetRows, runRows, alertRows, signalRows, changePointRows, scheduleRow, leadingSettingsRow, baselineRows, upgradeRows, productionBaselineRows, workloadRows, channelSettings, deliveries] = await Promise.all([
-        api.getEvalDatasets(), api.getEvalTargets(), api.getEvalRuns(), api.getEvalAlerts(), api.getEvalSignals(start), api.getEvalChangePoints(start), api.getEvalSchedule(), api.getEvalLeadingSettings(), api.getEvalBaselines(), api.getEvalUpgradeReviews(), api.getEvalLeadingBaselines(), api.getEvalEscalationWorkload(start), api.getEvalLabAlertChannels().catch(() => null), api.getEvalLabAlertDeliveries().catch(() => []),
+      const [datasetRows, targetRows, runRows, alertRows, signalRows, changePointRows, scheduleRow, leadingSettingsRow, baselineRows, upgradeRows, productionBaselineRows, workloadRows, channelSettings, deliveries, shadowReport] = await Promise.all([
+        api.getEvalDatasets(), api.getEvalTargets(), api.getEvalRuns(), api.getEvalAlerts(), api.getEvalSignals(start), api.getEvalChangePoints(start), api.getEvalSchedule(), api.getEvalLeadingSettings(), api.getEvalBaselines(), api.getEvalUpgradeReviews(), api.getEvalLeadingBaselines(), api.getEvalEscalationWorkload(start), api.getEvalLabAlertChannels().catch(() => null), api.getEvalLabAlertDeliveries().catch(() => []), api.getEvalJevShadow().catch(() => null),
       ]);
       setDatasets(datasetRows); setTargets(targetRows); setRuns(runRows); setAlerts(alertRows); setAlertChannels(channelSettings); setAlertDeliveries(deliveries ?? []); setSignals(signalRows ?? []); setChangePoints(changePointRows ?? []); setSchedule(scheduleRow); setLeadingSettings(leadingSettingsRow);
       setBaselines(baselineRows); setUpgradeReviews(upgradeRows); setProductionBaselines(productionBaselineRows ?? []); setWorkload(workloadRows);
+      setJevShadow(shadowReport);
       setTargetConfigs((current) => ({ ...Object.fromEntries(targetRows.map((target) => [target.id, JSON.stringify(target.config?.target ?? { max_output_tokens: 512, unknown_cost_cap_usd: 0 }, null, 2)])), ...current }));
       setDatasetId((current) => current || datasetRows[0]?.id || "");
     } catch (e) { setError(String(e)); }
@@ -153,6 +156,12 @@ export default function EvalLabPage() {
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   };
+  const referenceShadowRun = runs.find((run) => run.id === baselineRun);
+  const candidateShadowRun = runs.find((run) => run.id === candidateRun);
+  const canStartShadow = Boolean(referenceShadowRun && candidateShadowRun && referenceShadowRun.status === "completed" && candidateShadowRun.status === "completed" && referenceShadowRun.id !== candidateShadowRun.id && referenceShadowRun.run_mode === "candidate_compare" && candidateShadowRun.run_mode === "candidate_compare" && referenceShadowRun.experiment_group_id && referenceShadowRun.experiment_group_id === candidateShadowRun.experiment_group_id && referenceShadowRun.dataset_version_id === candidateShadowRun.dataset_version_id && referenceShadowRun.requested_model === "jev-1.14.0" && candidateShadowRun.requested_model === "jev-1.16.0");
+  const refreshJevShadow = async () => { try { setJevShadow(await api.getEvalJevShadow()); } catch (e) { setError(String(e)); } };
+  const startJevShadow = () => act(async () => { setJevShadow(await api.startEvalJevShadow(baselineRun, candidateRun)); }, "evalLab.saved");
+  const stopJevShadow = () => act(async () => { setJevShadow(await api.stopEvalJevShadow()); }, "evalLab.saved");
   const refreshItems = async () => { if (versionId) setItems(await api.getEvalItems(versionId)); };
   const createDataset = () => act(async () => {
     const created = await api.createEvalDataset({ name: newDatasetName.trim(), description: "", evaluation_type: "faithfulness" });
@@ -450,7 +459,7 @@ export default function EvalLabPage() {
             <dt>{field}</dt><dd className="break-all font-mono text-xs">{openRunRow[field] ?? "—"}</dd>
           </div>)}</dl>
         </details>}<RunResultTable rows={runResults} t={t} /></Panel>}</section>}
-      {tab === "compare" && <section className="mt-5 space-y-4"><Panel title={t("evalLab.compareRuns")} icon={BarChart3}><div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><select className="field" value={baselineRun} onChange={(e) => selectCompareRun("baseline", e.target.value)}><option value="">{t("evalLab.baselineRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.id} · {evalValue(run.status, t)}</option>)}</select><select className="field" value={candidateRun} onChange={(e) => selectCompareRun("candidate", e.target.value)}><option value="">{t("evalLab.candidateRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.id} · {evalValue(run.status, t)}</option>)}</select><button disabled={busy || compareBusy || !baselineRun || !candidateRun} onClick={() => void runCompare()} className="button-primary">{t("evalLab.compare")}</button></div>{comparison && comparison.baselineRunId === baselineRun && comparison.candidateRunId === candidateRun && <><ComparisonView comparison={comparison.result} t={t} /><div className="mt-4 flex gap-2"><button className="button-primary" disabled={busy || compareBusy || comparison.result.status === "inconclusive"} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "approved")}>{t("evalLab.approveUpgrade")}</button><button className="button-secondary" disabled={busy || compareBusy} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "rejected")}>{t("evalLab.rejectUpgrade")}</button></div></>}</Panel><Panel title={t("evalLab.baselineRuns")} icon={ShieldCheck}>
+      {tab === "compare" && <section className="mt-5 space-y-4"><JevShadowPanel report={jevShadow} loading={loading} busy={busy} referenceRun={baselineRun} candidateRun={candidateRun} canStart={canStartShadow} onRefresh={() => void refreshJevShadow()} onStart={() => void startJevShadow()} onStop={() => void stopJevShadow()} t={t} /><Panel title={t("evalLab.compareRuns")} icon={BarChart3}><div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><select className="field" value={baselineRun} onChange={(e) => selectCompareRun("baseline", e.target.value)}><option value="">{t("evalLab.baselineRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.requested_model ?? "—"} · {fmtDate(run.started_at ?? run.scheduled_for)} · {evalValue(run.status, t)} · {run.id.slice(0, 8)}</option>)}</select><select className="field" value={candidateRun} onChange={(e) => selectCompareRun("candidate", e.target.value)}><option value="">{t("evalLab.candidateRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.requested_model ?? "—"} · {fmtDate(run.started_at ?? run.scheduled_for)} · {evalValue(run.status, t)} · {run.id.slice(0, 8)}</option>)}</select><button disabled={busy || compareBusy || !baselineRun || !candidateRun} onClick={() => void runCompare()} className="button-primary">{t("evalLab.compare")}</button></div>{comparison && comparison.baselineRunId === baselineRun && comparison.candidateRunId === candidateRun && <><ComparisonView comparison={comparison.result} t={t} /><div className="mt-4 flex gap-2"><button className="button-primary" disabled={busy || compareBusy || comparison.result.status === "inconclusive"} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "approved")}>{t("evalLab.approveUpgrade")}</button><button className="button-secondary" disabled={busy || compareBusy} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "rejected")}>{t("evalLab.rejectUpgrade")}</button></div></>}</Panel><Panel title={t("evalLab.baselineRuns")} icon={ShieldCheck}>
         <div className="mb-3 flex flex-wrap gap-2"><select className="field" value={selectedGoldenFingerprint ?? ""} onChange={(e) => setBaselineFingerprint(e.target.value)}><option value="">{t("evalLab.select")}</option>{goldenSeries.map(([id, model]) => <option key={id} value={id}>{model} · {id.slice(0, 10)}</option>)}</select><button className="button-secondary" disabled={busy || !selectedGoldenFingerprint} onClick={() => activateBaseline()}>{t("evalLab.activateBaseline")}</button></div>
         {goldenSignals.length > 0 && <div className="h-56 w-full"><ResponsiveContainer width="100%" height="100%"><LineChart data={goldenSignals}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="local_date" /><YAxis domain={[0, 1]} tickFormatter={pct} /><Tooltip /><Line type="monotone" dataKey="pass_rate" name={t("evalLab.goldenPassRate")} stroke="#2563eb" connectNulls={false} /></LineChart></ResponsiveContainer></div>}
         <ul className="space-y-2">{baselines.map((baseline) => <li key={baseline.id} className="text-sm"><code title={baseline.comparison_fingerprint}>{baseline.comparison_fingerprint.slice(0, 12)}</code> · {evalValue(baseline.status, t)} · {baseline.source_run_count} · {evalValue(baseline.reason, t)}</li>)}</ul>
@@ -462,10 +471,10 @@ export default function EvalLabPage() {
           const observed = workloadEvidence ? formatReviewWorkloadRate(workloadEvidence.current_logs_per_100_articles) : alert.observed_value ?? "—";
           const baseline = workloadEvidence ? formatReviewWorkloadRate(workloadEvidence.baseline_logs_per_100_articles) : alert.baseline_value ?? "—";
           return <div key={alert.id} id={`eval-alert-${alert.id}`} className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700 ${alert.id === linkedAlertId ? "ring-2 ring-blue-500" : ""}`}>
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2"><span className={`chip ${alert.severity === "critical" ? "bg-red-100 text-red-800" : ""}`}>{evalValue(alert.severity, t)}</span><strong>{alert.metric_key.split(" · ").map((part) => evalLabMetricLabel(part, t)).join(" · ")}</strong><span className="chip">{evalValue(alert.signal_source, t)}</span><span className="text-xs text-slate-500">{evalValue(alert.status, t)} · {fmtDate(alert.first_detected_at)}</span></div>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{evalValue(alert.reason ?? alert.reason_code, t)} · {t("evalLab.observed")} {observed} · {t("evalLab.baseline")} {baseline} · n={alert.sample_count ?? "—"}</p>
-              <p className="mt-1 text-xs text-slate-500">{t("evalLab.deliveryStatus")}: {alertDeliverySummary(alert, alertDeliveries, t)}</p>
+              <AlertDeliverySummary alert={alert} deliveries={alertDeliveries} t={t} fmtDate={fmtDate} />
             </div>
             <div className="flex flex-wrap gap-2">
               <button className="button-secondary" onClick={() => inspectAlert(alert)}>{t("evalLab.inspectAlert")}</button>
@@ -527,16 +536,29 @@ function SnapshotField({ label, value, readonly, onChange }: { label: string; va
   if (readonly) return <TextBlock label={label} value={value} />;
   return <label className="block text-xs font-medium text-slate-500">{label}<textarea className="field mt-1 min-h-24" value={value} onChange={(event) => onChange(event.target.value)} /></label>;
 }
-function ComparisonView({ comparison, t }: { comparison: Record<string, unknown>; t: (key: string) => string }) {
+function ComparisonView({ comparison, t }: { comparison: EvalRunComparison; t: (key: string) => string }) {
   const transitions = comparison.transitions && typeof comparison.transitions === "object" ? comparison.transitions as Record<string, number> : {};
   const paired = comparison.paired_summary && typeof comparison.paired_summary === "object" ? comparison.paired_summary as Record<string, unknown> : null;
   const pairedCounts = paired?.counts && typeof paired.counts === "object" ? paired.counts as Record<string, number> : {};
   const percent = (value: unknown) => typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "—";
+  const caseAudit = comparison.case_audit && typeof comparison.case_audit === "object" ? comparison.case_audit as Record<string, unknown> : null;
   const cases = Array.isArray(comparison.cases) ? comparison.cases as Record<string, unknown>[] : [];
   const flags = Array.isArray(comparison.policy_flags) ? comparison.policy_flags : [];
   const summary = (key: string) => comparison[key] == null ? "—" : String(comparison[key]);
+  const configurationDifferences = comparison.configuration_differences ?? [];
   return <div className="mt-4 space-y-4">
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric icon={Database} label={t("evalLab.matchedCases")} value={summary("matched_count")} note={`${t("evalLab.coverage")}: ${summary("coverage")}`} /><Metric icon={BarChart3} label={t("evalLab.calibrationDelta")} value={comparison.calibration_delta_pp == null ? "—" : `${Number(comparison.calibration_delta_pp).toFixed(1)} pp`} note={evalValue(comparison.comparison_kind, t)} /><Metric icon={ShieldCheck} label={t("evalLab.comparisonStatus")} value={evalValue(comparison.status, t)} note={evalValue(comparison.comparison_kind, t)} /><Metric icon={AlertTriangle} label={t("evalLab.policyFlags")} value={String(flags.length)} note={flags.map((flag) => evalValue(flag, t)).join(", ") || t("evalLab.noPolicyFlags")} /></div>
+    <section className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+      <h3 className="mb-2 font-semibold">{t("evalLab.comparisonConditions")}</h3>
+      <dl className="grid gap-3 sm:grid-cols-2">
+        <div><dt className="text-slate-500">{t("evalLab.effectiveRequestComparison")}</dt><dd>{evalValue(comparison.comparison_kind, t)} · {Array.isArray(comparison.changed_fields) && comparison.changed_fields.length ? (comparison.changed_fields as string[]).map((field) => evalLabFieldLabel(field, t)).join(", ") : t("evalLab.noConditionChanges")}</dd></div>
+        <div><dt className="text-slate-500">{t("evalLab.configuredComparison")}</dt><dd>{evalValue(comparison.configured_comparison_kind, t)} · {Array.isArray(comparison.configured_changed_fields) && comparison.configured_changed_fields.length ? (comparison.configured_changed_fields as string[]).map((field) => evalLabFieldLabel(field, t)).join(", ") : t("evalLab.noConditionChanges")}</dd></div>
+      </dl>
+      {configurationDifferences.length > 0 && <ul className="mt-3 space-y-2">{configurationDifferences.map((difference, index) => <li key={`${String(difference.field)}-${index}`} className="rounded-lg bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+        <strong>{evalLabFieldLabel(String(difference.field ?? ""), t)}: {String(difference.baseline_value ?? "—")} → {String(difference.candidate_value ?? "—")}</strong>
+        <p className="mt-1">{t(difference.status === "unknown" ? "evalLab.outputLimitUnknown" : "evalLab.outputLimitNotSent")}</p>
+      </li>)}</ul>}
+    </section>
     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{[["pass_to_pass", t("evalLab.transition.pass_to_pass")], ["pass_to_review", t("evalLab.transition.pass_to_review")], ["review_to_pass", t("evalLab.transition.review_to_pass")], ["review_to_review", t("evalLab.transition.review_to_review")]].map(([key, label]) => <div key={key} className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700"><span className="text-slate-500">{label}</span><strong className="ml-2">{transitions[key] ?? 0}</strong></div>)}</div>
     {paired && <section className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
       <h3 className="mb-2 font-semibold">{t("evalLab.pairedDecisions")}</h3>
@@ -551,6 +573,12 @@ function ComparisonView({ comparison, t }: { comparison: Record<string, unknown>
         <div><dt>{t("evalLab.pairBothWrong")}</dt><dd>{percent(paired.both_wrong_expected_action_rate)}</dd></div>
         <div><dt>{t("evalLab.pairUnsafeBothPass")}</dt><dd>{pairedCounts.unsafe_both_pass} ({pairedCounts.unsupported_both_pass} / {pairedCounts.unsupported_common})</dd></div>
       </dl>}
+    </section>}
+    {caseAudit && <section className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+      <h3 className="mb-3 font-semibold">{t("evalLab.caseAudit")}</h3>
+      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {Object.entries(caseAudit).map(([key, value]) => <div className="min-w-0" key={key}><dt className="text-slate-500">{evalLabFieldLabel(key, t)}</dt><dd className="break-words"><DisplayValue value={value} column={key} details={t("evalLab.analyticsDetails")} t={t} /></dd></div>)}
+      </dl>
     </section>}
     {cases.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm"><thead><tr>{["case_key", "expected_truth", "expected_action", "baseline_decision", "candidate_decision"].map((key) => <th key={key} className="border-b px-3 py-2 font-medium text-slate-500">{t(`evalLab.col.${key}`)}</th>)}</tr></thead><tbody>{cases.map((item, index) => <tr key={String(item.case_key ?? index)} className="border-b last:border-0">{["case_key", "expected_truth", "expected_action", "baseline_decision", "candidate_decision"].map((key) => <td key={key} className="px-3 py-2">{item[key] == null ? "—" : ["expected_truth", "expected_action", "baseline_decision", "candidate_decision"].includes(key) ? evalValue(item[key], t) : String(item[key])}</td>)}</tr>)}</tbody></table></div>}
   </div>;
@@ -584,19 +612,34 @@ function RunResultTable({ rows, t }: { rows: EvalRunResult[]; t: (key: string) =
 }
 function RunTable({ runs, t, fmtDate, onSelect }: { runs: EvalRun[]; t: (key: string) => string; fmtDate: (value?: string) => string; onSelect?: (id: string) => void }) { return <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead><tr>{["started", "status", "mode", "coverage", "pass", "review", "errors", "cost"].map((key) => <th key={key} className="border-b px-3 py-2 font-medium text-slate-500">{t(`evalLab.col.${key}`)}</th>)}</tr></thead><tbody>{runs.map((run) => <tr key={run.id} className="border-b last:border-0"><td className="px-3 py-2">{onSelect ? <button className="text-blue-700 underline dark:text-blue-300" onClick={() => onSelect(run.id)}>{fmtDate(run.started_at ?? run.scheduled_for)}</button> : fmtDate(run.started_at ?? run.scheduled_for)}</td><td className="px-3 py-2">{evalValue(run.status, t)}</td><td className="px-3 py-2">{evalValue(run.run_mode, t)}</td><td className="px-3 py-2">{run.planned_count ? `${Math.round((run.valid_count / run.planned_count) * 100)}%` : "—"}</td><td className="px-3 py-2">{run.pass_count}</td><td className="px-3 py-2">{run.review_count}</td><td className="px-3 py-2">{run.error_count + run.skipped_count}</td><td className="px-3 py-2">{run.cost_usd == null ? "—" : `$${run.cost_usd.toFixed(3)}`}</td></tr>)}</tbody></table>{!runs.length && <Empty text={t("evalLab.noRuns")} />}</div>; }
 
-function alertDeliverySummary(alert: EvalAlert, deliveries: EvalLabAlertDelivery[], t: (key: string) => string) {
+function AlertDeliverySummary({ alert, deliveries, t, fmtDate }: { alert: EvalAlert; deliveries: EvalLabAlertDelivery[]; t: (key: string) => string; fmtDate: (value?: string) => string }) {
   const scope = alert.signal_source === "golden" ? "golden_drift"
     : alert.signal_source === "production" ? "production_change_point"
       : alert.signal_source === "article_cost" ? "article_task_cost" : null;
-  if (!scope) return t("evalLab.deliveryUnavailable");
   const matches = deliveries.filter((delivery) => delivery.scope === scope && delivery.alert_id === alert.id);
-  if (matches.length === 0) return t("evalLab.deliveryUnavailable");
+  if (matches.length === 0) return <p className="mt-1 text-xs text-slate-500">{t("evalLab.deliveryStatus")} · {t("evalLab.deliveryUnavailable")}</p>;
   const statusKeys: Record<string, string> = { pending: "evalLab.deliveryPending", leased: "evalLab.deliveryLeased", accepted: "evalLab.deliverySent", failed: "evalLab.deliveryFailed", suppressed: "evalLab.deliverySuppressed" };
-  return matches.map((delivery) => {
-    const channel = t(delivery.channel === "email" ? "evalLab.emailAlerts" : "evalLab.pushAlerts");
-    const status = delivery.failure_code === "push_subscription_missing" ? "evalLab.deliveryNoPushSubscription"
-      : delivery.status === "pending" && (delivery.attempt_count ?? 0) > 0 ? "evalLab.deliveryRetryWaiting"
-        : statusKeys[delivery.status] ?? "evalLab.deliveryUnavailable";
-    return `${channel} ${t(status)}`;
-  }).join(" · ");
+  return <div className="mt-2 space-y-2 text-xs text-slate-600 dark:text-slate-300">
+    {matches.map((delivery) => {
+      const status = delivery.status === "suppressed" && delivery.failure_code === "push_subscription_missing" ? "evalLab.deliveryNoPushSubscription"
+        : delivery.status === "pending" && (delivery.attempt_count ?? 0) > 0 ? "evalLab.deliveryRetryWaiting"
+          : statusKeys[delivery.status] ?? "evalLab.deliveryUnavailable";
+      const metadata = [
+        ["last_failure_code", evalLabValueLabel(delivery.last_failure_code, t)],
+        ["terminal_reason", evalLabValueLabel(delivery.terminal_reason, t)],
+        ["first_failure_at", fmtDate(delivery.first_failure_at ?? undefined)],
+        ["last_failure_at", fmtDate(delivery.last_failure_at ?? undefined)],
+        ["retryable", delivery.retryable == null ? "—" : evalLabValueLabel(String(delivery.retryable), t)],
+        ["failure_stage", evalLabValueLabel(delivery.failure_stage, t)],
+        ["provider_http_status", delivery.provider_http_status ?? "—"],
+        ["accepted_at", fmtDate(delivery.accepted_at ?? undefined)],
+      ];
+      return <details key={delivery.channel} className="rounded-lg border border-slate-200 p-2 dark:border-slate-700">
+        <summary className="cursor-pointer font-medium">{t(delivery.channel === "email" ? "evalLab.emailAlerts" : "evalLab.pushAlerts")} · {t(status)}</summary>
+        <dl className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          {metadata.map(([field, value]) => <div key={field}><dt className="text-slate-500">{evalLabFieldLabel(String(field), t)}</dt><dd className="break-words">{value}</dd></div>)}
+        </dl>
+      </details>;
+    })}
+  </div>;
 }

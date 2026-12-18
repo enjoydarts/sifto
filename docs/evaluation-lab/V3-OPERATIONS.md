@@ -1,5 +1,7 @@
 # Evaluation Lab v3 導入と調査
 
+集計定義、失敗原因、基準移行、読み取り専用プレビューのv3.1運用は [v3.1 監査・再集計の運用](V3.1-OPERATIONS.md) を参照。MCPツール数は既存のまま維持する。
+
 ## 初回導入
 
 1. 通常のデプロイ手順で現行リリースのDB migrationを適用し、API・Go Inngestジョブと管理画面を同じリリースにそろえる。日次監査の直接ジョブ観測には `183` が必要。ローカルではリポジトリルートから `make migrate-up` と `make migrate-version` を実行する。

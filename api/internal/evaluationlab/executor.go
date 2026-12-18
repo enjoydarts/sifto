@@ -159,6 +159,9 @@ func (s Store) complete(ctx context.Context, c *claim, result *service.EvalLabRe
 			} else if callErr == nil && result.Gate.Decision == service.JevDecisionEscalated {
 				state, errorCode = "review", ""
 			}
+			if c.plan.Target.Provider == "jev" && c.plan.Target.RequestedModel == "jev-1.16.0" && e.Model != c.plan.Target.RequestedModel {
+				state, errorCode = "error", "returned_model_mismatch"
+			}
 			observation = Document{"raw_score": score, "confidence": confidence, "criteria_scores": e.Dimensions,
 				"decision_reasons": []string{string(result.Gate.EscalationReason)}, "evaluation_decision": state,
 				"returned_model_id": e.Model, "latency_ms": e.LatencyMS, "token_usage": e.Usage,

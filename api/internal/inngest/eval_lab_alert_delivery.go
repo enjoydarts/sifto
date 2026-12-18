@@ -122,22 +122,24 @@ func (d evalLabAlertDispatcher) runObserved(ctx context.Context, now time.Time, 
 		observations.Start(ctx, userID, discovery, count)("succeeded", count, count, 0)
 	}
 	cleaned := make(map[string]int)
-	exhausted := make(map[string]int)
+	exhausted := make(map[string][]string)
 	cleanup := invocation
 	cleanup.Segment = "cleanup"
 	cleanup.StartedAt = time.Now()
-	deliveries, err := store.ClaimEvalLabAlertDeliveriesObserved(ctx, now, 2*time.Minute, 8, func(counts map[string]int, failed bool) {
+	deliveries, err := store.ClaimEvalLabAlertDeliveriesObserved(ctx, now, 2*time.Minute, 8, func(counts map[string]int, code string) {
 		for userID, count := range counts {
 			cleaned[userID] += count
-			if failed {
-				exhausted[userID] += count
+			if code != "" {
+				for range count {
+					exhausted[userID] = append(exhausted[userID], code)
+				}
 			}
 		}
 	})
 	for userID, count := range cleaned {
 		finish := observations.Start(ctx, userID, cleanup, count)
-		if failed := exhausted[userID]; failed > 0 {
-			finish("failed", count, 0, failed, "delivery_failed")
+		if codes := exhausted[userID]; len(codes) > 0 {
+			finish("failed", count, 0, len(codes), codes...)
 		} else {
 			finish("noop", count, 0, 0)
 		}
@@ -208,6 +210,7 @@ func (d evalLabAlertDispatcher) dispatch(ctx context.Context, deliveries []repos
 		outcome := d.deliver(ctx, delivery)
 		observation := batch[delivery.UserID]
 		if !outcome.Accepted && !outcome.Skipped {
+			outcome.FailureCode, _ = repository.SafeEvalLabDeliveryFailure(outcome.FailureCode)
 			slog.WarnContext(ctx, "Evaluation Lab notification delivery attempt failed",
 				"channel", delivery.Channel, "attempt", delivery.AttemptCount,
 				"reason", outcome.FailureCode, "retryable", outcome.Retry)
@@ -229,12 +232,12 @@ func (d evalLabAlertDispatcher) dispatch(ctx context.Context, deliveries []repos
 		case outcome.Skipped:
 			summary.Skipped++
 			observation.record(false, "")
-		case outcome.Retry:
+		case outcome.Retry && delivery.AttemptCount < 4 && (delivery.FirstClaimedAt == nil || time.Now().Add(max(4*time.Minute, outcome.RetryAfter)).Before(delivery.FirstClaimedAt.Add(23*time.Hour))):
 			summary.Retried++
-			observation.record(false, "delivery_retry")
+			observation.record(false, outcome.FailureCode)
 		default:
 			summary.Failed++
-			observation.record(false, "delivery_failed")
+			observation.record(false, outcome.FailureCode)
 		}
 	}
 	return summary, finalizeErr
@@ -290,7 +293,10 @@ func (d evalLabAlertDispatcher) deliver(ctx context.Context, delivery repository
 	}
 	var transportErr *service.EvalLabDeliveryError
 	if errors.As(err, &transportErr) {
-		return repository.EvalLabDeliveryOutcome{Retry: transportErr.Retry, RetryAfter: transportErr.RetryAfter, FailureCode: transportErr.Code}
+		return repository.EvalLabDeliveryOutcome{Retry: transportErr.Retry, RetryAfter: transportErr.RetryAfter, FailureCode: transportErr.Code, ProviderHTTPStatus: transportErr.HTTPStatus}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return repository.EvalLabDeliveryOutcome{Retry: true, FailureCode: "provider_timeout"}
 	}
 	if err != nil || reference == "" {
 		return repository.EvalLabDeliveryOutcome{Retry: true, FailureCode: "provider_unavailable"}

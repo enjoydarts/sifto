@@ -26,6 +26,8 @@ func main() {
 func run(output io.Writer) error {
 	var o repository.EvaluationReplayOptions
 	var user, asOf, incident, format string
+	var pairPreview bool
+	flag.BoolVar(&pairPreview, "pair-preview", false, "preview v3.1 pair aggregation alongside retained v3 rows (JSON, read-only)")
 	flag.StringVar(&user, "user", "", "tenant user UUID (omitted from output)")
 	flag.StringVar(&o.BaselineStart, "baseline-start", "", "first baseline JST date")
 	flag.StringVar(&o.BaselineEnd, "baseline-end", "", "last baseline JST date")
@@ -41,6 +43,9 @@ func run(output io.Writer) error {
 	flag.Float64Var(&o.Rules.Threshold, "cusum-threshold", .25, "two-sided CUSUM alarm threshold")
 	flag.StringVar(&format, "format", "json", "json or markdown")
 	flag.Parse()
+	if flag.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments")
+	}
 	if _, err := uuid.Parse(user); err != nil {
 		return fmt.Errorf("--user must be a tenant UUID")
 	}
@@ -56,18 +61,46 @@ func run(output io.Writer) error {
 		}
 		o.IncidentAt = &at
 	}
+	var pairStart, pairEnd time.Time
+	if pairPreview {
+		var conflictingFlag string
+		flag.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "baseline-start", "baseline-end", "incident-at", "minimum", "rule-version", "cusum-allowance", "cusum-threshold", "cutoff-hour":
+				conflictingFlag = f.Name
+			}
+		})
+		if conflictingFlag != "" {
+			return fmt.Errorf("--%s is only available for detector replay", conflictingFlag)
+		}
+		pairStart, pairEnd, err = validatePairPreview(o.PeriodStart, o.PeriodEnd, o.Timezone, format, o.AsOf, time.Now())
+		if err != nil {
+			return err
+		}
+	}
 	dsn := os.Getenv("EVAL_LAB_REPLAY_DATABASE_URL")
 	if dsn == "" || (format != "json" && format != "markdown") {
 		return fmt.Errorf("set EVAL_LAB_REPLAY_DATABASE_URL for a read-only connection and choose json or markdown")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return fmt.Errorf("invalid replay database connection settings")
+	}
+	// All connections, including the archived-v3 SELECT, default to read-only.
+	// Repository preview and replay also open explicit read-only transactions.
+	config.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return fmt.Errorf("invalid replay database connection settings")
 	}
 	defer pool.Close()
-	report, err := repository.NewEvaluationLabProductionRepo(pool).ReplayEvaluationLab(ctx, user, o)
+	repo := repository.NewEvaluationLabProductionRepo(pool)
+	if pairPreview {
+		return writePairPreview(ctx, output, repo, user, pairStart, pairEnd, o.AsOf)
+	}
+	report, err := repo.ReplayEvaluationLab(ctx, user, o)
 	if err != nil {
 		return err
 	}

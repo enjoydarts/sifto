@@ -37,6 +37,10 @@ type evalLabMCPLimitedGoldenSeriesReader interface {
 	GoldenSeriesLimited(context.Context, string, int) ([]evaluationlab.Document, error)
 }
 
+type evalLabMCPGoldenCaseAuditReader interface {
+	GoldenRunCaseAudit(context.Context, string, string) (evaluationlab.Document, error)
+}
+
 type evalLabMCPRunBaselinesReader interface {
 	BaselinesForRuns(context.Context, string, []string, []string) ([]evaluationlab.Document, error)
 }
@@ -53,7 +57,7 @@ type EvalLabMCPArticleAnalyticsReader interface {
 	ListArticleTaskCostAlerts(context.Context, string, time.Time, time.Time) ([]repository.ArticleTaskCostAlert, error)
 	ListArticleTaskCostBaselines(context.Context, string) ([]repository.ArticleTaskCostBaseline, error)
 	CompareInputComposition(context.Context, string, time.Time, time.Time, time.Time, time.Time) (repository.InputCompositionComparison, error)
-	ListProductionPairs(context.Context, string, time.Time, time.Time) ([]repository.ProductionEvaluatorPairDay, error)
+	ListProductionPairsAsOf(context.Context, string, time.Time, time.Time, string, *time.Time) ([]repository.ProductionEvaluatorPairDay, error)
 }
 
 type EvalLabMCPBacktestReader interface {
@@ -104,6 +108,12 @@ type evalLabMCPDateRangeInput struct {
 	To   string `json:"to,omitempty" jsonschema:"Inclusive JST date YYYY-MM-DD. When both dates are omitted, the range ends yesterday."`
 }
 
+type evalLabMCPPairInput struct {
+	evalLabMCPDateRangeInput
+	MetricDefinitionVersion string `json:"metric_definition_version,omitempty" jsonschema:"latest (default), v3.1, or archived v3 definition. Legacy coverage is not eligible for monitoring."`
+	AsOf                    string `json:"as_of,omitempty" jsonschema:"Optional RFC3339 publication cutoff; defaults to latest."`
+}
+
 type evalLabMCPCompositionInput struct {
 	BeforeFrom string `json:"before_from" jsonschema:"Inclusive before-period date YYYY-MM-DD."`
 	BeforeTo   string `json:"before_to" jsonschema:"Inclusive before-period date YYYY-MM-DD."`
@@ -117,6 +127,11 @@ type evalLabMCPRegressionInput struct {
 	DatasetVersionID string `json:"dataset_version_id,omitempty"`
 	Provider         string `json:"provider,omitempty"`
 	Model            string `json:"model,omitempty"`
+}
+
+type evalLabMCPRegressionAuditInput struct {
+	evalLabMCPRegressionInput
+	IncludeCaseAudit bool `json:"include_case_audit,omitempty" jsonschema:"Include aggregate prior-day and approved fixed-baseline case audit for up to 10 runs."`
 }
 
 type evalLabMCPFilterInput struct {
@@ -155,9 +170,11 @@ type evalLabMCPProductionResult struct {
 	ProxyWorkload []repository.ProductionWorkloadDay `json:"proxy_workload,omitempty"`
 }
 type evalLabMCPRegressionResult struct {
-	Baselines       []evaluationlab.Document `json:"baselines"`
-	Runs            []evaluationlab.Document `json:"runs"`
-	ComparisonGroup string                   `json:"comparison_group"`
+	Baselines          []evaluationlab.Document `json:"baselines"`
+	Runs               []evaluationlab.Document `json:"runs"`
+	ComparisonGroup    string                   `json:"comparison_group"`
+	CaseAuditLimit     int                      `json:"case_audit_limit,omitempty"`
+	CaseAuditTruncated bool                     `json:"case_audit_truncated,omitempty"`
 }
 type evalLabMCPChangePointResult struct {
 	Golden     []evaluationlab.Document           `json:"golden"`
@@ -205,7 +222,12 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			rows, err := transitions.ListProductionTransitions(ctx, userID, from, until)
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
-				items = append(items, evaluationlab.Document{"scope": row.Scope, "evaluation_type": row.EvaluationType, "provider": row.Provider, "model_id": row.ModelID, "comparison_fingerprint": row.Fingerprint, "state": row.State, "baseline_id": row.BaselineID, "pending_baseline_id": row.PendingID, "predecessor_baseline_id": row.PredecessorID, "latest_day": row.LatestDay, "eligible_days": row.EligibleDays, "latest_samples": row.LatestSamples, "degraded_reasons": row.DegradedReasons})
+				items = append(items, evaluationlab.Document{"scope": row.Scope, "evaluation_type": row.EvaluationType, "provider": row.Provider, "model_id": row.ModelID, "comparison_fingerprint": row.Fingerprint, "state": row.State, "baseline_id": row.BaselineID, "pending_baseline_id": row.PendingID, "predecessor_baseline_id": row.PredecessorID, "latest_day": row.LatestDay, "eligible_days": row.EligibleDays, "latest_samples": row.LatestSamples, "degraded_reasons": row.DegradedReasons,
+					"latest_requested_date": row.LatestRequestedDate, "latest_due_date": row.LatestDueDate,
+					"latest_observed_date": row.LatestObservedDate, "next_expected_at": row.NextExpectedAt,
+					"observation_status": row.ObservationStatus, "requested_date_status": row.RequestedDateStatus, "current_series": row.CurrentSeries,
+					"approved_baseline": row.ApprovedBaseline, "baseline_status": row.BaselineStatus,
+					"comparison_status": row.ComparisonStatus, "degradation_kind": row.DegradationKind, "retired_baseline_id": row.RetiredBaselineID})
 			}
 			return nil, evalLabMCPListResult{Items: items}, err
 		})
@@ -244,19 +266,33 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			rows, err := analytics.ListArticleTaskCostAlerts(ctx, userID, from, until)
 			return nil, articleCostAlertsResult{Items: rows}, err
 		})
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_production_pairs", Description: "Read paired production evaluator decisions, coverage, disagreement, and missing-side counts in JST.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPDateRangeInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_production_pairs", Description: "Read overall, series and unassigned production evaluator pairs in JST, with metric definition and publication cutoff. Archived v3 coverage is labeled legacy.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPPairInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 			userID, err := requireEvalLabMCPAdmin(ctx)
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
 			}
-			from, until, err := evalLabDateRange(input)
+			from, until, err := evalLabDateRange(input.evalLabMCPDateRangeInput)
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
 			}
-			rows, err := analytics.ListProductionPairs(ctx, userID, from, until)
+			version, cutoff, err := evalPairViewParameters(input.MetricDefinitionVersion, input.AsOf)
+			if err != nil {
+				return nil, evalLabMCPListResult{}, err
+			}
+			rows, err := analytics.ListProductionPairsAsOf(ctx, userID, from, until, version, cutoff)
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
-				items = append(items, evaluationlab.Document{"local_date": row.LocalDate, "scope": row.Scope, "evaluation_type": row.EvaluationType, "series_key": row.SeriesKey, "a_provider": row.AProvider, "b_provider": row.BProvider, "a_model": row.AModel, "b_model": row.BModel, "a_fingerprint": row.AFingerprint, "b_fingerprint": row.BFingerprint, "attempts": row.Attempts, "planned_pairs": row.PlannedPairs, "valid_pairs": row.ValidPairs, "both_pass": row.BothPass, "a_only_pass": row.AOnlyPass, "b_only_pass": row.BOnlyPass, "both_review": row.BothReview, "missing_a": row.MissingA, "missing_b": row.MissingB, "unverified_material": row.UnverifiedMaterial, "unverified_attempts": row.UnverifiedAttempts, "planned_rate": row.PlannedRate, "pair_coverage": row.PairCoverage, "disagreement_rate": row.DisagreementRate, "a_pass_rate": row.APassRate, "b_pass_rate": row.BPassRate, "comparison_status": row.ComparisonStatus, "selection_basis": row.SelectionBasis, "as_of": row.AsOf, "revision": row.Revision})
+				item := evaluationlab.Document{"local_date": row.LocalDate, "scope": row.Scope, "evaluation_type": row.EvaluationType, "series_key": row.SeriesKey, "a_provider": row.AProvider, "b_provider": row.BProvider, "a_model": row.AModel, "b_model": row.BModel, "a_fingerprint": row.AFingerprint, "b_fingerprint": row.BFingerprint, "attempts": row.Attempts, "planned_pairs": row.PlannedPairs, "valid_pairs": row.ValidPairs, "both_pass": row.BothPass, "a_only_pass": row.AOnlyPass, "b_only_pass": row.BOnlyPass, "both_review": row.BothReview, "missing_a": row.MissingA, "missing_b": row.MissingB, "unverified_material": row.UnverifiedMaterial, "unverified_attempts": row.UnverifiedAttempts, "planned_rate": row.PlannedRate, "pair_coverage": row.PairCoverage, "disagreement_rate": row.DisagreementRate, "a_pass_rate": row.APassRate, "b_pass_rate": row.BPassRate, "comparison_status": row.ComparisonStatus, "selection_basis": row.SelectionBasis, "as_of": row.AsOf, "revision": row.Revision, "metric_definition_version": row.MetricDefinitionVersion, "aggregation_level": row.AggregationLevel}
+				if row.MetricDefinitionVersion == "v3.1" {
+					item["unassigned_planned_pairs"] = row.UnassignedPlannedPairs
+					item["unverified_configuration"] = row.UnverifiedConfiguration
+					item["missing_both"] = row.MissingBoth
+					item["unplanned_valid_pairs"] = row.UnplannedValidPairs
+					item["unknown_plan_valid_pairs"] = row.UnknownPlanValidPairs
+				} else {
+					item["legacy_comparison_status"] = row.LegacyComparisonStatus
+				}
+				items = append(items, item)
 			}
 			return nil, evalLabMCPListResult{Items: items}, err
 		})
@@ -289,6 +325,11 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 					"article_completion_coverage":          row.ArticleCompletionCoverage, "article_completion_source": row.ArticleCompletionSource,
 					"article_completion_p50_ms": row.ArticleCompletionP50MS, "article_completion_p95_ms": row.ArticleCompletionP95MS,
 					"metric_eligibility": row.MetricEligibility, "mature": row.Mature, "as_of": row.AsOf,
+					"scope": row.Scope, "cost_basis": row.CostBasis, "pricing_sources": row.PricingSources, "pricing_source_costs_usd": row.PricingSourceCostsUSD, "model_mix_calls": row.ModelMixCalls,
+					"recorded_pricing_basis": row.RecordedPricingBasis, "pricing_definition_version": row.PricingDefinitionVersion, "pricing_changes": row.PricingChanges, "prior_day_pricing_changes": row.PriorDayPricingChanges,
+					"cost_monitoring_state": row.CostMonitoringState, "cost_monitoring_reason": row.CostMonitoringReason, "regime_eligible_days": row.RegimeEligibleDays, "regime_window_start": row.RegimeWindowStart, "regime_window_end": row.RegimeWindowEnd,
+					"baseline_state": row.BaselineState, "baseline_id": row.BaselineID, "baseline_cost_per_article_usd": row.BaselineCostPerArticleUSD, "cost_delta_pct": row.CostDeltaPct, "reference_cost_delta_pct": row.ReferenceCostDeltaPct, "cost_eligibility": row.CostEligibility, "cost_eligibility_reason": row.CostEligibilityReason,
+					"token_coverage": row.TokenCoverage, "runtime_coverage": row.RuntimeCoverage, "completion_rate": row.CompletionRate,
 				})
 			}
 			return nil, evalLabMCPListResult{Items: items}, err
@@ -301,7 +342,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			rows, err := analytics.ListArticleTaskCostBaselines(ctx, userID)
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
-				items = append(items, evaluationlab.Document{"id": row.ID, "purpose": row.Purpose, "period_start": row.PeriodStart, "period_end": row.PeriodEnd, "eligible_day_count": row.EligibleDayCount, "baseline_cost_per_article_usd": row.BaselineCostPerArticleUSD, "baseline_metrics": row.BaselineMetrics, "status": row.Status, "created_at": row.CreatedAt, "reviewed_at": row.ReviewedAt, "review_reason": row.ReviewReason})
+				items = append(items, evaluationlab.Document{"id": row.ID, "purpose": row.Purpose, "period_start": row.PeriodStart, "period_end": row.PeriodEnd, "eligible_day_count": row.EligibleDayCount, "baseline_cost_per_article_usd": row.BaselineCostPerArticleUSD, "baseline_metrics": row.BaselineMetrics, "pricing_definition_version": row.PricingDefinitionVersion, "pricing_signature": row.PricingSignature, "status": row.Status, "created_at": row.CreatedAt, "reviewed_at": row.ReviewedAt, "review_reason": row.ReviewReason})
 			}
 			return nil, limitedEvalLabMCPList(items, evalLabLimit(input.Limit)), err
 		})
@@ -364,8 +405,8 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		return nil, limitedEvalLabMCPList(projectEvalLabMCPRuns(items), limit), err
 	})
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "get_eval_regression_metrics", Description: "Read Golden Evaluation Lab runs and their baseline comparison metrics for a date range and comparison group.", Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPRegressionInput) (*mcp.CallToolResult, evalLabMCPRegressionResult, error) {
+		Name: "get_eval_regression_metrics", Description: "Read Golden Evaluation Lab runs and their baseline comparison metrics for a date range and comparison group. Optional case-level audit compares the exact previous day and run-bound approved baseline.", Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPRegressionAuditInput) (*mcp.CallToolResult, evalLabMCPRegressionResult, error) {
 		userID, err := requireEvalLabMCPAdmin(ctx)
 		if err != nil {
 			return nil, evalLabMCPRegressionResult{}, err
@@ -374,9 +415,18 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		if err != nil {
 			return nil, evalLabMCPRegressionResult{}, err
 		}
+		auditLimit := 0
+		if input.IncludeCaseAudit {
+			auditLimit = 10
+			filter.Limit = min(filter.Limit, auditLimit) + 1
+		}
 		runs, err := deps.Store.Runs(ctx, userID, filter)
 		if err != nil {
 			return nil, evalLabMCPRegressionResult{}, err
+		}
+		truncated := input.IncludeCaseAudit && len(runs) >= filter.Limit
+		if truncated {
+			runs = runs[:filter.Limit-1]
 		}
 		fingerprints := make(map[string]bool)
 		var baselineIDs []string
@@ -406,8 +456,20 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		runs = projectEvalLabMCPRuns(runs)
 		for _, run := range runs {
 			run["comparison_status"] = evalLabMCPRegressionStatus(run, baselines)
+			if input.IncludeCaseAudit {
+				reader, ok := deps.Store.(evalLabMCPGoldenCaseAuditReader)
+				if !ok {
+					run["golden_case_audit"] = evaluationlab.Document{"status": "unavailable"}
+					continue
+				}
+				evidence, err := reader.GoldenRunCaseAudit(ctx, userID, evalLabDocumentString(run, "id"))
+				if err != nil {
+					return nil, evalLabMCPRegressionResult{}, err
+				}
+				run["golden_case_audit"] = sanitizeEvalLabDocument(evidence)
+			}
 		}
-		return nil, evalLabMCPRegressionResult{Baselines: sanitizeEvalLabDocuments(applicable), Runs: runs, ComparisonGroup: strings.Join([]string{input.DatasetVersionID, input.Provider, input.Model}, ":")}, nil
+		return nil, evalLabMCPRegressionResult{Baselines: sanitizeEvalLabDocuments(applicable), Runs: runs, ComparisonGroup: strings.Join([]string{input.DatasetVersionID, input.Provider, input.Model}, ":"), CaseAuditLimit: auditLimit, CaseAuditTruncated: truncated}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "get_eval_drift_alerts", Description: "Read recent Evaluation Lab drift alerts. Results include aggregate evidence, severity, and alert state.", Annotations: readOnly,

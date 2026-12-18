@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,6 +19,7 @@ type EvalLabDeliveryError struct {
 	Code       string
 	Retry      bool
 	RetryAfter time.Duration
+	HTTPStatus *int
 }
 
 func (e *EvalLabDeliveryError) Error() string { return e.Code }
@@ -25,14 +28,24 @@ func evalLabHTTPDeliveryError(resp *http.Response, concurrent bool) error {
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests:
 		retryAfter := retryAfterDelay(resp.Header.Get("Retry-After"), time.Now())
-		return &EvalLabDeliveryError{Code: "provider_rate_limited", Retry: true, RetryAfter: retryAfter}
-	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout || concurrent:
-		return &EvalLabDeliveryError{Code: "provider_unavailable", Retry: true}
+		return &EvalLabDeliveryError{Code: "provider_rate_limited", Retry: true, RetryAfter: retryAfter, HTTPStatus: &resp.StatusCode}
+	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout:
+		return &EvalLabDeliveryError{Code: "provider_timeout", Retry: true, HTTPStatus: &resp.StatusCode}
+	case resp.StatusCode >= 500 || concurrent:
+		return &EvalLabDeliveryError{Code: "provider_unavailable", Retry: true, HTTPStatus: &resp.StatusCode}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return &EvalLabDeliveryError{Code: "provider_authentication"}
+		return &EvalLabDeliveryError{Code: "provider_authentication", HTTPStatus: &resp.StatusCode}
 	default:
-		return &EvalLabDeliveryError{Code: "provider_rejected"}
+		return &EvalLabDeliveryError{Code: "provider_rejected", HTTPStatus: &resp.StatusCode}
 	}
+}
+
+func evalLabTransportDeliveryError(err error) *EvalLabDeliveryError {
+	var networkErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkErr) && networkErr.Timeout()) {
+		return &EvalLabDeliveryError{Code: "provider_timeout", Retry: true}
+	}
+	return &EvalLabDeliveryError{Code: "provider_unavailable", Retry: true}
 }
 
 func retryAfterDelay(value string, now time.Time) time.Duration {
@@ -73,7 +86,7 @@ func (r *ResendClient) sendIdempotentText(ctx context.Context, to, subject, text
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 	resp, err := r.http.Do(req)
 	if err != nil {
-		return "", &EvalLabDeliveryError{Code: "provider_unavailable", Retry: true}
+		return "", evalLabTransportDeliveryError(err)
 	}
 	defer resp.Body.Close()
 	var result struct {
@@ -85,7 +98,7 @@ func (r *ResendClient) sendIdempotentText(ctx context.Context, to, subject, text
 		return "", evalLabHTTPDeliveryError(resp, resp.StatusCode == http.StatusConflict && result.Name == "concurrent_idempotent_requests")
 	}
 	if decodeErr != nil || strings.TrimSpace(result.ID) == "" {
-		return "", &EvalLabDeliveryError{Code: "invalid_provider_response", Retry: true}
+		return "", &EvalLabDeliveryError{Code: "invalid_provider_response", Retry: true, HTTPStatus: &resp.StatusCode}
 	}
 	return result.ID, nil
 }

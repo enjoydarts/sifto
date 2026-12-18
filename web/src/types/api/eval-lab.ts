@@ -30,9 +30,9 @@ export type EvalSchedule = { enabled: boolean; dataset_version_id?: string; targ
 export type EvalLeadingSettings = { enabled: boolean; cusum_allowance: number; cusum_threshold: number };
 export type EvalOverview = { schedule?: EvalSchedule; last_run?: EvalRun | null; next_run_at?: string | null; signals?: EvalSignal[]; alerts?: EvalAlert[]; datasets?: EvalDataset[]; runs?: EvalRun[]; targets?: EvalTarget[] };
 
-/** Read-only v3 analytics rows. Values stay structured so unknown future fields remain visible. */
+/** Read-only analytics rows. Values stay structured so unknown future fields remain visible. */
 export type EvalLabAnalyticsRow = Record<string, unknown>;
 export type EvalGoldenSeries = { id: string; status: "collecting" | "pending_review" | "active" | "degraded" | "retired"; comparison_fingerprint: string; predecessor_id?: string | null; predecessor_baseline_id?: string | null; baseline_id?: string | null; eligible_days?: number; reason?: string; baseline?: Record<string, unknown> | null };
-export type EvalArticleTaskCostBaseline = { id: string; purpose: string; period_start: string; period_end: string; eligible_day_count: number; baseline_cost_per_article_usd: number; status: string; created_at: string; review_reason?: string | null };
+export type EvalArticleTaskCostBaseline = { pricing_definition_version?: string; id: string; purpose: string; period_start: string; period_end: string; eligible_day_count: number; baseline_cost_per_article_usd: number; status: string; created_at: string; review_reason?: string | null };
 export type EvalLabAlertChannelSettings = { user_id?: string; email_enabled_at?: string | null; push_enabled_at?: string | null };
-export type EvalLabAlertDelivery = { scope: "golden_drift" | "production_change_point" | "article_task_cost"; alert_id: string; channel: "email" | "push"; status: "pending" | "leased" | "accepted" | "failed" | "suppressed"; failure_code?: string | null; attempt_count?: number; accepted_at?: string | null };
+export type EvalLabAlertDelivery = { scope: "golden_drift" | "production_change_point" | "article_task_cost"; alert_id: string; channel: "email" | "push"; status: "pending" | "leased" | "accepted" | "failed" | "suppressed"; failure_code?: string | null; attempt_count?: number; accepted_at?: string | null; last_failure_code?: string | null; terminal_reason?: string | null; first_failure_at?: string | null; last_failure_at?: string | null; retryable?: boolean | null; failure_stage?: string | null; provider_http_status?: number | null };

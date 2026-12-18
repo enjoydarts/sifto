@@ -25,7 +25,7 @@ type EvalLabAlertDelivery struct {
 	Scope                  string          `json:"scope"`
 	AlertID                string          `json:"alert_id"`
 	Channel                string          `json:"channel"`
-	ProviderIdempotencyKey string          `json:"provider_idempotency_key,omitempty"`
+	ProviderIdempotencyKey string          `json:"-"`
 	Snapshot               json.RawMessage `json:"snapshot"`
 	AttemptCount           int             `json:"attempt_count"`
 	FirstClaimedAt         *time.Time      `json:"first_claimed_at,omitempty"`
@@ -34,15 +34,40 @@ type EvalLabAlertDelivery struct {
 	Status                 string          `json:"status"`
 	FailureCode            *string         `json:"failure_code,omitempty"`
 	AcceptedAt             *time.Time      `json:"accepted_at,omitempty"`
+	LastFailureCode        *string         `json:"last_failure_code"`
+	TerminalReason         *string         `json:"terminal_reason"`
+	FirstFailureAt         *time.Time      `json:"first_failure_at"`
+	LastFailureAt          *time.Time      `json:"last_failure_at"`
+	Retryable              *bool           `json:"retryable"`
+	FailureStage           *string         `json:"failure_stage"`
+	ProviderHTTPStatus     *int            `json:"provider_http_status"`
 }
 
 type EvalLabDeliveryOutcome struct {
-	Accepted          bool
-	Retry             bool
-	ProviderReference string
-	FailureCode       string // fixed safe codes only
-	RetryAfter        time.Duration
-	Skipped           bool
+	Accepted           bool
+	Retry              bool
+	ProviderReference  string
+	FailureCode        string // fixed safe codes only
+	RetryAfter         time.Duration
+	ProviderHTTPStatus *int
+	Skipped            bool
+}
+
+// SafeEvalLabDeliveryFailure ensures unknown provider error strings cannot reach
+// the log, outbox or job observation. Stage is derived from a closed vocabulary.
+func SafeEvalLabDeliveryFailure(code string) (string, string) {
+	switch code {
+	case "app_url_unavailable", "channel_unavailable":
+		return code, "configuration"
+	case "recipient_lookup_failed":
+		return code, "recipient"
+	case "invalid_delivery":
+		return code, "payload"
+	case "provider_rate_limited", "provider_unavailable", "provider_authentication", "provider_rejected", "provider_timeout", "invalid_provider_response":
+		return code, "provider"
+	default:
+		return "unknown", "unknown"
+	}
 }
 
 type EvalLabAlertDeliveryRepo struct{ db *pgxpool.Pool }
@@ -85,7 +110,7 @@ func (r *EvalLabAlertDeliveryRepo) SetEvalLabAlertChannel(ctx context.Context, u
 		return EvalLabAlertChannelSettings{}, err
 	}
 	if !enabled {
-		if _, err = tx.Exec(ctx, `UPDATE eval_lab_alert_deliveries SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='disabled',updated_at=now() WHERE user_id=$1::uuid AND channel=$2 AND status IN ('pending','leased')`, userID, channel); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE eval_lab_alert_deliveries SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='disabled',terminal_reason='disabled',updated_at=now() WHERE user_id=$1::uuid AND channel=$2 AND status IN ('pending','leased')`, userID, channel); err != nil {
 			return EvalLabAlertChannelSettings{}, err
 		}
 	}
@@ -193,7 +218,7 @@ func (r *EvalLabAlertDeliveryRepo) ClaimEvalLabAlertDeliveries(ctx context.Conte
 
 // ClaimEvalLabAlertDeliveriesObserved optionally reports rows changed by the
 // outbox cleanup that precedes a claim, after each write completes.
-func (r *EvalLabAlertDeliveryRepo) ClaimEvalLabAlertDeliveriesObserved(ctx context.Context, now time.Time, lease time.Duration, limit int, cleanup func(map[string]int, bool)) ([]EvalLabAlertDelivery, error) {
+func (r *EvalLabAlertDeliveryRepo) ClaimEvalLabAlertDeliveriesObserved(ctx context.Context, now time.Time, lease time.Duration, limit int, cleanup func(map[string]int, string)) ([]EvalLabAlertDelivery, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
@@ -205,34 +230,42 @@ func (r *EvalLabAlertDeliveryRepo) ClaimEvalLabAlertDeliveriesObserved(ctx conte
 			_, err := r.db.Exec(ctx, sql, now)
 			return err
 		}
-		rows, err := r.db.Query(ctx, "WITH updated AS ("+sql+" RETURNING d.user_id) SELECT user_id::text,count(*) FROM updated GROUP BY user_id", now)
+		rows, err := r.db.Query(ctx, "WITH updated AS ("+sql+" RETURNING d.user_id,d.last_failure_code) SELECT user_id::text,COALESCE(last_failure_code,'unknown'),count(*) FROM updated GROUP BY user_id,last_failure_code", now)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		counts := make(map[string]int)
+		byCode := make(map[string]map[string]int)
 		for rows.Next() {
-			var userID string
+			var userID, code string
 			var count int
-			if err := rows.Scan(&userID, &count); err != nil {
+			if err := rows.Scan(&userID, &code, &count); err != nil {
 				return err
 			}
-			counts[userID] = count
+			if !failed {
+				code = ""
+			}
+			if byCode[code] == nil {
+				byCode[code] = make(map[string]int)
+			}
+			byCode[code][userID] += count
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		cleanup(counts, failed)
+		for code, counts := range byCode {
+			cleanup(counts, code)
+		}
 		return nil
 	}
-	if err := update(`UPDATE eval_lab_alert_deliveries d SET status='failed',lease_token=NULL,lease_until=NULL,failure_code='attempts_exhausted',updated_at=now() WHERE (status='pending' OR (status='leased' AND lease_until<=$1)) AND (attempt_count>=4 OR first_claimed_at <= $1-interval '23 hours')`, true); err != nil {
+	if err := update(`UPDATE eval_lab_alert_deliveries d SET status='failed',lease_token=NULL,lease_until=NULL,failure_code='attempts_exhausted',terminal_reason='attempts_exhausted',last_failure_code=COALESCE(last_failure_code,'unknown'),failure_stage=COALESCE(failure_stage,'unknown'),updated_at=now() WHERE (status='pending' OR (status='leased' AND lease_until<=$1)) AND (attempt_count>=4 OR first_claimed_at <= $1-interval '23 hours')`, true); err != nil {
 		return nil, err
 	}
-	if err := update(`UPDATE eval_lab_alert_deliveries d SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='disabled',updated_at=now()
+	if err := update(`UPDATE eval_lab_alert_deliveries d SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='disabled',terminal_reason='alert_inactive',updated_at=now()
 	WHERE (status='pending' OR (status='leased' AND lease_until<=$1)) AND NOT `+evalLabDeliveryAlertActive, false); err != nil {
 		return nil, err
 	}
-	if err := update(`UPDATE eval_lab_alert_deliveries d SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='recipient_unavailable',updated_at=now()
+	if err := update(`UPDATE eval_lab_alert_deliveries d SET status='suppressed',lease_token=NULL,lease_until=NULL,failure_code='recipient_unavailable',terminal_reason='recipient_unavailable',updated_at=now()
 		FROM users u WHERE u.id=d.user_id AND (d.status='pending' OR (d.status='leased' AND d.lease_until<=$1))
 		AND (btrim(u.email)='' OR (u.email_verified_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id=u.id AND i.provider='clerk' AND lower(i.email)=lower(u.email)))
 		OR (d.recipient_fingerprint IS NOT NULL AND d.recipient_fingerprint<>encode(digest(lower(btrim(u.email)),'sha256'),'hex')))`, false); err != nil {
@@ -291,29 +324,55 @@ func (r *EvalLabAlertDeliveryRepo) ClaimEvalLabAlertDeliveriesObserved(ctx conte
 func (r *EvalLabAlertDeliveryRepo) FinalizeEvalLabAlertDelivery(ctx context.Context, id, token string, o EvalLabDeliveryOutcome) error {
 	status := "failed"
 	next := time.Now().UTC()
-	code := o.FailureCode
-	if o.Skipped {
+	legacyCode, terminalReason := "", ""
+	cause, stage := "", ""
+	var retryable *bool
+	var httpStatus *int
+	switch {
+	case o.Skipped:
 		status = "suppressed"
-		if code == "" {
-			code = "disabled"
+		switch o.FailureCode {
+		case "recipient_unavailable", "administrator_access_required", "push_subscription_missing", "disabled":
+			legacyCode, terminalReason = o.FailureCode, o.FailureCode
+		default:
+			legacyCode, terminalReason = "disabled", "unknown"
 		}
-	} else if o.Accepted {
+	case o.Accepted:
 		status = "accepted"
-		code = ""
-	} else if o.Retry {
-		status = "pending"
-		code = "provider_transient"
-		next = next.Add(4 * time.Minute)
-		if o.RetryAfter > 4*time.Minute {
-			next = time.Now().UTC().Add(o.RetryAfter)
+	default:
+		cause, stage = SafeEvalLabDeliveryFailure(o.FailureCode)
+		retryable = &o.Retry
+		if o.ProviderHTTPStatus != nil && *o.ProviderHTTPStatus >= 100 && *o.ProviderHTTPStatus <= 599 && stage == "provider" {
+			httpStatus = o.ProviderHTTPStatus
+		}
+		legacyCode, terminalReason = "provider_rejected", "provider_rejected"
+		switch cause {
+		case "provider_authentication", "channel_unavailable", "app_url_unavailable":
+			terminalReason = "configuration_stop"
+		case "invalid_delivery":
+			terminalReason = "invalid_delivery"
+		case "unknown":
+			terminalReason = "unknown"
+		}
+		if o.Retry {
+			status, legacyCode, terminalReason = "pending", "provider_transient", ""
+			next = next.Add(max(4*time.Minute, o.RetryAfter))
 		}
 	}
-	if code != "" && code != "recipient_unavailable" && code != "provider_transient" && code != "provider_rejected" && code != "attempts_exhausted" && code != "disabled" && code != "push_subscription_missing" && code != "administrator_access_required" {
-		code = "provider_rejected"
-	}
-	result, err := r.db.Exec(ctx, `UPDATE eval_lab_alert_deliveries SET status=CASE WHEN $3='pending' AND (attempt_count>=4 OR $6>=first_claimed_at+interval '23 hours') THEN 'failed' ELSE $3 END,lease_token=NULL,lease_until=NULL,
- provider_reference=NULLIF($4,''),failure_code=CASE WHEN $3='pending' AND (attempt_count>=4 OR $6>=first_claimed_at+interval '23 hours') THEN 'attempts_exhausted' ELSE NULLIF($5,'') END,accepted_at=CASE WHEN $3='accepted' THEN now() ELSE accepted_at END,
- next_attempt_at=$6,updated_at=now() WHERE id=$1::uuid AND lease_token=$2::uuid AND status='leased'`, id, token, status, o.ProviderReference, code, next)
+	result, err := r.db.Exec(ctx, `UPDATE eval_lab_alert_deliveries SET
+ status=CASE WHEN $3='pending' AND (attempt_count>=4 OR $6>=first_claimed_at+interval '23 hours') THEN 'failed' ELSE $3 END,
+ lease_token=NULL,lease_until=NULL,
+ provider_reference=CASE WHEN $3='accepted' THEN NULLIF($4,'') END,
+ failure_code=CASE WHEN $3='pending' AND (attempt_count>=4 OR $6>=first_claimed_at+interval '23 hours') THEN 'attempts_exhausted' ELSE NULLIF($5,'') END,
+ terminal_reason=CASE WHEN $3='pending' AND (attempt_count>=4 OR $6>=first_claimed_at+interval '23 hours') THEN 'attempts_exhausted' ELSE NULLIF($7,'') END,
+ last_failure_code=COALESCE(NULLIF($8,''),last_failure_code),
+ first_failure_at=CASE WHEN $8<>'' THEN COALESCE(first_failure_at,now()) ELSE first_failure_at END,
+ last_failure_at=CASE WHEN $8<>'' THEN now() ELSE last_failure_at END,
+ retryable=CASE WHEN $8<>'' THEN $9 ELSE retryable END,
+ failure_stage=COALESCE(NULLIF($10,''),failure_stage),
+ provider_http_status=CASE WHEN $8<>'' THEN $11 ELSE provider_http_status END,
+ accepted_at=CASE WHEN $3='accepted' THEN now() ELSE accepted_at END,
+ next_attempt_at=$6,updated_at=now() WHERE id=$1::uuid AND lease_token=$2::uuid AND status='leased'`, id, token, status, o.ProviderReference, legacyCode, next, terminalReason, cause, retryable, stage, httpStatus)
 	if err != nil {
 		return err
 	}
@@ -355,7 +414,7 @@ func (r *EvalLabAlertDeliveryRepo) ListEvalLabAlertDeliveries(ctx context.Contex
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := r.db.Query(ctx, `SELECT id::text,user_id::text,scope,alert_id::text,channel,provider_idempotency_key::text,snapshot,attempt_count,first_claimed_at,status,failure_code,accepted_at FROM eval_lab_alert_deliveries WHERE user_id=$1::uuid ORDER BY created_at DESC LIMIT $2`, userID, limit)
+	rows, err := r.db.Query(ctx, `SELECT id::text,user_id::text,scope,alert_id::text,channel,provider_idempotency_key::text,snapshot,attempt_count,first_claimed_at,status,failure_code,accepted_at,last_failure_code,terminal_reason,first_failure_at,last_failure_at,retryable,failure_stage,provider_http_status FROM eval_lab_alert_deliveries WHERE user_id=$1::uuid ORDER BY created_at DESC LIMIT $2`, userID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +422,7 @@ func (r *EvalLabAlertDeliveryRepo) ListEvalLabAlertDeliveries(ctx context.Contex
 	out := []EvalLabAlertDelivery{}
 	for rows.Next() {
 		var d EvalLabAlertDelivery
-		if err = rows.Scan(&d.ID, &d.UserID, &d.Scope, &d.AlertID, &d.Channel, &d.ProviderIdempotencyKey, &d.Snapshot, &d.AttemptCount, &d.FirstClaimedAt, &d.Status, &d.FailureCode, &d.AcceptedAt); err != nil {
+		if err = rows.Scan(&d.ID, &d.UserID, &d.Scope, &d.AlertID, &d.Channel, &d.ProviderIdempotencyKey, &d.Snapshot, &d.AttemptCount, &d.FirstClaimedAt, &d.Status, &d.FailureCode, &d.AcceptedAt, &d.LastFailureCode, &d.TerminalReason, &d.FirstFailureAt, &d.LastFailureAt, &d.Retryable, &d.FailureStage, &d.ProviderHTTPStatus); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

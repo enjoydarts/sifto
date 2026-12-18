@@ -161,8 +161,8 @@ func TestEvaluateArticleTaskCostAlertsPersistsAndDeduplicates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO eval_article_task_cost_baselines(id,user_id,purpose,period_start,period_end,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,daily_values,status,created_by,reviewed_by,reviewed_at,review_reason)
-		 VALUES($1,$2,'summary','2026-11-01','2026-11-07',7,.0001,'{"cost_per_article_usd":0.0001}'::jsonb,'{"test/m/default":true}'::jsonb,'[]'::jsonb,'active',$3,$3,now(),'fixture approved')`, baseline, user, actor); err != nil {
+	if _, err = pool.Exec(ctx, `INSERT INTO eval_article_task_cost_baselines(id,user_id,purpose,period_start,period_end,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,daily_values,status,created_by,reviewed_by,created_at,reviewed_at,review_reason)
+		 VALUES($1,$2,'summary','2026-11-01','2026-11-07',7,.0001,'{"cost_per_article_usd":0.0001}'::jsonb,'{"test/m/default":true}'::jsonb,'[]'::jsonb,'active',$3,$3,'2026-11-08T12:00:00+09:00','2026-11-09T12:00:00+09:00','fixture approved')`, baseline, user, actor); err != nil {
 		t.Fatal(err)
 	}
 	repo := NewEvaluationLabProductionRepo(pool)
@@ -346,6 +346,8 @@ func TestArticleTaskDetailedReviewCohortAndCompletionEvidence(t *testing.T) {
 	if err := repo.ApproveArticleTaskCostBaseline(ctx, user, base.ID, user, "fixture approval"); err != nil {
 		t.Fatal(err)
 	}
+	exec(`UPDATE eval_article_task_cost_baselines SET created_at=$2,reviewed_at=$3 WHERE id=$1`,
+		base.ID, start.AddDate(0, 0, 8), start.AddDate(0, 0, 8).Add(time.Hour))
 	rows, err := repo.ListArticleTaskCostsAsOf(ctx, user, start, end, asOf)
 	if err != nil {
 		t.Fatal(err)

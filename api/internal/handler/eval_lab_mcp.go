@@ -45,6 +45,10 @@ type evalLabMCPRunBaselinesReader interface {
 	BaselinesForRuns(context.Context, string, []string, []string) ([]evaluationlab.Document, error)
 }
 
+type evalLabMCPCaseScoreReader interface {
+	CompareCaseScores(context.Context, string, string, string, int, int) (evaluationlab.Document, error)
+}
+
 type EvalLabMCPProductionReader interface {
 	ListSignals(context.Context, string, time.Time, time.Time) ([]repository.ProductionDailySignal, error)
 	ListChangePoints(context.Context, string, time.Time, time.Time) ([]repository.ProductionChangePoint, error)
@@ -149,8 +153,11 @@ type evalLabMCPFilterInput struct {
 }
 
 type evalLabMCPCompareInput struct {
-	OldRunID string `json:"old_run_id" jsonschema:"ID of the older run."`
-	NewRunID string `json:"new_run_id" jsonschema:"ID of the newer run."`
+	OldRunID          string `json:"old_run_id" jsonschema:"ID of the older run."`
+	NewRunID          string `json:"new_run_id" jsonschema:"ID of the newer run."`
+	IncludeCaseScores bool   `json:"include_case_scores,omitempty" jsonschema:"Include saved per-case aggregate and criterion score/confidence for common valid cases. Provider raw responses are not saved or returned."`
+	CaseLimit         int    `json:"case_limit,omitempty" jsonschema:"Maximum cases to return when include_case_scores is true. Defaults to 50 and is capped at 50."`
+	CaseOffset        int    `json:"case_offset,omitempty" jsonschema:"Zero-based case offset for pagination when include_case_scores is true."`
 }
 
 type evalLabMCPListResult struct {
@@ -703,7 +710,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		return nil, evalLabMCPListResult{Items: items}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "compare_eval_runs", Description: "Compare two Evaluation Lab runs by their run IDs, including common-case transitions, quality and cost deltas.", Annotations: readOnly,
+		Name: "compare_eval_runs", Description: "Compare two Evaluation Lab runs by their run IDs, including common-case transitions, quality and cost deltas. Set include_case_scores to read saved per-case scores and confidence; provider raw responses are not saved or returned.", Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPCompareInput) (*mcp.CallToolResult, evalLabMCPCompareResult, error) {
 		userID, err := requireEvalLabMCPAdmin(ctx)
 		if err != nil {
@@ -713,7 +720,38 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			return nil, evalLabMCPCompareResult{}, errors.New("old_run_id and new_run_id must identify different runs")
 		}
 		comparison, err := deps.Store.Compare(ctx, userID, input.OldRunID, input.NewRunID)
-		return nil, evalLabMCPCompareResult{Comparison: sanitizeEvalLabDocument(comparison)}, err
+		if err != nil {
+			return nil, evalLabMCPCompareResult{}, err
+		}
+		reader, supportsCaseScores := deps.Store.(evalLabMCPCaseScoreReader)
+		comparison["case_score_availability"] = evaluationlab.Document{
+			"supported":                    supportsCaseScores,
+			"input_parameter":              "include_case_scores",
+			"included":                     input.IncludeCaseScores,
+			"provider_raw_response_status": "not_saved_not_available",
+		}
+		if input.IncludeCaseScores {
+			if !supportsCaseScores {
+				return nil, evalLabMCPCompareResult{}, errors.New("case score comparison is unavailable")
+			}
+			limit := input.CaseLimit
+			if limit <= 0 {
+				limit = evaluationlab.MaxCaseScoreLimit
+			}
+			if limit > evaluationlab.MaxCaseScoreLimit {
+				limit = evaluationlab.MaxCaseScoreLimit
+			}
+			offset := input.CaseOffset
+			if offset < 0 {
+				offset = 0
+			}
+			caseScores, scoreErr := reader.CompareCaseScores(ctx, userID, input.OldRunID, input.NewRunID, limit, offset)
+			if scoreErr != nil {
+				return nil, evalLabMCPCompareResult{}, scoreErr
+			}
+			comparison["case_scores"] = sanitizeEvalLabDocument(caseScores)
+		}
+		return nil, evalLabMCPCompareResult{Comparison: sanitizeEvalLabDocument(comparison)}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "get_eval_upgrade_reviews", Description: "Read recent model-upgrade review summaries and calibration deltas.", Annotations: readOnly,

@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { PageTransition } from "@/components/page-transition";
 import { useI18n } from "@/components/i18n-provider";
 import { useToast } from "@/components/toast-provider";
-import { api, EvalAlert, EvalDataset, EvalItem, EvalLabAlertChannelSettings, EvalLabAlertDelivery, EvalLeadingSettings, EvalRun, EvalRunResult, EvalSchedule, EvalSignal, EvalTarget, EvalVersion } from "@/lib/api";
+import { api, EvalAlert, EvalDataset, EvalItem, EvalLabAlertChannelSettings, EvalLabAlertDelivery, EvalLeadingSettings, EvalRun, EvalRunComparison, EvalRunResult, EvalSchedule, EvalSignal, EvalTarget, EvalVersion } from "@/lib/api";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { DisplayValue, EvalLabAnalyticsPanels } from "./analytics-panels";
 import { AlertNotifications } from "./alert-notifications";
@@ -54,7 +54,7 @@ export default function EvalLabPage() {
   const [jsonInput, setJsonInput] = useState("");
   const [baselineRun, setBaselineRun] = useState("");
   const [candidateRun, setCandidateRun] = useState("");
-  const [comparison, setComparison] = useState<{ baselineRunId: string; candidateRunId: string; result: Record<string, unknown> } | null>(null);
+  const [comparison, setComparison] = useState<{ baselineRunId: string; candidateRunId: string; result: EvalRunComparison } | null>(null);
   const compareRequestId = useRef(0);
   const [itemEdits, setItemEdits] = useState<Record<string, Partial<EvalItem>>>({});
   const [importPreview, setImportPreview] = useState<number | null>(null);
@@ -536,7 +536,7 @@ function SnapshotField({ label, value, readonly, onChange }: { label: string; va
   if (readonly) return <TextBlock label={label} value={value} />;
   return <label className="block text-xs font-medium text-slate-500">{label}<textarea className="field mt-1 min-h-24" value={value} onChange={(event) => onChange(event.target.value)} /></label>;
 }
-function ComparisonView({ comparison, t }: { comparison: Record<string, unknown>; t: (key: string) => string }) {
+function ComparisonView({ comparison, t }: { comparison: EvalRunComparison; t: (key: string) => string }) {
   const transitions = comparison.transitions && typeof comparison.transitions === "object" ? comparison.transitions as Record<string, number> : {};
   const paired = comparison.paired_summary && typeof comparison.paired_summary === "object" ? comparison.paired_summary as Record<string, unknown> : null;
   const pairedCounts = paired?.counts && typeof paired.counts === "object" ? paired.counts as Record<string, number> : {};
@@ -545,8 +545,20 @@ function ComparisonView({ comparison, t }: { comparison: Record<string, unknown>
   const cases = Array.isArray(comparison.cases) ? comparison.cases as Record<string, unknown>[] : [];
   const flags = Array.isArray(comparison.policy_flags) ? comparison.policy_flags : [];
   const summary = (key: string) => comparison[key] == null ? "—" : String(comparison[key]);
+  const configurationDifferences = comparison.configuration_differences ?? [];
   return <div className="mt-4 space-y-4">
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric icon={Database} label={t("evalLab.matchedCases")} value={summary("matched_count")} note={`${t("evalLab.coverage")}: ${summary("coverage")}`} /><Metric icon={BarChart3} label={t("evalLab.calibrationDelta")} value={comparison.calibration_delta_pp == null ? "—" : `${Number(comparison.calibration_delta_pp).toFixed(1)} pp`} note={evalValue(comparison.comparison_kind, t)} /><Metric icon={ShieldCheck} label={t("evalLab.comparisonStatus")} value={evalValue(comparison.status, t)} note={evalValue(comparison.comparison_kind, t)} /><Metric icon={AlertTriangle} label={t("evalLab.policyFlags")} value={String(flags.length)} note={flags.map((flag) => evalValue(flag, t)).join(", ") || t("evalLab.noPolicyFlags")} /></div>
+    <section className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+      <h3 className="mb-2 font-semibold">{t("evalLab.comparisonConditions")}</h3>
+      <dl className="grid gap-3 sm:grid-cols-2">
+        <div><dt className="text-slate-500">{t("evalLab.effectiveRequestComparison")}</dt><dd>{evalValue(comparison.comparison_kind, t)} · {Array.isArray(comparison.changed_fields) && comparison.changed_fields.length ? (comparison.changed_fields as string[]).map((field) => evalLabFieldLabel(field, t)).join(", ") : t("evalLab.noConditionChanges")}</dd></div>
+        <div><dt className="text-slate-500">{t("evalLab.configuredComparison")}</dt><dd>{evalValue(comparison.configured_comparison_kind, t)} · {Array.isArray(comparison.configured_changed_fields) && comparison.configured_changed_fields.length ? (comparison.configured_changed_fields as string[]).map((field) => evalLabFieldLabel(field, t)).join(", ") : t("evalLab.noConditionChanges")}</dd></div>
+      </dl>
+      {configurationDifferences.length > 0 && <ul className="mt-3 space-y-2">{configurationDifferences.map((difference, index) => <li key={`${String(difference.field)}-${index}`} className="rounded-lg bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+        <strong>{evalLabFieldLabel(String(difference.field ?? ""), t)}: {String(difference.baseline_value ?? "—")} → {String(difference.candidate_value ?? "—")}</strong>
+        <p className="mt-1">{t(difference.status === "unknown" ? "evalLab.outputLimitUnknown" : "evalLab.outputLimitNotSent")}</p>
+      </li>)}</ul>}
+    </section>
     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{[["pass_to_pass", t("evalLab.transition.pass_to_pass")], ["pass_to_review", t("evalLab.transition.pass_to_review")], ["review_to_pass", t("evalLab.transition.review_to_pass")], ["review_to_review", t("evalLab.transition.review_to_review")]].map(([key, label]) => <div key={key} className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700"><span className="text-slate-500">{label}</span><strong className="ml-2">{transitions[key] ?? 0}</strong></div>)}</div>
     {paired && <section className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
       <h3 className="mb-2 font-semibold">{t("evalLab.pairedDecisions")}</h3>

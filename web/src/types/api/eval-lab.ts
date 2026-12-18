@@ -21,6 +21,16 @@ export type EvalDataset = { id: string; name: string; description?: string; eval
 export type EvalVersion = { id: string; dataset_id: string; version: number; status: string; content_hash?: string; item_count: number };
 export type EvalTarget = { id: string; name: string; provider: string; model_id: string; evaluation_type: string; config?: Record<string, unknown>; current_model_id?: string; current_config_changed?: boolean; enabled: boolean; approved_at?: string | null; can_delete?: boolean };
 export type EvalRun = { id: string; status: string; run_mode: string; experiment_group_id?: string; dataset_version_id: string; rolling_version_id?: string; started_at?: string; finished_at?: string; planned_count: number; valid_count: number; pass_count: number; review_count: number; error_count: number; skipped_count: number; cost_usd?: number; scheduled_for?: string; requested_model?: string; aggregate_metrics?: {pass_rate?: number}; target_snapshot?: Record<string, unknown>; comparison_fingerprint?: string; dataset_hash?: string; case_set_hash?: string; prompt_hash?: string; rubric_hash?: string; format_hash?: string; decision_rules_hash?: string; execution_config_hash?: string; request_hash?: string };
+export type EvalRunConfigurationDifference = { field: string; baseline_value: unknown; candidate_value: unknown; status: "different" | "unknown"; request_applied: false; purpose: "cost_estimate_only" };
+export type EvalRunComparison = Record<string, unknown> & {
+  comparison_kind?: string;
+  changed_fields?: string[];
+  comparison_kind_basis?: "effective_request_conditions";
+  configured_comparison_kind?: string;
+  configured_changed_fields?: string[];
+  configuration_differences?: EvalRunConfigurationDifference[];
+  status?: string;
+};
 export type EvalJevShadowCriterion = { kind: string; name: string; count: number; reference_score_mean: number; candidate_score_mean: number; reference_confidence_mean: number; candidate_confidence_mean: number; reference_score_p10: number; candidate_score_p10: number; reference_confidence_p10: number; candidate_confidence_p10: number };
 export type EvalJevShadowReport = { status: "idle" | "scheduled" | "running" | "completed" | "stopped"; campaign?: { id?: string; reference_run_id?: string; candidate_run_id?: string; start_at?: string; end_at?: string; stopped_at?: string } | null; reference_model?: string; candidate_model?: string; days?: { date: string; facts?: number; faithfulness?: number; reserved?: number; valid_pairs?: number; missing?: number; errors?: number }[]; totals?: { pairs?: number; missing?: number; errors?: number }; reversals?: Record<string, number>; criteria?: EvalJevShadowCriterion[] };
 export type EvalRunResult = { id: string; case_key: string; status: string; expected_truth?: string; expected_action?: string; severity?: string; raw_score?: number; confidence?: number; criteria_scores?: Record<string, unknown>; evaluation_decision?: string; decision_reasons?: string[]; latency_ms?: number; cost_usd?: number; returned_model_id?: string; provider_request_id?: string; error_code?: string };

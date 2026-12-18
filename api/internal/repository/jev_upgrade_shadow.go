@@ -239,8 +239,13 @@ func (r *JevShadowRepo) Complete(ctx context.Context, user, id string, outcome J
 
 func (r *JevShadowRepo) Report(ctx context.Context, user string, now time.Time) (*JevShadowReport, error) {
 	out := &JevShadowReport{Status: "idle", ReferenceModel: jevShadowReferenceModel, CandidateModel: jevShadowCandidateModel, Days: []JevShadowDay{}, Criteria: []JevShadowCriterion{}, Reversals: map[string]int{"both_pass": 0, "reference_only": 0, "candidate_only": 0, "both_review": 0}}
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
 	var campaign JevShadowCampaign
-	err := r.db.QueryRow(ctx, `SELECT id::text,reference_run_id::text,candidate_run_id::text,start_at,end_at,stopped_at FROM eval_jev_shadow_campaigns WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1`, user).Scan(&campaign.ID, &campaign.ReferenceRunID, &campaign.CandidateRunID, &campaign.StartAt, &campaign.EndAt, &campaign.StoppedAt)
+	err = tx.QueryRow(ctx, `SELECT id::text,reference_run_id::text,candidate_run_id::text,start_at,end_at,stopped_at FROM eval_jev_shadow_campaigns WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1`, user).Scan(&campaign.ID, &campaign.ReferenceRunID, &campaign.CandidateRunID, &campaign.StartAt, &campaign.EndAt, &campaign.StoppedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}
@@ -258,7 +263,7 @@ func (r *JevShadowRepo) Report(ctx context.Context, user string, now time.Time) 
 	default:
 		out.Status = "running"
 	}
-	rows, err := r.db.Query(ctx, `WITH days AS (SELECT ($2::timestamptz AT TIME ZONE 'Asia/Tokyo')::date+i AS dt FROM generate_series(0,6) i),
+	rows, err := tx.Query(ctx, `WITH days AS (SELECT ($2::timestamptz AT TIME ZONE 'Asia/Tokyo')::date+i AS dt FROM generate_series(0,6) i),
 		ss AS (SELECT (reserved_at AT TIME ZONE 'Asia/Tokyo')::date dt,kind,status,count(*) n FROM eval_jev_shadow_samples WHERE campaign_id=$1 GROUP BY 1,2,3)
 		SELECT d.dt::text,coalesce(sum(n) FILTER(WHERE kind='facts'),0),coalesce(sum(n) FILTER(WHERE kind='faithfulness'),0),coalesce(sum(n),0),
 		coalesce(sum(n) FILTER(WHERE status='success'),0),coalesce(sum(n) FILTER(WHERE status IN ('pending','running','canceled')),0),coalesce(sum(n) FILTER(WHERE status='error'),0)
@@ -280,7 +285,7 @@ func (r *JevShadowRepo) Report(ctx context.Context, user string, now time.Time) 
 		out.Totals.Errors += day.Errors
 	}
 	var outBothPass, outReferenceOnly, outCandidateOnly, outBothReview int
-	err = r.db.QueryRow(ctx, `SELECT count(*) FILTER(WHERE reference->>'decision'='accepted' AND candidate->>'decision'='accepted'),
+	err = tx.QueryRow(ctx, `SELECT count(*) FILTER(WHERE reference->>'decision'='accepted' AND candidate->>'decision'='accepted'),
 		count(*) FILTER(WHERE reference->>'decision'='accepted' AND candidate->>'decision'='escalated'),
 		count(*) FILTER(WHERE reference->>'decision'='escalated' AND candidate->>'decision'='accepted'),
 		count(*) FILTER(WHERE reference->>'decision'='escalated' AND candidate->>'decision'='escalated')
@@ -289,7 +294,7 @@ func (r *JevShadowRepo) Report(ctx context.Context, user string, now time.Time) 
 		return nil, err
 	}
 	out.Reversals = map[string]int{"both_pass": outBothPass, "reference_only": outReferenceOnly, "candidate_only": outCandidateOnly, "both_review": outBothReview}
-	rows, err = r.db.Query(ctx, `WITH paired AS (
+	rows, err = tx.Query(ctx, `WITH paired AS (
 		SELECT x.kind, a.key name, (a.value->>'score')::double precision rs, (b.value->>'score')::double precision cs,
 		(a.value->>'confidence')::double precision rc, (b.value->>'confidence')::double precision cc
 		FROM eval_jev_shadow_samples x CROSS JOIN LATERAL jsonb_each(x.reference->'dimensions') a
@@ -306,5 +311,11 @@ func (r *JevShadowRepo) Report(ctx context.Context, user string, now time.Time) 
 		err := row.Scan(&c.Kind, &c.Name, &c.Count, &c.ReferenceScoreMean, &c.CandidateScoreMean, &c.ReferenceScoreP10, &c.CandidateScoreP10, &c.ReferenceConfidenceMean, &c.CandidateConfidenceMean, &c.ReferenceConfidenceP10, &c.CandidateConfidenceP10)
 		return c, err
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

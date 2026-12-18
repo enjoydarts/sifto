@@ -3,8 +3,10 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,6 +106,18 @@ type evalLabMCPTestUsers struct{ email string }
 
 func (u evalLabMCPTestUsers) GetByID(context.Context, string) (*model.User, error) {
 	return &model.User{Email: u.email}, nil
+}
+
+type evalLabMCPJevShadowTestReader struct {
+	userID string
+	now    time.Time
+	report *repository.JevShadowReport
+	err    error
+}
+
+func (r *evalLabMCPJevShadowTestReader) Report(_ context.Context, userID string, now time.Time) (*repository.JevShadowReport, error) {
+	r.userID, r.now = userID, now
+	return r.report, r.err
 }
 
 func TestRequireEvalLabMCPAdminNeedsAdminAndUser(t *testing.T) {
@@ -210,7 +224,8 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 	userID := "00000000-0000-4000-8000-000000000001"
 	handler := NewLLMSpendMCPHandler(nil, EvalLabMCPDependencies{
 		Store: store, Production: evalLabMCPAnalyticsTestProduction{}, Users: evalLabMCPTestUsers{email: "admin@example.com"},
-		Auth: service.NewPromptAdminAuthService([]string{"admin@example.com"}),
+		Auth:      service.NewPromptAdminAuthService([]string{"admin@example.com"}),
+		JevShadow: &evalLabMCPJevShadowTestReader{report: &repository.JevShadowReport{Status: "idle"}},
 	})
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), middleware.UserIDKey, userID)
@@ -237,6 +252,7 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 		"get_eval_article_task_cost_alerts":    true,
 		"get_eval_backtests":                   true,
 		"get_eval_baseline_transitions":        true,
+		"get_eval_jev_upgrade_shadow":          true,
 		"get_eval_golden_series":               true, "get_eval_rolling_versions": true,
 	}
 	for _, tool := range tools.Tools {
@@ -322,6 +338,166 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 		t.Fatalf("case audit invalid: %v", evidence)
 	}
 
+}
+
+func TestEvaluationLabMCPJevUpgradeShadowIsReadOnlyScopedAndAggregateOnly(t *testing.T) {
+	userID := "00000000-0000-4000-8000-000000000001"
+	reader := &evalLabMCPJevShadowTestReader{report: &repository.JevShadowReport{
+		Status: "running", ReferenceModel: "jev-1.14.0", CandidateModel: "jev-1.16.0",
+		Totals:    repository.JevShadowTotals{Pairs: 10, Missing: 1, Errors: 2},
+		Reversals: map[string]int{"both_pass": 5, "reference_only": 2, "candidate_only": 1, "both_review": 2, "private_recipient": 99},
+		Days:      []repository.JevShadowDay{{Date: "2026-12-18", Facts: 6, Faithfulness: 7, Reserved: 13, ValidPairs: 10, Missing: 1, Errors: 2}},
+		Criteria: []repository.JevShadowCriterion{
+			{Kind: "facts", Name: "source_support", Count: 4, ReferenceScoreMean: .81, CandidateScoreMean: .86, ReferenceConfidenceMean: .72, CandidateConfidenceMean: .77},
+			{Kind: "facts", Name: "specificity", Count: 4, ReferenceScoreMean: .7, CandidateScoreMean: .8},
+			{Kind: "facts", Name: "api_key", Count: 1},
+		},
+	}}
+	handler := NewLLMSpendMCPHandler(nil, EvalLabMCPDependencies{
+		Store: &evalLabMCPTestStore{}, JevShadow: reader, Users: evalLabMCPTestUsers{email: "admin@example.com"},
+		Auth: service.NewPromptAdminAuthService([]string{"admin@example.com"}),
+	})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), middleware.UserIDKey, userID)
+		handler.ServeHTTP(w, r.WithContext(ctx))
+	}))
+	defer endpoint.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "jev-shadow-test-client", Version: "1.0.0"}, nil)
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: endpoint.URL}, nil)
+	if err != nil {
+		t.Fatalf("connect MCP client: %v", err)
+	}
+	defer session.Close()
+	tools, err := session.ListTools(context.Background(), &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	found := false
+	for _, tool := range tools.Tools {
+		if tool.Name == "get_eval_jev_upgrade_shadow" {
+			found = true
+			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+				t.Fatal("Jev Shadow MCP tool must be marked read-only")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Jev Shadow MCP tool is not registered")
+	}
+
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_jev_upgrade_shadow"})
+	if err != nil || result.IsError {
+		t.Fatalf("Jev Shadow read failed: result=%#v err=%v", result, err)
+	}
+	if reader.userID != userID {
+		t.Fatalf("reader was scoped to user %q; want authenticated tenant %q", reader.userID, userID)
+	}
+	if reader.now.IsZero() {
+		t.Fatal("reader did not receive an as-of time")
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["timezone"] != "Asia/Tokyo" || got["status"] != "running" || got["as_of"] == nil {
+		t.Fatalf("missing report time/status metadata: %s", encoded)
+	}
+	if got["reversal_rate"] != float64(0.3) {
+		t.Fatalf("reversal_rate = %v, want 0.3", got["reversal_rate"])
+	}
+	if _, exists := got["private_recipient"]; exists {
+		t.Fatalf("unexpected private field in result: %s", encoded)
+	}
+	if strings.Contains(string(encoded), "private_recipient") || strings.Contains(string(encoded), "api_key") || strings.Contains(string(encoded), "raw_response") {
+		t.Fatalf("sensitive data exposed through Jev Shadow MCP: %s", encoded)
+	}
+	if len(got["days"].([]any)) != 1 || len(got["criteria"].([]any)) != 2 {
+		t.Fatalf("daily/criterion aggregates missing: %s", encoded)
+	}
+}
+
+func TestEvaluationLabMCPJevUpgradeShadowZeroDenominatorIsNull(t *testing.T) {
+	userID := "00000000-0000-4000-8000-000000000001"
+	reader := &evalLabMCPJevShadowTestReader{report: &repository.JevShadowReport{Status: "idle", Totals: repository.JevShadowTotals{}, Reversals: map[string]int{}}}
+	handler := NewLLMSpendMCPHandler(nil, EvalLabMCPDependencies{Store: &evalLabMCPTestStore{}, JevShadow: reader, Users: evalLabMCPTestUsers{email: "admin@example.com"}, Auth: service.NewPromptAdminAuthService([]string{"admin@example.com"})})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, userID)))
+	}))
+	defer endpoint.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "jev-shadow-zero-test", Version: "1.0.0"}, nil)
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: endpoint.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_jev_upgrade_shadow"})
+	if err != nil || result.IsError {
+		t.Fatalf("Jev Shadow read failed: %v %v", result, err)
+	}
+	got := result.StructuredContent.(map[string]any)
+	if value, exists := got["reversal_rate"]; !exists || value != nil {
+		t.Fatalf("zero-denominator reversal_rate = %#v, want explicit null", value)
+	}
+}
+
+func TestEvaluationLabMCPJevUpgradeShadowRejectsNonAdmin(t *testing.T) {
+	userID := "00000000-0000-4000-8000-000000000001"
+	reader := &evalLabMCPJevShadowTestReader{report: &repository.JevShadowReport{Status: "idle"}}
+	handler := NewLLMSpendMCPHandler(nil, EvalLabMCPDependencies{Store: &evalLabMCPTestStore{}, JevShadow: reader, Users: evalLabMCPTestUsers{email: "reader@example.com"}, Auth: service.NewPromptAdminAuthService([]string{"admin@example.com"})})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, userID)))
+	}))
+	defer endpoint.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "jev-shadow-denied-test", Version: "1.0.0"}, nil)
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: endpoint.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_jev_upgrade_shadow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Fatal("non-admin Jev Shadow request was not rejected")
+	}
+	if reader.userID != "" {
+		t.Fatalf("reader was called for non-admin user %q", reader.userID)
+	}
+}
+
+func TestEvaluationLabMCPJevUpgradeShadowHidesReaderError(t *testing.T) {
+	userID := "00000000-0000-4000-8000-000000000001"
+	reader := &evalLabMCPJevShadowTestReader{err: errors.New("provider payload includes api_key=secret-token")}
+	handler := NewLLMSpendMCPHandler(nil, EvalLabMCPDependencies{Store: &evalLabMCPTestStore{}, JevShadow: reader, Users: evalLabMCPTestUsers{email: "admin@example.com"}, Auth: service.NewPromptAdminAuthService([]string{"admin@example.com"})})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, userID)))
+	}))
+	defer endpoint.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "jev-shadow-error-test", Version: "1.0.0"}, nil)
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: endpoint.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_jev_upgrade_shadow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Fatal("reader error was not surfaced as a tool error")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "secret-token") || strings.Contains(string(encoded), "provider payload") {
+		t.Fatalf("internal reader error leaked to MCP: %s", encoded)
+	}
 }
 
 func TestEvaluationLabMCPToolsRejectNonAdmin(t *testing.T) {

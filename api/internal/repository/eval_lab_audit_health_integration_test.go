@@ -100,6 +100,10 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 	if c := find(first, "golden_execution"); c.Status != "unknown" {
 		t.Fatalf("historical schedule gap was treated as verified: %+v", c)
 	}
+	initialBudget := find(first, "queue_and_budget").Evidence.(evalLabAuditBudgetEvidence)
+	if initialBudget.DailyCallLimitReached != nil || initialBudget.DailyCallsRemaining != nil || initialBudget.DailyCostRemaining != nil {
+		t.Fatalf("missing schedule limits must remain unknown: %+v", initialBudget)
+	}
 	raw, err := json.Marshal(first)
 	if err != nil || strings.Contains(string(raw), "other-tenant-private-model") {
 		t.Fatalf("tenant isolation or marshaling failed: %v", err)
@@ -163,6 +167,17 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 	exec(`INSERT INTO eval_attempts(run_id,dataset_item_id,attempt,user_id,reserved_day,reserved_usd,cost_usd,started_at,finished_at)
 		SELECT $1,id,1,$2,$3,CASE WHEN case_key='1' THEN .02 ELSE .01 END,CASE WHEN case_key='1' THEN .03 END,$5,$5
 		FROM eval_dataset_items WHERE dataset_version_id=$4 AND case_key IN ('1','2')`, pinned, user, today.Format(time.DateOnly), version, today.Add(3*time.Hour))
+	exec(`INSERT INTO eval_schedules(user_id,dataset_version_id,target_version_ids,enabled,case_limit,call_limit,group_cost_limit,daily_cost_limit)
+		VALUES($1,$2,ARRAY[$3::uuid],true,50,3,1,2)`, user, version, target)
+	// A pending provider reservation consumes one daily call slot as soon as it
+	// is created (provider_attempted defaults to true); it is still in flight.
+	exec(`INSERT INTO eval_attempts(run_id,dataset_item_id,attempt,user_id,reserved_day,reserved_usd,started_at)
+		SELECT $1,id,2,$2,$3,.01,$4 FROM eval_dataset_items WHERE dataset_version_id=$5 AND case_key='1'`, pinned, user, today.Format(time.DateOnly), today.Add(3*time.Hour+59*time.Minute), version)
+	// Neither another tenant's row nor a different JST day counts toward today's budget.
+	exec(`INSERT INTO eval_attempts(run_id,dataset_item_id,attempt,user_id,reserved_day,reserved_usd,started_at,finished_at)
+		SELECT $1,id,2,$2,$3,.10,$4,$4 FROM eval_dataset_items WHERE dataset_version_id=$5 AND case_key='2'`, pinned, other, today.Format(time.DateOnly), today.Add(3*time.Hour), version)
+	exec(`INSERT INTO eval_attempts(run_id,dataset_item_id,attempt,user_id,reserved_day,reserved_usd,started_at,finished_at)
+		SELECT $1,id,3,$2,$3,.20,$4,$4 FROM eval_dataset_items WHERE dataset_version_id=$5 AND case_key='2'`, pinned, user, today.AddDate(0, 0, -5).Format(time.DateOnly), today.Add(3*time.Hour), version)
 	report := audit()
 	if got := find(report, "golden_execution").Evidence.(evalLabAuditExecutionEvidence).MissingRuns; got != 0 {
 		t.Fatalf("pinned run did not satisfy slot: %d", got)
@@ -172,16 +187,31 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 	if golden.Status != "collecting" || counts.EligibleFrozenRuns != 1 || counts.ComparableFrozenRuns != 0 {
 		t.Fatalf("45/50 completed cases should qualify for review without an approved baseline: %+v", golden)
 	}
-	budget := find(report, "queue_and_budget").Evidence.(evalLabAuditBudgetEvidence)
-	if budget.BudgetAccountedUSD != .04 || budget.KnownCostUSD == nil || *budget.KnownCostUSD != .03 || budget.UnknownPriceAttempts != 1 {
+	// Keep the original completed-run fixture for Golden assertions; make the
+	// run active only while checking that an unfinished reservation is in flight.
+	exec(`UPDATE eval_runs SET status='running' WHERE id=$1`, pinned)
+	budget := find(audit(), "queue_and_budget").Evidence.(evalLabAuditBudgetEvidence)
+	if budget.BudgetAccountedUSD != .05 || budget.KnownCostUSD == nil || *budget.KnownCostUSD != .03 || budget.UnknownPriceAttempts != 1 {
 		t.Fatalf("budget accounting double-counted a reservation or concealed an unknown price: %+v", budget)
 	}
+	if budget.BudgetDay != "2026-12-17" || budget.DailyProviderAttempts != 3 || budget.DailyInFlightCalls != 1 ||
+		budget.DailyCallsRemaining == nil || *budget.DailyCallsRemaining != 0 || budget.DailyCallLimitReached == nil || !*budget.DailyCallLimitReached ||
+		budget.DailyBudgetAccounted != .05 || budget.DailyCostRemaining == nil || *budget.DailyCostRemaining != 1.95 {
+		t.Fatalf("current JST-day budget should include in-flight reservation and exclude other tenant/day: %+v", budget)
+	}
+	// The current JST day remains available even when it is outside the requested history window.
+	window = EvalLabAuditWindow{From: today.AddDate(0, 0, -1), Until: today, AsOf: today.Add(4 * time.Hour)}
+	windowOnlyPriorDay := find(audit(), "queue_and_budget").Evidence.(evalLabAuditBudgetEvidence)
+	if windowOnlyPriorDay.DailyProviderAttempts != 3 || windowOnlyPriorDay.DailyCallLimitReached == nil || !*windowOnlyPriorDay.DailyCallLimitReached {
+		t.Fatalf("current-day budget should not depend on requested range: %+v", windowOnlyPriorDay)
+	}
+	window = originalWindow
+	exec(`UPDATE eval_runs SET status='completed' WHERE id=$1`, pinned)
 
 	secondTarget := uuid.NewString()
 	exec(`INSERT INTO eval_targets(id,user_id,name,provider,model_id,config,enabled,approved_at)
 		VALUES($1,$2,'second approved','d1','second-golden-model','{}',true,$3)`, secondTarget, user, today.Add(time.Hour))
-	exec(`INSERT INTO eval_schedules(user_id,dataset_version_id,target_version_ids,enabled,case_limit)
-		VALUES($1,$2,ARRAY[$3::uuid,$4::uuid],true,50)`, user, version, target, secondTarget)
+	exec(`UPDATE eval_schedules SET target_version_ids=ARRAY[$2::uuid,$3::uuid],case_limit=50 WHERE user_id=$1`, user, target, secondTarget)
 	config := find(audit(), "production_config")
 	if config.Status != "degraded" || !slices.Contains(config.ReasonCodes, "golden_schedule_case_limit_below_planned_cases") {
 		t.Fatalf("50 cases across two approved targets exceeded a 50-case schedule limit: %+v", config)

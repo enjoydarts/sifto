@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -829,6 +830,10 @@ func comparisonKind(old, new Document) (string, []string) {
 			changed = append(changed, key)
 		}
 	}
+	return comparisonKindForFields(old, new, changed)
+}
+
+func comparisonKindForFields(old, new Document, changed []string) (string, []string) {
 	if slices.Contains(changed, "dataset_hash") || old["dataset_version_id"] != new["dataset_version_id"] {
 		return "incompatible", changed
 	}
@@ -852,6 +857,63 @@ func comparisonKind(old, new Document) (string, []string) {
 		}
 	}
 	return "combined_change", changed
+}
+
+func configuredComparison(old, new Document) (string, []string, []Document) {
+	effectiveKind, effectiveChanged := comparisonKind(old, new)
+	changed := append([]string(nil), effectiveChanged...)
+	differences := make([]Document, 0, 1)
+	oldLimit, oldOK := comparisonNumber(old["max_output_tokens"])
+	newLimit, newOK := comparisonNumber(new["max_output_tokens"])
+	if !oldOK || !newOK {
+		differences = append(differences, Document{
+			"field": "max_output_tokens", "baseline_value": optionalConfiguredValue(old, oldOK), "candidate_value": optionalConfiguredValue(new, newOK),
+			"status": "unknown", "request_applied": false, "purpose": "cost_estimate_only",
+		})
+		if effectiveKind == "incompatible" {
+			return effectiveKind, changed, differences
+		}
+		return "configuration_unknown", changed, differences
+	}
+	if oldLimit != newLimit {
+		changed = append(changed, "max_output_tokens")
+		differences = append(differences, Document{
+			"field": "max_output_tokens", "baseline_value": old["max_output_tokens"], "candidate_value": new["max_output_tokens"],
+			"status": "different", "request_applied": false, "purpose": "cost_estimate_only",
+		})
+	}
+	kind, changed := comparisonKindForFields(old, new, changed)
+	if effectiveKind == "same_configuration" && oldLimit != newLimit {
+		kind = "cost_estimate_only"
+	}
+	return kind, changed, differences
+}
+
+func optionalConfiguredValue(doc Document, known bool) any {
+	if !known {
+		return nil
+	}
+	return doc["max_output_tokens"]
+}
+
+func comparisonNumber(value any) (float64, bool) {
+	switch n := value.(type) {
+	case int:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case float32:
+		return float64(n), true
+	case float64:
+		return n, true
+	case json.Number:
+		parsed, err := strconv.ParseFloat(string(n), 64)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
 }
 
 func pairResults(old, new []caseResult) ([]caseResult, []caseResult, map[string]int, []Document, int) {
@@ -1024,6 +1086,7 @@ func (s Store) Compare(ctx context.Context, user, oldID, newID string) (Document
 		return nil, err
 	}
 	kind, changed := comparisonKind(old, newRun)
+	configuredKind, configuredChanged, configurationDifferences := configuredComparison(old, newRun)
 	oldRows, err := resultRows(ctx, s.DB, oldID)
 	if err != nil {
 		return nil, err
@@ -1075,7 +1138,10 @@ func (s Store) Compare(ctx context.Context, user, oldID, newID string) (Document
 	}
 	oldThreshold, _ := old["criterion_threshold"].(float64)
 	newThreshold, _ := newRun["criterion_threshold"].(float64)
-	return Document{"comparison_kind": kind, "changed_fields": changed, "matched_count": n, "coverage": coverage, "paired_summary": paired,
+	return Document{"comparison_kind": kind, "changed_fields": changed,
+		"comparison_kind_basis": "effective_request_conditions", "configured_comparison_kind": configuredKind,
+		"configured_changed_fields": configuredChanged, "configuration_differences": configurationDifferences,
+		"matched_count": n, "coverage": coverage, "paired_summary": paired,
 		"calibration_delta_pp": delta, "case_audit": caseAudit(oldRows, newRows), "transitions": transitions, "transition_breakdown": transitionBreakdown(left, right), "cases": pairs, "status": status, "policy_flags": flags,
 		"baseline": old, "candidate": newRun, "baseline_paired_metrics": aggregate(left, oldThreshold), "candidate_paired_metrics": aggregate(right, newThreshold)}, nil
 }

@@ -45,6 +45,10 @@ type evalLabMCPRunBaselinesReader interface {
 	BaselinesForRuns(context.Context, string, []string, []string) ([]evaluationlab.Document, error)
 }
 
+type evalLabMCPCaseScoreReader interface {
+	CompareCaseScores(context.Context, string, string, string, int, int) (evaluationlab.Document, error)
+}
+
 type EvalLabMCPProductionReader interface {
 	ListSignals(context.Context, string, time.Time, time.Time) ([]repository.ProductionDailySignal, error)
 	ListChangePoints(context.Context, string, time.Time, time.Time) ([]repository.ProductionChangePoint, error)
@@ -68,6 +72,10 @@ type EvalLabMCPTransitionReader interface {
 	ListProductionTransitions(context.Context, string, time.Time, time.Time) ([]repository.EvaluationBaselineTransition, error)
 }
 
+type EvalLabMCPJevShadowReader interface {
+	Report(context.Context, string, time.Time) (*repository.JevShadowReport, error)
+}
+
 type EvalLabMCPUserLookup interface {
 	GetByID(context.Context, string) (*model.User, error)
 }
@@ -80,6 +88,7 @@ type EvalLabMCPDependencies struct {
 	Health     EvalLabMCPHealthReader
 	Delivery   EvalLabMCPDeliveryReader
 	Jobs       EvalLabMCPJobHistoryReader
+	JevShadow  EvalLabMCPJevShadowReader
 }
 
 type evalLabAdminContextKey struct{}
@@ -144,8 +153,11 @@ type evalLabMCPFilterInput struct {
 }
 
 type evalLabMCPCompareInput struct {
-	OldRunID string `json:"old_run_id" jsonschema:"ID of the older run."`
-	NewRunID string `json:"new_run_id" jsonschema:"ID of the newer run."`
+	OldRunID          string `json:"old_run_id" jsonschema:"ID of the older run."`
+	NewRunID          string `json:"new_run_id" jsonschema:"ID of the newer run."`
+	IncludeCaseScores *bool  `json:"include_case_scores,omitempty" jsonschema:"Include saved per-case aggregate and criterion score/confidence for common valid cases (default true). Set false to omit details. Provider raw responses are not saved or returned."`
+	CaseLimit         int    `json:"case_limit,omitempty" jsonschema:"Maximum case score details to return. Defaults to 50 and is capped at 50."`
+	CaseOffset        int    `json:"case_offset,omitempty" jsonschema:"Zero-based case score offset for pagination."`
 }
 
 type evalLabMCPListResult struct {
@@ -155,6 +167,68 @@ type evalLabMCPListResult struct {
 
 type evalLabMCPCompareResult struct {
 	Comparison evaluationlab.Document `json:"comparison"`
+}
+
+type evalLabMCPJevShadowResult struct {
+	AsOf           time.Time                       `json:"as_of"`
+	Timezone       string                          `json:"timezone"`
+	Status         string                          `json:"status"`
+	Campaign       *evalLabMCPJevShadowCampaign    `json:"campaign"`
+	ReferenceModel string                          `json:"reference_model"`
+	CandidateModel string                          `json:"candidate_model"`
+	Days           []repository.JevShadowDay       `json:"days"`
+	Totals         repository.JevShadowTotals      `json:"totals"`
+	Reversals      map[string]int                  `json:"reversals"`
+	ReversalRate   *float64                        `json:"reversal_rate"`
+	Criteria       []repository.JevShadowCriterion `json:"criteria"`
+}
+
+type evalLabMCPJevShadowCampaign struct {
+	ID             string     `json:"id"`
+	ReferenceRunID string     `json:"reference_run_id"`
+	CandidateRunID string     `json:"candidate_run_id"`
+	StartAt        time.Time  `json:"start_at"`
+	EndAt          time.Time  `json:"end_at"`
+	StoppedAt      *time.Time `json:"stopped_at"`
+}
+
+func safeJevShadowReport(report *repository.JevShadowReport, asOf time.Time) evalLabMCPJevShadowResult {
+	reversals := map[string]int{
+		"both_pass":      report.Reversals["both_pass"],
+		"reference_only": report.Reversals["reference_only"],
+		"candidate_only": report.Reversals["candidate_only"],
+		"both_review":    report.Reversals["both_review"],
+	}
+	var rate *float64
+	if report.Totals.Pairs > 0 {
+		value := float64(reversals["reference_only"]+reversals["candidate_only"]) / float64(report.Totals.Pairs)
+		rate = &value
+	}
+	criteria := make([]repository.JevShadowCriterion, 0, len(report.Criteria))
+	allowed := map[string]map[string]struct{}{
+		"facts": {
+			"source_support": {}, "contradiction_free": {}, "coverage": {}, "inference_control": {}, "specificity": {},
+		},
+		"faithfulness": {
+			"facts_support": {}, "contradiction_free": {}, "coverage": {}, "inference_control": {}, "entity_numeric_accuracy": {},
+		},
+	}
+	for _, criterion := range report.Criteria {
+		if names, ok := allowed[criterion.Kind]; ok {
+			if _, ok := names[criterion.Name]; ok {
+				criteria = append(criteria, criterion)
+			}
+		}
+	}
+	var campaign *evalLabMCPJevShadowCampaign
+	if report.Campaign != nil {
+		campaign = &evalLabMCPJevShadowCampaign{ID: report.Campaign.ID, ReferenceRunID: report.Campaign.ReferenceRunID, CandidateRunID: report.Campaign.CandidateRunID, StartAt: report.Campaign.StartAt, EndAt: report.Campaign.EndAt, StoppedAt: report.Campaign.StoppedAt}
+	}
+	return evalLabMCPJevShadowResult{
+		AsOf: asOf.UTC(), Timezone: "Asia/Tokyo", Status: report.Status,
+		Campaign: campaign, ReferenceModel: report.ReferenceModel, CandidateModel: report.CandidateModel,
+		Days: report.Days, Totals: report.Totals, Reversals: reversals, ReversalRate: rate, Criteria: criteria,
+	}
 }
 
 type evalLabMCPDatasetResult struct {
@@ -183,6 +257,23 @@ type evalLabMCPChangePointResult struct {
 
 func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependencies) {
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+	if deps.JevShadow != nil {
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_jev_upgrade_shadow", Description: "Read the latest Jev 1.14/1.16 production shadow campaign status, seven-day daily counts, verdict reversals, and aggregate criterion score/confidence distributions. Daily missing counts refer to reserved samples still pending, running, or canceled; they do not indicate unreserved hourly slots. A day with no reservations is not evidence of successful execution. The scheduler caps reservations at 48 per day. No human truth labels are available, so agreement/reversal is not accuracy. This tool does not start or stop a campaign.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, evalLabMCPJevShadowResult, error) {
+			userID, err := requireEvalLabMCPAdmin(ctx)
+			if err != nil {
+				return nil, evalLabMCPJevShadowResult{}, err
+			}
+			asOf := time.Now().UTC()
+			report, err := deps.JevShadow.Report(ctx, userID, asOf)
+			if err != nil {
+				return nil, evalLabMCPJevShadowResult{}, errors.New("Jev shadow report unavailable")
+			}
+			if report == nil {
+				return nil, evalLabMCPJevShadowResult{}, errors.New("Jev shadow report unavailable")
+			}
+			return nil, safeJevShadowReport(report, asOf), nil
+		})
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "get_eval_golden_series", Description: "Read Golden baseline series status and approval state. This tool cannot approve or restore a series.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPListInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 		userID, err := requireEvalLabMCPAdmin(ctx)
 		if err != nil {
@@ -619,7 +710,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		return nil, evalLabMCPListResult{Items: items}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "compare_eval_runs", Description: "Compare two Evaluation Lab runs by their run IDs, including common-case transitions, quality and cost deltas.", Annotations: readOnly,
+		Name: "compare_eval_runs", Description: "Compare two Evaluation Lab runs by their run IDs, including common-case transitions, quality and cost deltas, and up to 50 saved per-case scores and confidence. Set include_case_scores=false for aggregate comparison only. Provider raw responses are not saved or returned.", Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPCompareInput) (*mcp.CallToolResult, evalLabMCPCompareResult, error) {
 		userID, err := requireEvalLabMCPAdmin(ctx)
 		if err != nil {
@@ -629,7 +720,48 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			return nil, evalLabMCPCompareResult{}, errors.New("old_run_id and new_run_id must identify different runs")
 		}
 		comparison, err := deps.Store.Compare(ctx, userID, input.OldRunID, input.NewRunID)
-		return nil, evalLabMCPCompareResult{Comparison: sanitizeEvalLabDocument(comparison)}, err
+		if err != nil {
+			return nil, evalLabMCPCompareResult{}, err
+		}
+		reader, supportsCaseScores := deps.Store.(evalLabMCPCaseScoreReader)
+		includeCaseScores := supportsCaseScores
+		if input.IncludeCaseScores != nil {
+			includeCaseScores = *input.IncludeCaseScores
+		}
+		availability := evaluationlab.Document{
+			"supported":                    supportsCaseScores,
+			"input_parameter":              "include_case_scores",
+			"included":                     includeCaseScores,
+			"provider_raw_response_status": "not_saved_not_available",
+		}
+		comparison["case_score_availability"] = availability
+		if includeCaseScores {
+			if !supportsCaseScores {
+				return nil, evalLabMCPCompareResult{}, errors.New("case score comparison is unavailable")
+			}
+			limit := input.CaseLimit
+			if limit <= 0 {
+				limit = evaluationlab.MaxCaseScoreLimit
+			}
+			if limit > evaluationlab.MaxCaseScoreLimit {
+				limit = evaluationlab.MaxCaseScoreLimit
+			}
+			offset := input.CaseOffset
+			if offset < 0 {
+				offset = 0
+			}
+			caseScores, scoreErr := reader.CompareCaseScores(ctx, userID, input.OldRunID, input.NewRunID, limit, offset)
+			if scoreErr != nil {
+				if input.IncludeCaseScores != nil {
+					return nil, evalLabMCPCompareResult{}, scoreErr
+				}
+				availability["included"] = false
+				availability["status"] = "source_unavailable"
+			} else {
+				comparison["case_scores"] = sanitizeEvalLabDocument(caseScores)
+			}
+		}
+		return nil, evalLabMCPCompareResult{Comparison: sanitizeEvalLabDocument(comparison)}, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "get_eval_upgrade_reviews", Description: "Read recent model-upgrade review summaries and calibration deltas.", Annotations: readOnly,

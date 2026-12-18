@@ -34,7 +34,7 @@ func serveEval(fn evalEndpoint) http.HandlerFunc {
 		switch {
 		case errors.Is(err, evaluationlab.ErrInvalid), errors.Is(err, repository.ErrReviewWorkloadBaselineInvalid):
 			http.Error(w, err.Error(), http.StatusBadRequest)
-		case errors.Is(err, evaluationlab.ErrConflict):
+		case errors.Is(err, evaluationlab.ErrConflict), errors.Is(err, repository.ErrJevShadowConflict):
 			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, pgx.ErrNoRows):
 			http.Error(w, "not found", http.StatusNotFound)
@@ -184,6 +184,7 @@ func RegisterEvalLabRoutes(r chi.Router, store evaluationlab.Store, production *
 			registerEvalRunRoutes(r, store)
 			registerEvalProductionRoutes(r, store, production)
 			registerEvalLabAlertNotificationRoutes(r, repository.NewEvalLabAlertDeliveryRepo(store.DB))
+			registerJevUpgradeShadowRoutes(r, repository.NewJevShadowRepo(store.DB))
 			r.Get("/overview", serveEval(func(user string, r *http.Request) (any, error) {
 				ctx := r.Context()
 				schedule, err := store.Schedule(ctx, user)
@@ -240,6 +241,33 @@ func RegisterEvalLabRoutes(r chi.Router, store evaluationlab.Store, production *
 			}))
 		})
 	})
+}
+
+func registerJevUpgradeShadowRoutes(r chi.Router, repo *repository.JevShadowRepo) {
+	r.Get("/jev-upgrade-shadow", serveEval(func(user string, r *http.Request) (any, error) {
+		return repo.Report(r.Context(), user, time.Now())
+	}))
+	r.Post("/jev-upgrade-shadow/start", serveEval(func(user string, r *http.Request) (any, error) {
+		in, err := evalBody[struct {
+			ReferenceRunID string `json:"reference_run_id"`
+			CandidateRunID string `json:"candidate_run_id"`
+		}](r)
+		if err != nil || in.ReferenceRunID == "" || in.CandidateRunID == "" {
+			return nil, evaluationlab.ErrInvalid
+		}
+		now := time.Now()
+		if _, err := repo.Start(r.Context(), user, in.ReferenceRunID, in.CandidateRunID, now); err != nil {
+			return nil, err
+		}
+		return repo.Report(r.Context(), user, now)
+	}))
+	r.Post("/jev-upgrade-shadow/stop", serveEval(func(user string, r *http.Request) (any, error) {
+		now := time.Now()
+		if err := repo.Stop(r.Context(), user, now); err != nil {
+			return nil, err
+		}
+		return repo.Report(r.Context(), user, now)
+	}))
 }
 
 func registerEvalLabAlertNotificationRoutes(r chi.Router, repo *repository.EvalLabAlertDeliveryRepo) {

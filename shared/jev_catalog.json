@@ -3,6 +3,20 @@
   "default_model": "jev-1.14.0",
   "models": [
     {
+      "id": "jev-1.16.0",
+      "match_exact": ["jev-1.16.0"],
+      "match_prefix": [],
+      "pricing_source": "typesafe_jev_1_16_2026_12_18",
+      "input_per_mtok_usd": 0.042,
+      "output_per_mtok_usd": 0.0,
+      "promotional_pricing": {
+        "source": "typesafe_jev_1_16_promo_2026_12_18",
+        "input_per_mtok_usd": 0.021,
+        "output_per_mtok_usd": 0.0,
+        "ends_at": "2027-01-01T00:00:00Z"
+      }
+    },
+    {
       "id": "jev-1.14.0",
       "match_exact": ["jev-1.14.0"],
       "match_prefix": [],

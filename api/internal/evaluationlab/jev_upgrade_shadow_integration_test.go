@@ -29,6 +29,18 @@ func TestJevUpgradeShadowCampaign(t *testing.T) {
 	defer db.Close()
 	store := Store{DB: db}
 	repo := repository.NewJevShadowRepo(db)
+	readerConfig := db.Config()
+	readerConfig.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	readerPool, err := pgxpool.NewWithConfig(ctx, readerConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readerPool.Close()
+	readRepo := repository.NewJevShadowRepo(readerPool)
+	var readOnly string
+	if err := readerPool.QueryRow(ctx, `SHOW default_transaction_read_only`).Scan(&readOnly); err != nil || readOnly != "on" {
+		t.Fatalf("shadow report pool is not read-only: %q %v", readOnly, err)
+	}
 	user := uuid.NewString()
 	if _, err := db.Exec(ctx, `INSERT INTO users(id,email) VALUES($1,$2)`, user, user+"@example.invalid"); err != nil {
 		t.Fatal(err)
@@ -42,6 +54,9 @@ func TestJevUpgradeShadowCampaign(t *testing.T) {
 	now := time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC)
 	if report, err := repo.Report(ctx, user, now); err != nil || report.Status != "idle" {
 		t.Fatalf("idle report: %+v %v", report, err)
+	}
+	if report, err := readRepo.Report(ctx, user, now); err != nil || report.Status != "idle" {
+		t.Fatalf("read-only pool idle report: %+v %v", report, err)
 	}
 	dataset, err := store.CreateDataset(ctx, user, DatasetInput{Name: "Shadow fixture", EvaluationType: "faithfulness"})
 	if err != nil {
@@ -106,6 +121,13 @@ func TestJevUpgradeShadowCampaign(t *testing.T) {
 	if campaign.StartAt.In(time.FixedZone("JST", 9*3600)).Format(time.DateOnly) != "2026-12-19" || campaign.EndAt.Sub(campaign.StartAt) != 7*24*time.Hour {
 		t.Fatalf("incorrect observation window: %+v", campaign)
 	}
+	if report, err := readRepo.Report(ctx, user, now); err != nil || report.Status != "scheduled" || report.Campaign == nil {
+		t.Fatalf("read-only pool scheduled report: %+v %v", report, err)
+	}
+	otherTenant, err := readRepo.Report(ctx, uuid.NewString(), now)
+	if err != nil || otherTenant.Status != "idle" || otherTenant.Campaign != nil {
+		t.Fatalf("other tenant received campaign data: %+v %v", otherTenant, err)
+	}
 	if _, err := repo.Start(ctx, user, ref, cand, now); !errors.Is(err, repository.ErrJevShadowConflict) {
 		t.Fatalf("overlapping campaign accepted: %v", err)
 	}
@@ -163,12 +185,16 @@ func TestJevUpgradeShadowCampaign(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	report, err := repo.Report(ctx, user, at)
+	report, err := readRepo.Report(ctx, user, at)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Status != "running" || len(report.Days) != 7 || report.Totals.Pairs != 1 || report.Reversals["reference_only"] != 1 || len(report.Criteria) != 1 || report.Criteria[0].CandidateScoreMean != .5 {
 		t.Fatalf("unexpected report: %+v", report)
+	}
+	completed, err := readRepo.Report(ctx, user, campaign.EndAt)
+	if err != nil || completed.Status != "completed" {
+		t.Fatalf("read-only pool completed report: %+v %v", completed, err)
 	}
 	var usage int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM llm_usage_logs WHERE user_id=$1 AND execution_scope='evaluation_lab' AND requested_model='jev-1.16.0'`, user).Scan(&usage); err != nil || usage != 1 {
@@ -176,6 +202,10 @@ func TestJevUpgradeShadowCampaign(t *testing.T) {
 	}
 	if err := repo.Stop(ctx, user, at); err != nil {
 		t.Fatal(err)
+	}
+	stopped, err := readRepo.Report(ctx, user, at)
+	if err != nil || stopped.Status != "stopped" || stopped.Campaign == nil || stopped.Campaign.StoppedAt == nil {
+		t.Fatalf("read-only pool stopped report: %+v %v", stopped, err)
 	}
 	if id, err := repo.Reserve(ctx, user, articleIDs[1], "facts", "trigger-new", "hash-new", 0, old, at); err != nil || id != "" {
 		t.Fatalf("reservation after stop: %q %v", id, err)

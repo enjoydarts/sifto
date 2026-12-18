@@ -68,6 +68,10 @@ type EvalLabMCPTransitionReader interface {
 	ListProductionTransitions(context.Context, string, time.Time, time.Time) ([]repository.EvaluationBaselineTransition, error)
 }
 
+type EvalLabMCPJevShadowReader interface {
+	Report(context.Context, string, time.Time) (*repository.JevShadowReport, error)
+}
+
 type EvalLabMCPUserLookup interface {
 	GetByID(context.Context, string) (*model.User, error)
 }
@@ -80,6 +84,7 @@ type EvalLabMCPDependencies struct {
 	Health     EvalLabMCPHealthReader
 	Delivery   EvalLabMCPDeliveryReader
 	Jobs       EvalLabMCPJobHistoryReader
+	JevShadow  EvalLabMCPJevShadowReader
 }
 
 type evalLabAdminContextKey struct{}
@@ -157,6 +162,68 @@ type evalLabMCPCompareResult struct {
 	Comparison evaluationlab.Document `json:"comparison"`
 }
 
+type evalLabMCPJevShadowResult struct {
+	AsOf           time.Time                       `json:"as_of"`
+	Timezone       string                          `json:"timezone"`
+	Status         string                          `json:"status"`
+	Campaign       *evalLabMCPJevShadowCampaign    `json:"campaign"`
+	ReferenceModel string                          `json:"reference_model"`
+	CandidateModel string                          `json:"candidate_model"`
+	Days           []repository.JevShadowDay       `json:"days"`
+	Totals         repository.JevShadowTotals      `json:"totals"`
+	Reversals      map[string]int                  `json:"reversals"`
+	ReversalRate   *float64                        `json:"reversal_rate"`
+	Criteria       []repository.JevShadowCriterion `json:"criteria"`
+}
+
+type evalLabMCPJevShadowCampaign struct {
+	ID             string     `json:"id"`
+	ReferenceRunID string     `json:"reference_run_id"`
+	CandidateRunID string     `json:"candidate_run_id"`
+	StartAt        time.Time  `json:"start_at"`
+	EndAt          time.Time  `json:"end_at"`
+	StoppedAt      *time.Time `json:"stopped_at"`
+}
+
+func safeJevShadowReport(report *repository.JevShadowReport, asOf time.Time) evalLabMCPJevShadowResult {
+	reversals := map[string]int{
+		"both_pass":      report.Reversals["both_pass"],
+		"reference_only": report.Reversals["reference_only"],
+		"candidate_only": report.Reversals["candidate_only"],
+		"both_review":    report.Reversals["both_review"],
+	}
+	var rate *float64
+	if report.Totals.Pairs > 0 {
+		value := float64(reversals["reference_only"]+reversals["candidate_only"]) / float64(report.Totals.Pairs)
+		rate = &value
+	}
+	criteria := make([]repository.JevShadowCriterion, 0, len(report.Criteria))
+	allowed := map[string]map[string]struct{}{
+		"facts": {
+			"source_support": {}, "contradiction_free": {}, "coverage": {}, "inference_control": {}, "specificity": {},
+		},
+		"faithfulness": {
+			"facts_support": {}, "contradiction_free": {}, "coverage": {}, "inference_control": {}, "entity_numeric_accuracy": {},
+		},
+	}
+	for _, criterion := range report.Criteria {
+		if names, ok := allowed[criterion.Kind]; ok {
+			if _, ok := names[criterion.Name]; ok {
+				criteria = append(criteria, criterion)
+			}
+		}
+	}
+	var campaign *evalLabMCPJevShadowCampaign
+	if report.Campaign != nil {
+		campaign = &evalLabMCPJevShadowCampaign{ID: report.Campaign.ID, ReferenceRunID: report.Campaign.ReferenceRunID, CandidateRunID: report.Campaign.CandidateRunID, StartAt: report.Campaign.StartAt, EndAt: report.Campaign.EndAt, StoppedAt: report.Campaign.StoppedAt}
+	}
+	return evalLabMCPJevShadowResult{
+		AsOf: asOf.UTC(), Timezone: "Asia/Tokyo", Status: report.Status,
+		Campaign: campaign, ReferenceModel: report.ReferenceModel, CandidateModel: report.CandidateModel,
+		Days: report.Days, Totals: report.Totals, Reversals: reversals, ReversalRate: rate, Criteria: criteria,
+	}
+}
+
 type evalLabMCPDatasetResult struct {
 	Datasets []evaluationlab.Document `json:"datasets"`
 	Versions []evaluationlab.Document `json:"versions,omitempty"`
@@ -183,6 +250,23 @@ type evalLabMCPChangePointResult struct {
 
 func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependencies) {
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+	if deps.JevShadow != nil {
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_jev_upgrade_shadow", Description: "Read the latest Jev 1.14/1.16 production shadow campaign status, seven-day daily counts, verdict reversals, and aggregate criterion score/confidence distributions. Daily missing counts refer to reserved samples still pending, running, or canceled; they do not indicate unreserved hourly slots. A day with no reservations is not evidence of successful execution. The scheduler caps reservations at 48 per day. No human truth labels are available, so agreement/reversal is not accuracy. This tool does not start or stop a campaign.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, evalLabMCPJevShadowResult, error) {
+			userID, err := requireEvalLabMCPAdmin(ctx)
+			if err != nil {
+				return nil, evalLabMCPJevShadowResult{}, err
+			}
+			asOf := time.Now().UTC()
+			report, err := deps.JevShadow.Report(ctx, userID, asOf)
+			if err != nil {
+				return nil, evalLabMCPJevShadowResult{}, errors.New("Jev shadow report unavailable")
+			}
+			if report == nil {
+				return nil, evalLabMCPJevShadowResult{}, errors.New("Jev shadow report unavailable")
+			}
+			return nil, safeJevShadowReport(report, asOf), nil
+		})
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "get_eval_golden_series", Description: "Read Golden baseline series status and approval state. This tool cannot approve or restore a series.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPListInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 		userID, err := requireEvalLabMCPAdmin(ctx)
 		if err != nil {

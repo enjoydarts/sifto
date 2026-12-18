@@ -58,6 +58,20 @@ func TestListArticleTaskCostsAsOfUsesJSTCohortAndPricingEvidence(t *testing.T) {
 	 VALUES($1,$2,$3,'test','m','summary','failure',900000,'2026-12-03 00:00:00+00')`, user, source, item); err != nil {
 		t.Fatal(err)
 	}
+	// An item-linked observation can predate its article's JST cohort, and an
+	// execution-only purpose must still be discoverable without a usage row.
+	if _, err := pool.Exec(ctx, `INSERT INTO llm_execution_events(user_id,source_id,item_id,provider,model,purpose,status,worker_elapsed_ms,created_at)
+	 VALUES($1,$2,$3,'test','m','runtime_only','success',120,'2026-11-20T00:00:00Z')`, user, source, item); err != nil {
+		t.Fatal(err)
+	}
+	// The warmup period supplies pricing history but does not add output purposes.
+	if _, err := pool.Exec(ctx, `WITH preceding AS (
+	  INSERT INTO items(source_id,url,status,created_at) VALUES ($2,'https://article-cost.test/context','fetched','2026-11-25T00:00:00Z') RETURNING id
+	 )
+	 INSERT INTO llm_usage_logs(user_id,source_id,item_id,provider,model,purpose,request_count,created_at)
+	 SELECT $1,$2,id,'test','m','source_suggestion',1,'2026-12-01T00:00:00Z' FROM preceding`, user, source); err != nil {
+		t.Fatal(err)
+	}
 	repo := NewEvaluationLabProductionRepo(pool)
 	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	asOf := time.Date(2026, 12, 3, 0, 0, 0, 0, time.FixedZone("Asia/Tokyo", 9*60*60))
@@ -87,14 +101,25 @@ func TestListArticleTaskCostsAsOfUsesJSTCohortAndPricingEvidence(t *testing.T) {
 	if got.RuntimeP50MS == nil || *got.RuntimeP50MS != 1500 || got.RuntimeP95MS == nil || *got.RuntimeP95MS != 1500 || got.RuntimeCoverage == nil || *got.RuntimeCoverage != 1 || got.CompletionRate == nil || *got.CompletionRate != 1 {
 		t.Fatalf("runtime observation missing: %+v", got)
 	}
-	var embeddingFound bool
+	if len(rows) != 9 { // Seven default purposes plus two observed on the requested day.
+		t.Fatalf("unexpected purpose count: %d", len(rows))
+	}
+	var embeddingFound, runtimeFound bool
 	for _, row := range rows {
-		if row.Purpose == "embedding" {
-			embeddingFound = row.Articles == 1 && row.ReachedArticles == 1 && row.CostPerArticleUSD != nil && *row.CostPerArticleUSD == .01
+		if row.LocalDate != "2026-12-01" || row.Purpose == "source_suggestion" {
+			t.Fatalf("warmup evidence leaked into result: %s / %s", row.LocalDate, row.Purpose)
+		}
+		switch row.Purpose {
+		case "embedding":
+			known := row.PricingSourceCostsUSD["test/embed-model/fixture_pricing"]
+			embeddingFound = row.Articles == 1 && row.ReachedArticles == 1 && row.CostPerArticleUSD != nil && *row.CostPerArticleUSD == .01 &&
+				row.PricingSources["test/embed-model/fixture_pricing"] == 1 && known != nil && *known == .01
+		case "runtime_only":
+			runtimeFound = row.Calls == 0 && row.RuntimeObservedArticles == 1 && row.RuntimeP50MS != nil && *row.RuntimeP50MS == 120
 		}
 	}
-	if !embeddingFound {
-		t.Fatalf("observed linked production purpose was not included: %+v", rows)
+	if !embeddingFound || !runtimeFound {
+		t.Fatalf("missing linked purpose evidence: embedding=%t runtime_only=%t", embeddingFound, runtimeFound)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO item_summaries(item_id,summary,topics,summarized_at) VALUES
 	 ($1,'summary one',ARRAY['health'], '2026-12-02 10:00:00+00'),($2,'summary two',ARRAY['technology'],'2026-12-02 10:00:00+00')`, item, nextDayItem); err != nil {
@@ -161,8 +186,8 @@ func TestEvaluateArticleTaskCostAlertsPersistsAndDeduplicates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO eval_article_task_cost_baselines(id,user_id,purpose,period_start,period_end,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,daily_values,status,created_by,reviewed_by,reviewed_at,review_reason)
-		 VALUES($1,$2,'summary','2026-11-01','2026-11-07',7,.0001,'{"cost_per_article_usd":0.0001}'::jsonb,'{"test/m/default":true}'::jsonb,'[]'::jsonb,'active',$3,$3,now(),'fixture approved')`, baseline, user, actor); err != nil {
+	if _, err = pool.Exec(ctx, `INSERT INTO eval_article_task_cost_baselines(id,user_id,purpose,period_start,period_end,eligible_day_count,baseline_cost_per_article_usd,baseline_metrics,pricing_signature,daily_values,status,created_by,reviewed_by,created_at,reviewed_at,review_reason)
+		 VALUES($1,$2,'summary','2026-11-01','2026-11-07',7,.0001,'{"cost_per_article_usd":0.0001}'::jsonb,'{"test/m/default":true}'::jsonb,'[]'::jsonb,'active',$3,$3,'2026-11-08T12:00:00+09:00','2026-11-09T12:00:00+09:00','fixture approved')`, baseline, user, actor); err != nil {
 		t.Fatal(err)
 	}
 	repo := NewEvaluationLabProductionRepo(pool)
@@ -346,6 +371,8 @@ func TestArticleTaskDetailedReviewCohortAndCompletionEvidence(t *testing.T) {
 	if err := repo.ApproveArticleTaskCostBaseline(ctx, user, base.ID, user, "fixture approval"); err != nil {
 		t.Fatal(err)
 	}
+	exec(`UPDATE eval_article_task_cost_baselines SET created_at=$2,reviewed_at=$3 WHERE id=$1`,
+		base.ID, start.AddDate(0, 0, 8), start.AddDate(0, 0, 8).Add(time.Hour))
 	rows, err := repo.ListArticleTaskCostsAsOf(ctx, user, start, end, asOf)
 	if err != nil {
 		t.Fatal(err)

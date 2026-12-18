@@ -1197,6 +1197,7 @@ func processItemFn(client inngestgo.Client, db *pgxpool.Pool, worker *service.Wo
 		readingGoalRepo:    repository.NewReadingGoalRepo(db),
 		qualityRepo:        repository.NewItemQualityEvaluationRepo(db),
 		productionEvalRepo: repository.NewEvaluationLabProductionRepo(db),
+		jevShadowRepo:      repository.NewJevShadowRepo(db),
 		promptResolver:     service.NewPromptResolver(repository.NewPromptTemplateRepo(db)),
 		worker:             worker,
 		jev:                jevClient,

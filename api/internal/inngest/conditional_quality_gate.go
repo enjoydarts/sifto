@@ -38,6 +38,7 @@ func selectQualityGate(jev *jevPrecheckStepResult, evaluateD1 func() *jevPrechec
 
 func executeConditionalQualityGate(ctx context.Context, deps processItemDeps, jevConfig, d1Config jevPrecheckConfig, shadow func()) string {
 	jev := executeQualityPrecheck(ctx, deps, jevConfig)
+	dispatchJevUpgradeShadow(ctx, deps, jevConfig, jev)
 	provider, usedD1 := selectQualityGate(jev, func() *jevPrecheckStepResult {
 		d1Config.Catalog.GatePolicy.Version = d1GatePolicyVersion
 		d1Config.StepName = jevStepName(d1Config.StepName, d1GatePolicyVersion, d1Config.Attempt)

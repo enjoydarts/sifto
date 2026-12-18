@@ -1,6 +1,7 @@
 package service
 
 import "testing"
+import "time"
 
 func TestD1CatalogKeepsCurrentAndLegacyPricingSeparate(t *testing.T) {
 	catalog, err := LoadD1Catalog()
@@ -74,6 +75,27 @@ func TestLoadJevCatalogIncludesReplaceablePricingAndPolicy(t *testing.T) {
 	pricing, ok := catalog.ResolvePricing("jev-1.14.0", "jev-latest")
 	if !ok || pricing.ID != "jev-1.14.0" || pricing.InputPerMTokUSD != 0.042 || pricing.OutputPerMTokUSD != 0 {
 		t.Fatalf("pricing = %#v, %v", pricing, ok)
+	}
+}
+
+func TestJevPromotionExpiresAtUTCAndPreservesHistoricalPricing(t *testing.T) {
+	catalog, err := LoadJevCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	pricing, ok := catalog.ResolvePricingAt("jev-1.16.0", "jev-1.16.0", before)
+	if !ok || pricing.InputPerMTokUSD != 0.021 || pricing.PricingSource != "typesafe_jev_1_16_promo_2026_12_18" {
+		t.Fatalf("promo = %#v, %v", pricing, ok)
+	}
+	boundary := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	pricing, ok = catalog.ResolvePricingAt("jev-1.16.0", "jev-1.16.0", boundary)
+	if !ok || pricing.InputPerMTokUSD != 0.042 || pricing.PricingSource != "typesafe_jev_1_16_2026_12_18" {
+		t.Fatalf("standard = %#v, %v", pricing, ok)
+	}
+	pricing, ok = catalog.ResolvePricingAt("jev-1.14.0", "jev-1.14.0", before)
+	if !ok || pricing.InputPerMTokUSD != 0.042 || pricing.PricingSource != "typesafe_jev_1_14_2026_10_14" {
+		t.Fatalf("historical = %#v, %v", pricing, ok)
 	}
 }
 

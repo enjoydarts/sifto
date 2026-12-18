@@ -10,6 +10,7 @@ import { api, EvalAlert, EvalDataset, EvalItem, EvalLabAlertChannelSettings, Eva
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { EvalLabAnalyticsPanels } from "./analytics-panels";
 import { AlertNotifications } from "./alert-notifications";
+import { JevShadowPanel } from "./jev-shadow-panel";
 import { evalLabFieldLabel, evalLabMetricLabel, evalLabValueLabel, formatReviewWorkloadRate } from "./analytics-labels";
 
 type Tab = "overview" | "datasets" | "runs" | "compare" | "insights" | "alerts";
@@ -63,6 +64,7 @@ export default function EvalLabPage() {
   const [workloadBaselineType, setWorkloadBaselineType] = useState("facts");
   const [baselines, setBaselines] = useState<Awaited<ReturnType<typeof api.getEvalBaselines>>>([]);
   const [upgradeReviews, setUpgradeReviews] = useState<Awaited<ReturnType<typeof api.getEvalUpgradeReviews>>>([]);
+  const [jevShadow, setJevShadow] = useState<Awaited<ReturnType<typeof api.getEvalJevShadow>> | null>(null);
   const [baselineFingerprint, setBaselineFingerprint] = useState("");
   const [signalFingerprint, setSignalFingerprint] = useState("");
   const [focusDate, setFocusDate] = useState("");
@@ -96,11 +98,12 @@ export default function EvalLabPage() {
       setAllowed(capability.can_manage_eval_lab);
       if (!capability.can_manage_eval_lab) return;
       const start = new Date(Date.now() + 9 * 3600000 - lookback * 86400000).toISOString().slice(0, 10);
-      const [datasetRows, targetRows, runRows, alertRows, signalRows, changePointRows, scheduleRow, leadingSettingsRow, baselineRows, upgradeRows, productionBaselineRows, workloadRows, channelSettings, deliveries] = await Promise.all([
-        api.getEvalDatasets(), api.getEvalTargets(), api.getEvalRuns(), api.getEvalAlerts(), api.getEvalSignals(start), api.getEvalChangePoints(start), api.getEvalSchedule(), api.getEvalLeadingSettings(), api.getEvalBaselines(), api.getEvalUpgradeReviews(), api.getEvalLeadingBaselines(), api.getEvalEscalationWorkload(start), api.getEvalLabAlertChannels().catch(() => null), api.getEvalLabAlertDeliveries().catch(() => []),
+      const [datasetRows, targetRows, runRows, alertRows, signalRows, changePointRows, scheduleRow, leadingSettingsRow, baselineRows, upgradeRows, productionBaselineRows, workloadRows, channelSettings, deliveries, shadowReport] = await Promise.all([
+        api.getEvalDatasets(), api.getEvalTargets(), api.getEvalRuns(), api.getEvalAlerts(), api.getEvalSignals(start), api.getEvalChangePoints(start), api.getEvalSchedule(), api.getEvalLeadingSettings(), api.getEvalBaselines(), api.getEvalUpgradeReviews(), api.getEvalLeadingBaselines(), api.getEvalEscalationWorkload(start), api.getEvalLabAlertChannels().catch(() => null), api.getEvalLabAlertDeliveries().catch(() => []), api.getEvalJevShadow().catch(() => null),
       ]);
       setDatasets(datasetRows); setTargets(targetRows); setRuns(runRows); setAlerts(alertRows); setAlertChannels(channelSettings); setAlertDeliveries(deliveries ?? []); setSignals(signalRows ?? []); setChangePoints(changePointRows ?? []); setSchedule(scheduleRow); setLeadingSettings(leadingSettingsRow);
       setBaselines(baselineRows); setUpgradeReviews(upgradeRows); setProductionBaselines(productionBaselineRows ?? []); setWorkload(workloadRows);
+      setJevShadow(shadowReport);
       setTargetConfigs((current) => ({ ...Object.fromEntries(targetRows.map((target) => [target.id, JSON.stringify(target.config?.target ?? { max_output_tokens: 512, unknown_cost_cap_usd: 0 }, null, 2)])), ...current }));
       setDatasetId((current) => current || datasetRows[0]?.id || "");
     } catch (e) { setError(String(e)); }
@@ -153,6 +156,12 @@ export default function EvalLabPage() {
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   };
+  const referenceShadowRun = runs.find((run) => run.id === baselineRun);
+  const candidateShadowRun = runs.find((run) => run.id === candidateRun);
+  const canStartShadow = Boolean(referenceShadowRun && candidateShadowRun && referenceShadowRun.status === "completed" && candidateShadowRun.status === "completed" && referenceShadowRun.id !== candidateShadowRun.id && referenceShadowRun.run_mode === "candidate_compare" && candidateShadowRun.run_mode === "candidate_compare" && referenceShadowRun.experiment_group_id && referenceShadowRun.experiment_group_id === candidateShadowRun.experiment_group_id && referenceShadowRun.dataset_version_id === candidateShadowRun.dataset_version_id && referenceShadowRun.requested_model === "jev-1.14.0" && candidateShadowRun.requested_model === "jev-1.16.0");
+  const refreshJevShadow = async () => { try { setJevShadow(await api.getEvalJevShadow()); } catch (e) { setError(String(e)); } };
+  const startJevShadow = () => act(async () => { setJevShadow(await api.startEvalJevShadow(baselineRun, candidateRun)); }, "evalLab.saved");
+  const stopJevShadow = () => act(async () => { setJevShadow(await api.stopEvalJevShadow()); }, "evalLab.saved");
   const refreshItems = async () => { if (versionId) setItems(await api.getEvalItems(versionId)); };
   const createDataset = () => act(async () => {
     const created = await api.createEvalDataset({ name: newDatasetName.trim(), description: "", evaluation_type: "faithfulness" });
@@ -450,7 +459,7 @@ export default function EvalLabPage() {
             <dt>{field}</dt><dd className="break-all font-mono text-xs">{openRunRow[field] ?? "—"}</dd>
           </div>)}</dl>
         </details>}<RunResultTable rows={runResults} t={t} /></Panel>}</section>}
-      {tab === "compare" && <section className="mt-5 space-y-4"><Panel title={t("evalLab.compareRuns")} icon={BarChart3}><div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><select className="field" value={baselineRun} onChange={(e) => selectCompareRun("baseline", e.target.value)}><option value="">{t("evalLab.baselineRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.id} · {evalValue(run.status, t)}</option>)}</select><select className="field" value={candidateRun} onChange={(e) => selectCompareRun("candidate", e.target.value)}><option value="">{t("evalLab.candidateRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.id} · {evalValue(run.status, t)}</option>)}</select><button disabled={busy || compareBusy || !baselineRun || !candidateRun} onClick={() => void runCompare()} className="button-primary">{t("evalLab.compare")}</button></div>{comparison && comparison.baselineRunId === baselineRun && comparison.candidateRunId === candidateRun && <><ComparisonView comparison={comparison.result} t={t} /><div className="mt-4 flex gap-2"><button className="button-primary" disabled={busy || compareBusy || comparison.result.status === "inconclusive"} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "approved")}>{t("evalLab.approveUpgrade")}</button><button className="button-secondary" disabled={busy || compareBusy} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "rejected")}>{t("evalLab.rejectUpgrade")}</button></div></>}</Panel><Panel title={t("evalLab.baselineRuns")} icon={ShieldCheck}>
+      {tab === "compare" && <section className="mt-5 space-y-4"><JevShadowPanel report={jevShadow} loading={loading} busy={busy} referenceRun={baselineRun} candidateRun={candidateRun} canStart={canStartShadow} onRefresh={() => void refreshJevShadow()} onStart={() => void startJevShadow()} onStop={() => void stopJevShadow()} t={t} /><Panel title={t("evalLab.compareRuns")} icon={BarChart3}><div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><select className="field" value={baselineRun} onChange={(e) => selectCompareRun("baseline", e.target.value)}><option value="">{t("evalLab.baselineRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.requested_model ?? "—"} · {fmtDate(run.started_at ?? run.scheduled_for)} · {evalValue(run.status, t)} · {run.id.slice(0, 8)}</option>)}</select><select className="field" value={candidateRun} onChange={(e) => selectCompareRun("candidate", e.target.value)}><option value="">{t("evalLab.candidateRun")}</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.requested_model ?? "—"} · {fmtDate(run.started_at ?? run.scheduled_for)} · {evalValue(run.status, t)} · {run.id.slice(0, 8)}</option>)}</select><button disabled={busy || compareBusy || !baselineRun || !candidateRun} onClick={() => void runCompare()} className="button-primary">{t("evalLab.compare")}</button></div>{comparison && comparison.baselineRunId === baselineRun && comparison.candidateRunId === candidateRun && <><ComparisonView comparison={comparison.result} t={t} /><div className="mt-4 flex gap-2"><button className="button-primary" disabled={busy || compareBusy || comparison.result.status === "inconclusive"} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "approved")}>{t("evalLab.approveUpgrade")}</button><button className="button-secondary" disabled={busy || compareBusy} onClick={() => saveUpgradeReview(comparison.baselineRunId, comparison.candidateRunId, "rejected")}>{t("evalLab.rejectUpgrade")}</button></div></>}</Panel><Panel title={t("evalLab.baselineRuns")} icon={ShieldCheck}>
         <div className="mb-3 flex flex-wrap gap-2"><select className="field" value={selectedGoldenFingerprint ?? ""} onChange={(e) => setBaselineFingerprint(e.target.value)}><option value="">{t("evalLab.select")}</option>{goldenSeries.map(([id, model]) => <option key={id} value={id}>{model} · {id.slice(0, 10)}</option>)}</select><button className="button-secondary" disabled={busy || !selectedGoldenFingerprint} onClick={() => activateBaseline()}>{t("evalLab.activateBaseline")}</button></div>
         {goldenSignals.length > 0 && <div className="h-56 w-full"><ResponsiveContainer width="100%" height="100%"><LineChart data={goldenSignals}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="local_date" /><YAxis domain={[0, 1]} tickFormatter={pct} /><Tooltip /><Line type="monotone" dataKey="pass_rate" name={t("evalLab.goldenPassRate")} stroke="#2563eb" connectNulls={false} /></LineChart></ResponsiveContainer></div>}
         <ul className="space-y-2">{baselines.map((baseline) => <li key={baseline.id} className="text-sm"><code title={baseline.comparison_fingerprint}>{baseline.comparison_fingerprint.slice(0, 12)}</code> · {evalValue(baseline.status, t)} · {baseline.source_run_count} · {evalValue(baseline.reason, t)}</li>)}</ul>

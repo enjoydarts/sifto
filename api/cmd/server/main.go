@@ -79,7 +79,7 @@ func main() {
 			repository.NewPixovueIntegrationRepo(pixovueReadPool),
 			repository.NewLLMUsageLogRepo(pixovueReadPool),
 		)
-		r.With(chimiddleware.Timeout(6*time.Second), middleware.PixovueIntegrationAuth(repository.NewPixovueIntegrationRepo(pixovueReadPool)), rateLimiter.Middleware).
+		r.With(chimiddleware.Timeout(12*time.Second), middleware.PixovueIntegrationAuth(repository.NewPixovueIntegrationRepo(pixovueReadPool)), rateLimiter.Middleware).
 			Get("/api/integrations/pixovue/summary", pixovueSummary.Summary)
 	}
 

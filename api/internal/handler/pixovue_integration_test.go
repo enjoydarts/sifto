@@ -89,17 +89,17 @@ func (f *pixovueUsageRepoFake) UsageSummary(_ context.Context, userID string, st
 	return repository.PixovueUsageSummary{Calls: 2, EstimatedCostUSD: 0.25}, nil
 }
 
-func (f *pixovueUsageRepoFake) GetMCPProcessingStats(_ context.Context, userID string, query repository.MCPOperationsQuery) (repository.MCPProcessingStats, error) {
+func (f *pixovueUsageRepoFake) PixovueProcessingSummary(_ context.Context, userID string, start, end time.Time) (repository.PixovueProcessingSummary, error) {
 	f.userIDs = append(f.userIDs, userID)
-	if query.Timezone != "Asia/Tokyo" || !query.Until.After(query.Since) {
-		return repository.MCPProcessingStats{}, context.Canceled
+	if !end.After(start) {
+		return repository.PixovueProcessingSummary{}, context.Canceled
 	}
-	return repository.MCPProcessingStats{ArticlesCreated: 3, ArticlesSummarized: 2}, nil
+	return repository.PixovueProcessingSummary{ArticlesCreated: 3, ArticlesSummarized: 2}, nil
 }
 
-func (f *pixovueUsageRepoFake) GetMCPQualityMetrics(_ context.Context, userID string, query repository.MCPOperationsQuery) ([]repository.MCPQualityMetrics, error) {
+func (f *pixovueUsageRepoFake) PixovueQualitySummary(_ context.Context, userID string, start, end time.Time) ([]repository.MCPQualityMetrics, error) {
 	f.userIDs = append(f.userIDs, userID)
-	if query.Timezone != "Asia/Tokyo" || !query.Until.After(query.Since) {
+	if !end.After(start) {
 		return nil, context.Canceled
 	}
 	return []repository.MCPQualityMetrics{{Evaluations: 4, Accepted: 3}}, nil

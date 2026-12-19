@@ -597,6 +597,15 @@ func buildLLMUsageModule(d *appDeps) appModule {
 	}
 }
 
+func buildPixovueIntegrationModule(d *appDeps) appModule {
+	h := handler.NewPixovueIntegrationHandler(repository.NewPixovueIntegrationRepo(d.db), nil)
+	return appModule{registerAPI: func(r chi.Router) {
+		r.Post("/integrations/pixovue/token", h.CreateToken)
+		r.Get("/integrations/pixovue/token", h.TokenStatus)
+		r.Delete("/integrations/pixovue/token", h.RevokeToken)
+	}}
+}
+
 func buildDashboardModule(d *appDeps) appModule {
 	db := d.db
 	sourceRepo := d.sourceRepo

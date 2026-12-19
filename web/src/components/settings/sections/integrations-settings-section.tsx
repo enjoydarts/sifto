@@ -3,6 +3,7 @@
 import type { FormEvent } from "react";
 import { KeyRound, Settings as SettingsIcon } from "lucide-react";
 import { SectionCard } from "@/components/ui/section-card";
+import PixovueIntegrationCard from "./pixovue-integration-card";
 
 type Translate = (key: string, fallback?: string) => string;
 
@@ -205,6 +206,7 @@ export default function IntegrationsSettingsSection({
           </div>
         </form>
       </SectionCard>
+      <PixovueIntegrationCard t={t} />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/enjoydarts/sifto/api/internal/handler"
 	"github.com/enjoydarts/sifto/api/internal/middleware"
 	"github.com/enjoydarts/sifto/api/internal/repository"
 	"github.com/enjoydarts/sifto/api/internal/service"
@@ -14,6 +15,7 @@ import (
 	sentryhttp "github.com/getsentry/sentry-go/http"
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
@@ -58,6 +60,7 @@ func main() {
 		buildDashboardModule(deps),
 		buildReviewsModule(deps),
 		buildEvaluationLabModule(deps),
+		buildPixovueIntegrationModule(deps),
 	}
 
 	r := chi.NewRouter()
@@ -66,6 +69,18 @@ func main() {
 	registerHealthEndpoint(r, dependencyHealthChecks(deps))
 	if closeMCP := registerMCPRoutes(ctx, r, deps, rateLimiter); closeMCP != nil {
 		defer closeMCP()
+	}
+	pixovueReadPool, err := newPixovueReadPool(ctx, deps.db)
+	if err != nil {
+		log.Print("Pixovue integration summary disabled: read-only pool unavailable")
+	} else {
+		defer pixovueReadPool.Close()
+		pixovueSummary := handler.NewPixovueIntegrationHandler(
+			repository.NewPixovueIntegrationRepo(pixovueReadPool),
+			repository.NewLLMUsageLogRepo(pixovueReadPool),
+		)
+		r.With(chimiddleware.Timeout(6*time.Second), middleware.PixovueIntegrationAuth(repository.NewPixovueIntegrationRepo(pixovueReadPool)), rateLimiter.Middleware).
+			Get("/api/integrations/pixovue/summary", pixovueSummary.Summary)
 	}
 
 	for _, m := range modules {
@@ -101,6 +116,17 @@ func main() {
 	if err := http.ListenAndServe(":"+port, sentryHandler.Handle(r)); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func newPixovueReadPool(ctx context.Context, db *pgxpool.Pool) (*pgxpool.Pool, error) {
+	config := db.Config()
+	config.MinConns, config.MinIdleConns = 0, 0
+	config.MaxConns = min(config.MaxConns, 2)
+	if config.ConnConfig.RuntimeParams == nil {
+		config.ConnConfig.RuntimeParams = map[string]string{}
+	}
+	config.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	return pgxpool.NewWithConfig(ctx, config)
 }
 
 func useCommonMiddleware(r chi.Router) {

@@ -24,6 +24,55 @@ type PixovueUsageSummary struct {
 	EstimatedCostUSD float64 `json:"estimated_cost_usd"`
 }
 
+type PixovueProcessingSummary struct {
+	ArticlesCreated    int64 `json:"articles_created"`
+	ArticlesSummarized int64 `json:"articles_summarized"`
+}
+
+func (r *LLMUsageLogRepo) PixovueProcessingSummary(ctx context.Context, userID string, since, until time.Time) (PixovueProcessingSummary, error) {
+	var summary PixovueProcessingSummary
+	err := r.db.QueryRow(ctx, `
+		SELECT
+		  (SELECT COUNT(*) FROM items i JOIN sources s ON s.id=i.source_id
+		   WHERE s.user_id=$1 AND i.deleted_at IS NULL AND i.created_at >= $2 AND i.created_at < $3),
+		  (SELECT COUNT(*) FROM item_summaries sm JOIN items i ON i.id=sm.item_id JOIN sources s ON s.id=i.source_id
+		   WHERE s.user_id=$1 AND i.deleted_at IS NULL AND sm.summarized_at >= $2 AND sm.summarized_at < $3)`,
+		userID, since, until).Scan(&summary.ArticlesCreated, &summary.ArticlesSummarized)
+	return summary, err
+}
+
+func (r *LLMUsageLogRepo) PixovueQualitySummary(ctx context.Context, userID string, since, until time.Time) ([]MCPQualityMetrics, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT q.kind, q.provider, q.model,
+		       COUNT(*)::bigint AS evaluations,
+		       COUNT(DISTINCT q.item_id)::bigint AS articles,
+		       COUNT(*) FILTER (WHERE q.decision='accepted')::bigint AS accepted,
+		       COUNT(*) FILTER (WHERE q.decision='escalated')::bigint AS escalated,
+		       COUNT(*) FILTER (WHERE q.decision='error')::bigint AS errors,
+		       (COUNT(*) FILTER (WHERE q.decision='accepted') * 100.0 / NULLIF(COUNT(*),0))::double precision AS accepted_rate_pct,
+		       (COUNT(*) FILTER (WHERE q.decision='escalated') * 100.0 / NULLIF(COUNT(*),0))::double precision AS escalated_rate_pct,
+		       (COUNT(*) FILTER (WHERE q.decision='error') * 100.0 / NULLIF(COUNT(*),0))::double precision AS error_rate_pct
+		FROM item_quality_evaluations q
+		JOIN items i ON i.id=q.item_id
+		JOIN sources s ON s.id=i.source_id
+		WHERE s.user_id=$1 AND i.deleted_at IS NULL AND q.created_at >= $2 AND q.created_at < $3
+		GROUP BY q.kind,q.provider,q.model ORDER BY q.kind,q.provider,q.model`, userID, since, until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]MCPQualityMetrics, 0)
+	for rows.Next() {
+		var item MCPQualityMetrics
+		if err := rows.Scan(&item.Kind, &item.Provider, &item.Model, &item.Evaluations, &item.Articles,
+			&item.Accepted, &item.Escalated, &item.Errors, &item.AcceptedRatePct, &item.EscalatedRatePct, &item.ErrorRatePct); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
 func (r *LLMUsageLogRepo) UsageSummary(ctx context.Context, userID string, since, until time.Time) (PixovueUsageSummary, error) {
 	var summary PixovueUsageSummary
 	err := r.db.QueryRow(ctx, `

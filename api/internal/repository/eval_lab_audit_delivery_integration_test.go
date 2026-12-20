@@ -154,9 +154,10 @@ func TestEvalLabDeliveryChannelStatus(t *testing.T) {
 		{"configuration stopped", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ConfigurationStoppedCount: 1, CurrentConfigurationStoppedCount: 1, CurrentFailureCount: 1}, "configuration_stop"},
 		{"exhausted", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ExhaustedCount: 1, CurrentExhaustedCount: 1, CurrentFailureCount: 1}, "attempts_exhausted"},
 		{"historical exhausted with subsequent acceptance", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ExhaustedCount: 1, FailedCount: 1, HistoricalFailureCount: 1, AcceptedSinceFixCount: 1, LastAcceptedAt: &enabledAt}, "provider_accepted"},
-		{"historical exhausted with no recovery evidence", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ExhaustedCount: 1, FailedCount: 1, HistoricalFailureCount: 1}, "no_success_since_fix"},
+		{"historical exhausted with no recovery evidence", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ExhaustedCount: 1, FailedCount: 1, HistoricalFailureCount: 1, LifecycleDeliveryCount: 1}, "no_success_since_fix"},
+		{"historical failure outside history filter", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, LifecycleDeliveryCount: 1}, "no_success_since_fix"},
 		{"current subscription absence", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, SuppressedCount: 1, CurrentSuppressedCount: 1}, "suppressed"},
-		{"no successful post-fix acceptance", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, AcceptedCount: 1}, "no_success_since_fix"},
+		{"no successful post-fix acceptance", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, AcceptedCount: 1, LifecycleDeliveryCount: 1}, "no_success_since_fix"},
 		{"provider accepted", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, AcceptedCount: 1, AcceptedSinceFixCount: 1, LastAcceptedAt: &enabledAt}, "provider_accepted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,6 +190,12 @@ func TestEvalLabDeliverySeparatesRecoveredFailureFromNewFailure(t *testing.T) {
 	insert("email", "failed", policy.Add(time.Minute), &exhausted)
 	insert("email", "accepted", policy.Add(2*time.Minute), nil)
 	insert("push", "failed", policy.Add(-time.Minute), &exhausted)
+	// A pre-instrumentation failure has no structured last_failure_at. The
+	// current state must still reflect the lifecycle when history excludes it.
+	oldFailureOnly, err := NewEvalLabAlertDeliveryRepo(production.db).AuditDeliveries(ctx, user, EvalLabAuditDeliveryFilter{Window: EvalLabAuditWindow{From: policy, Until: policy.Add(12 * time.Hour), AsOf: policy.Add(time.Minute)}, Channel: "push", Status: "accepted", Limit: 100})
+	if err != nil || len(oldFailureOnly.Summary.Channels) != 1 || oldFailureOnly.Summary.Channels[0].CurrentStatus != "no_success_since_fix" {
+		t.Fatalf("historical-only state hidden by filtered history: %+v %v", oldFailureOnly.Summary.Channels, err)
+	}
 	insert("push", "suppressed", policy.Add(2*time.Minute), &missing)
 	repo := NewEvalLabAlertDeliveryRepo(production.db)
 	read := func() EvalLabAuditDeliverySummary {

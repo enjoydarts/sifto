@@ -80,6 +80,8 @@ type EvalLabAuditDeliveryChannel struct {
 	CurrentLeasedCount               int        `json:"current_leased_count"`
 	CurrentQuotaBlockedCount         int        `json:"current_quota_blocked_count"`
 	CurrentMissingEligibleCount      int        `json:"current_missing_eligible_count"`
+	CurrentEligibleCount             int        `json:"current_eligible_count"`
+	LifecycleDeliveryCount           int        `json:"lifecycle_delivery_count"`
 	CurrentStatus                    string     `json:"current_status"`
 }
 
@@ -254,9 +256,10 @@ func (r *EvalLabAlertDeliveryRepo) AuditDeliveries(ctx context.Context, user str
 			count(*) FILTER (WHERE outstanding AND status='pending'), count(*) FILTER (WHERE outstanding AND status='pending' AND attempt_count>0),
 			count(*) FILTER (WHERE outstanding AND status='leased'),
 			count(*) FILTER (WHERE outstanding AND (SELECT reserved FROM quota)>=10 AND ((status='pending' AND next_attempt_at<=$3) OR (status='leased' AND lease_until<=$3))),
-			max(last_failure_at) FILTER (WHERE last_failure_at<=$3)
+			max(last_failure_at) FILTER (WHERE last_failure_at<=$3),
+			count(*) FILTER (WHERE created_at>=coalesce($5::timestamptz,created_at))
 		FROM current_work`, user, channel.Channel, f.Window.AsOf, boundary, channel.EnabledAt).Scan(&channel.CurrentFailureCount, &channel.CurrentExhaustedCount, &channel.CurrentConfigurationStoppedCount, &channel.CurrentSuppressedCount,
-			&channel.CurrentPendingCount, &channel.CurrentRetryPendingCount, &channel.CurrentLeasedCount, &channel.CurrentQuotaBlockedCount, &channel.LastFailureAt); err != nil {
+			&channel.CurrentPendingCount, &channel.CurrentRetryPendingCount, &channel.CurrentLeasedCount, &channel.CurrentQuotaBlockedCount, &channel.LastFailureAt, &channel.LifecycleDeliveryCount); err != nil {
 			return report, err
 		}
 		if err := tx.QueryRow(ctx, `WITH `+evalLabDeliveryCandidates+`
@@ -268,9 +271,9 @@ func (r *EvalLabAlertDeliveryRepo) AuditDeliveries(ctx context.Context, user str
 			return report, err
 		}
 		if err := tx.QueryRow(ctx, `WITH `+evalLabDeliveryCandidates+`
-			SELECT count(*) FILTER (WHERE d.id IS NULL) FROM candidates c
+			SELECT count(*),count(*) FILTER (WHERE d.id IS NULL) FROM candidates c
 			LEFT JOIN eval_lab_alert_deliveries d ON d.user_id=c.user_id AND d.scope=c.scope AND d.alert_id=c.alert_id AND d.channel=c.channel AND d.created_at<=$2
-			WHERE c.user_id=$1::uuid AND c.channel=$3`, user, f.Window.AsOf, channel.Channel).Scan(&channel.CurrentMissingEligibleCount); err != nil {
+			WHERE c.user_id=$1::uuid AND c.channel=$3`, user, f.Window.AsOf, channel.Channel).Scan(&channel.CurrentEligibleCount, &channel.CurrentMissingEligibleCount); err != nil {
 			return report, err
 		}
 		channel.CurrentStatus = evalLabDeliveryChannelStatus(channel)
@@ -338,7 +341,7 @@ func evalLabDeliveryChannelStatus(c EvalLabAuditDeliveryChannel) string {
 		return "suppressed"
 	case c.AcceptedSinceFixCount > 0 && c.LastAcceptedAt != nil && !c.LastAcceptedAt.Before(*c.EnabledAt):
 		return "provider_accepted"
-	case c.EligibleCount == 0 && c.AcceptedCount == 0 && c.SuppressedCount == 0 && c.FailedCount == 0 && c.LastAcceptedAt == nil && c.LastFailureAt == nil:
+	case c.CurrentEligibleCount == 0 && c.LifecycleDeliveryCount == 0:
 		return "no_target"
 	default:
 		return "no_success_since_fix"

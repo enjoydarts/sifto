@@ -100,8 +100,11 @@ func jevUpgradeShadowFn(client inngestgo.Client, db *pgxpool.Pool, keys *service
 				return nil, err
 			}
 			key, err := keys.GetAPIKey(callCtx, d.UserID, "jev")
-			if err != nil || key == nil || strings.TrimSpace(*key) == "" {
-				return &repository.JevShadowOutcome{Decision: "error", ErrorKind: "configuration_error"}, nil
+			if err != nil {
+				return &repository.JevShadowOutcome{Decision: "error", ErrorKind: "configuration_error", ErrorCode: "shadow_key_lookup_failed"}, nil
+			}
+			if key == nil || strings.TrimSpace(*key) == "" {
+				return &repository.JevShadowOutcome{Decision: "error", ErrorKind: "configuration_error", ErrorCode: "shadow_configuration_error"}, nil
 			}
 			callCtx, cancel := context.WithTimeout(callCtx, 30*time.Second)
 			defer cancel()
@@ -114,23 +117,27 @@ func jevUpgradeShadowFn(client inngestgo.Client, db *pgxpool.Pool, keys *service
 				evaluation, err = candidateClient.EvaluateFaithfulness(callCtx, *key, d.Title, d.Facts, d.Summary)
 			}
 			if err != nil {
-				return &repository.JevShadowOutcome{Decision: "error", ErrorKind: string(classifyJevEscalation(err)), RequestAttempted: true}, nil
+				return &repository.JevShadowOutcome{Decision: "error", ErrorKind: string(classifyJevEscalation(err)), ErrorCode: classifyShadowFailure(err), RequestAttempted: true}, nil
 			}
 			if evaluation == nil {
-				return &repository.JevShadowOutcome{Decision: "error", ErrorKind: "missing_evaluation", RequestAttempted: true}, nil
+				return &repository.JevShadowOutcome{Decision: "error", ErrorKind: "missing_evaluation", ErrorCode: "shadow_schema_invalid", RequestAttempted: true}, nil
 			}
 			gate := service.EvaluateJevGate(evaluation.Dimensions, evaluation.Signals, critical, d.Policy)
 			out := jevUpgradeOutcome(evaluation, gate)
 			if evaluation.Model != jevUpgradeShadowModel {
 				out.Decision, out.ErrorKind, out.PricingSource = "error", "returned_model_mismatch", "unknown_returned_model"
+				out.ErrorCode = "shadow_returned_model_mismatch"
 			}
 			return &out, nil
 		})
 		if err != nil || outcome == nil {
+			// The sample remains claimed. Inngest retries this durable step and
+			// its provider call result is retained by the step identity.
 			return false, err
 		}
 		return step.Run(ctx, "persist-jev-upgrade-shadow", func(callCtx context.Context) (bool, error) {
 			if err := repo.Complete(callCtx, d.UserID, d.SampleID, *outcome); err != nil {
+				log.Printf("jev upgrade shadow persistence failed code=shadow_persistence_database_error kind=%s", d.Kind)
 				return false, fmt.Errorf("persist Jev upgrade shadow: %w", err)
 			}
 			return true, nil

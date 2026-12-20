@@ -93,6 +93,28 @@ func TestD1ShadowRecoversFromTimeoutWithoutChangingCandidate(t *testing.T) {
 	}
 }
 
+func TestShadowFailureClassification(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{context.DeadlineExceeded, "shadow_timeout"},
+		{context.Canceled, "shadow_canceled"},
+		{&service.JevHTTPError{StatusCode: 429}, "shadow_rate_limited"},
+		{&service.JevHTTPError{StatusCode: 401}, "shadow_provider_authentication"},
+		{&service.JevHTTPError{StatusCode: 503}, "shadow_provider_unavailable"},
+		{&service.JevHTTPError{StatusCode: 400}, "shadow_provider_rejected"},
+		{&service.JevResponseError{Err: errors.New("private body")}, "shadow_schema_invalid"},
+		{&service.JevConfigurationError{Err: errors.New("private setting")}, "shadow_configuration_error"},
+		{errD1KeyLookup, "shadow_key_lookup_failed"},
+		{errors.New("unclassified private response"), "shadow_provider_error"},
+	} {
+		if got := classifyShadowFailure(tc.err); got != tc.want {
+			t.Errorf("%T: got %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
 func TestD1ShadowBoundsRetriesAndKeepsFinalTimeout(t *testing.T) {
 	calls := 0
 	var waits []time.Duration
@@ -122,7 +144,7 @@ func TestD1ShadowObservationKeepsFailedRequestBeforeSuccess(t *testing.T) {
 			if attempt != len(statuses) || processed != 1 || succeeded+failed != 1 {
 				t.Fatalf("attempt %d totals: %d processed, %d succeeded, %d failed", attempt, processed, succeeded, failed)
 			}
-			if attempt == 1 && (len(codes) != 1 || codes[0] != "shadow_evaluation_failed") {
+			if attempt == 1 && (len(codes) != 2 || codes[0] != "shadow_evaluation_failed" || codes[1] != "shadow_timeout") {
 				t.Fatalf("unexpected failure codes: %v", codes)
 			}
 		}

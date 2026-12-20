@@ -137,7 +137,7 @@ func registerEvaluationLabAuditTools(server *mcp.Server, deps EvalLabMCPDependen
 			})
 	}
 	if deps.Delivery != nil {
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_alert_delivery_status", Description: "Read tenant alert delivery and eligible-alert summaries. History uses outbox created_at in JST. Accepted means provider acceptance; final receipt is unknown.", Annotations: readOnly},
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_alert_delivery_status", Description: "Read tenant alert delivery and eligible-alert summaries. History uses outbox created_at in JST. Current channel status and current counts reflect the channel lifecycle at as_of, independently of the history filters. Accepted means provider acceptance; final receipt is unknown.", Annotations: readOnly},
 			func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabAuditDeliveryInput) (*mcp.CallToolResult, *evalLabAuditDeliveryResult, error) {
 				user, err := requireEvalLabMCPAdmin(ctx)
 				if err != nil {
@@ -175,7 +175,7 @@ func registerEvaluationLabAuditTools(server *mcp.Server, deps EvalLabMCPDependen
 			})
 	}
 	if deps.Jobs != nil {
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_lab_job_history", Description: "Read tenant Evaluation Lab execution observations, retries, and related artifacts by JST day. Artifacts are indirect evidence when tenant execution observations are absent.", Annotations: readOnly},
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_lab_job_history", Description: "Read tenant Evaluation Lab execution observations, retries, and related artifacts by JST day. Artifacts are indirect evidence when tenant execution observations are absent. Generic and detailed error codes can describe the same failed attempt; their counts overlap.", Annotations: readOnly},
 			func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabAuditJobsInput) (*mcp.CallToolResult, *evalLabAuditJobsResult, error) {
 				user, err := requireEvalLabMCPAdmin(ctx)
 				if err != nil {
@@ -344,8 +344,12 @@ func evalLabAuditDeliveryHealth(ctx context.Context, repo EvalLabMCPDeliveryRead
 	if len(s.Channels) > 0 {
 		var channelChecks []repository.EvalLabAuditCheck
 		for _, channel := range s.Channels {
-			c := repository.EvalLabAuditCheck{Key: channel.Channel, Status: "unknown", ReasonCodes: []string{channel.Channel + "_" + channel.Status}}
-			switch channel.Status {
+			status := channel.CurrentStatus
+			if status == "" {
+				status = channel.Status
+			}
+			c := repository.EvalLabAuditCheck{Key: channel.Channel, Status: "unknown", ReasonCodes: []string{channel.Channel + "_" + status}}
+			switch status {
 			case "disabled":
 				c.Status = "disabled"
 			case "configuration_stop", "attempts_exhausted", "failed":
@@ -353,7 +357,7 @@ func evalLabAuditDeliveryHealth(ctx context.Context, repo EvalLabMCPDeliveryRead
 			case "daily_quota", "retry_pending", "pending":
 				c.Status = "not_due"
 			case "suppressed":
-				c.Status = "degraded"
+				c.Status = "not_applicable"
 			case "no_target":
 				c.Status = "not_applicable"
 			case "provider_accepted":

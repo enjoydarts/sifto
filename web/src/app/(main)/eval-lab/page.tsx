@@ -11,6 +11,7 @@ import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, X
 import { DisplayValue, EvalLabAnalyticsPanels } from "./analytics-panels";
 import { AlertNotifications } from "./alert-notifications";
 import { JevShadowPanel } from "./jev-shadow-panel";
+import { EvalLabBudgetSummary, EvalLabDeliveryState } from "./audit-summary-panels";
 import { evalLabFieldLabel, evalLabMetricLabel, evalLabValueLabel, formatReviewWorkloadRate } from "./analytics-labels";
 
 type Tab = "overview" | "datasets" | "runs" | "compare" | "insights" | "alerts";
@@ -42,6 +43,8 @@ export default function EvalLabPage() {
   const [alerts, setAlerts] = useState<EvalAlert[]>([]);
   const [alertChannels, setAlertChannels] = useState<EvalLabAlertChannelSettings | null>(null);
   const [alertDeliveries, setAlertDeliveries] = useState<EvalLabAlertDelivery[]>([]);
+  const [budgetReport, setBudgetReport] = useState<Awaited<ReturnType<typeof api.getEvalLabBudget>> | null>(null);
+  const [deliverySummary, setDeliverySummary] = useState<Awaited<ReturnType<typeof api.getEvalLabDeliverySummary>> | null>(null);
   const [linkedAlertId, setLinkedAlertId] = useState("");
   const [signals, setSignals] = useState<EvalSignal[]>([]);
   const [changePoints, setChangePoints] = useState<Record<string, unknown>[]>([]);
@@ -98,12 +101,14 @@ export default function EvalLabPage() {
       setAllowed(capability.can_manage_eval_lab);
       if (!capability.can_manage_eval_lab) return;
       const start = new Date(Date.now() + 9 * 3600000 - lookback * 86400000).toISOString().slice(0, 10);
-      const [datasetRows, targetRows, runRows, alertRows, signalRows, changePointRows, scheduleRow, leadingSettingsRow, baselineRows, upgradeRows, productionBaselineRows, workloadRows, channelSettings, deliveries, shadowReport] = await Promise.all([
+      const [datasetRows, targetRows, runRows, alertRows, signalRows, changePointRows, scheduleRow, leadingSettingsRow, baselineRows, upgradeRows, productionBaselineRows, workloadRows, channelSettings, deliveries, shadowReport, budget, delivery] = await Promise.all([
         api.getEvalDatasets(), api.getEvalTargets(), api.getEvalRuns(), api.getEvalAlerts(), api.getEvalSignals(start), api.getEvalChangePoints(start), api.getEvalSchedule(), api.getEvalLeadingSettings(), api.getEvalBaselines(), api.getEvalUpgradeReviews(), api.getEvalLeadingBaselines(), api.getEvalEscalationWorkload(start), api.getEvalLabAlertChannels().catch(() => null), api.getEvalLabAlertDeliveries().catch(() => []), api.getEvalJevShadow().catch(() => null),
+        api.getEvalLabBudget().catch(() => null), api.getEvalLabDeliverySummary().catch(() => null),
       ]);
       setDatasets(datasetRows); setTargets(targetRows); setRuns(runRows); setAlerts(alertRows); setAlertChannels(channelSettings); setAlertDeliveries(deliveries ?? []); setSignals(signalRows ?? []); setChangePoints(changePointRows ?? []); setSchedule(scheduleRow); setLeadingSettings(leadingSettingsRow);
       setBaselines(baselineRows); setUpgradeReviews(upgradeRows); setProductionBaselines(productionBaselineRows ?? []); setWorkload(workloadRows);
       setJevShadow(shadowReport);
+      setBudgetReport(budget); setDeliverySummary(delivery);
       setTargetConfigs((current) => ({ ...Object.fromEntries(targetRows.map((target) => [target.id, JSON.stringify(target.config?.target ?? { max_output_tokens: 512, unknown_cost_cap_usd: 0 }, null, 2)])), ...current }));
       setDatasetId((current) => current || datasetRows[0]?.id || "");
     } catch (e) { setError(String(e)); }
@@ -360,6 +365,7 @@ export default function EvalLabPage() {
               <option value="candidate_compare">{t("evalLab.candidateRun")}</option><option value="current_config">{t("evalLab.currentConfig")}</option>
             </select><span className="self-center text-xs text-slate-500">{t("evalLab.scheduledDisabledNotice")}</span></div>
         </Panel>
+        <Panel title={t("evalLab.auditBudgetTitle")} icon={BarChart3}><EvalLabBudgetSummary report={budgetReport} t={t} /></Panel>
         <Panel title={t("evalLab.productionMonitoring")} icon={BarChart3}>
           <div className="flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={leadingSettings.enabled} onChange={(e) => setLeadingSettings({ ...leadingSettings, enabled: e.target.checked })} />{t("evalLab.enableLeadingSignals")}</label><button className="button-secondary" disabled={busy || !monitoringRulesValid} onClick={() => void act(() => api.updateEvalLeadingSettings(leadingSettings), "evalLab.saved")}>{t("evalLab.saveSchedule")}</button></div><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm">{t("evalLab.cusumAllowance")}<input type="number" min="0.001" max="0.999" step="0.01" className="field mt-1 block" value={leadingSettings.cusum_allowance} onChange={(e) => setLeadingSettings({ ...leadingSettings, cusum_allowance: Number(e.target.value) })} /></label><label className="text-sm">{t("evalLab.cusumThreshold")}<input type="number" min="0.001" max="10" step="0.01" className="field mt-1 block" value={leadingSettings.cusum_threshold} onChange={(e) => setLeadingSettings({ ...leadingSettings, cusum_threshold: Number(e.target.value) })} /></label></div><p className="mt-2 text-xs text-slate-500">{t("evalLab.leadingSettingsHelp")}</p>
         </Panel>
@@ -466,6 +472,7 @@ export default function EvalLabPage() {
       </Panel><Panel title={t("evalLab.upgradeReviews")} icon={ShieldCheck}><ul className="space-y-2">{upgradeReviews.map((review) => <li key={review.id} className="text-sm">{evalValue(review.review_status, t)} · {review.baseline_run_id.slice(0, 8)} → {review.candidate_run_id.slice(0, 8)} · {review.reason}</li>)}</ul>{!upgradeReviews.length && <Empty text={t("evalLab.emptyState")} />}</Panel></section>}
       {tab === "alerts" && <section className="mt-5"><Panel title={t("evalLab.alerts")} icon={AlertTriangle}>
         {alertChannels ? <AlertNotifications settings={alertChannels} saving={busy} onToggle={setAlertChannel} t={t} /> : <p className="mb-3 text-sm text-slate-500">{t("evalLab.alertChannelsUnavailable")}</p>}
+        <EvalLabDeliveryState report={deliverySummary} t={t} fmtDate={fmtDate} />
         <div className="space-y-2">{alerts.map((alert) => {
           const workloadEvidence = alert.evidence?.metric_unit === "logs_per_100_articles" ? alert.evidence : null;
           const observed = workloadEvidence ? formatReviewWorkloadRate(workloadEvidence.current_logs_per_100_articles) : alert.observed_value ?? "—";

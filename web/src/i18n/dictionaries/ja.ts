@@ -946,6 +946,8 @@ export const jaDict: Dict = {
   "settings.section.integrations": "連携",
   "settings.section.integrationsDescription": "外部サービスとの接続とデータ同期を管理します。",
   "settings.pixovueTitle": "Pixovue",
+  "settings.pixovueNewsTitle": "Pixovue ニュース",
+  "settings.pixovueNewsDescription": "過去24時間の要約済み記事をPixovueに表示するための専用読み取りトークンです。",
   "settings.pixovueDescription": "LLMの費用・処理状況などの読み取り専用連携を設定します。トークンをPixovueのサーバー設定に登録してください。",
   "settings.pixovueRotateConfirm": "現在のPixovueトークンを失効させて再発行しますか？",
   "settings.pixovueRevokeConfirm": "Pixovueの読み取りトークンを失効させますか？",

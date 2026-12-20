@@ -30,10 +30,15 @@ type pixovueUsageRepo interface {
 type PixovueIntegrationHandler struct {
 	tokens pixovueTokenRepo
 	usage  pixovueUsageRepo
+	prefix string
 }
 
 func NewPixovueIntegrationHandler(tokens pixovueTokenRepo, usage pixovueUsageRepo) *PixovueIntegrationHandler {
-	return &PixovueIntegrationHandler{tokens: tokens, usage: usage}
+	return &PixovueIntegrationHandler{tokens: tokens, usage: usage, prefix: "pxv_"}
+}
+
+func NewPixovueNewsTokenHandler(tokens pixovueTokenRepo) *PixovueIntegrationHandler {
+	return &PixovueIntegrationHandler{tokens: tokens, prefix: "pxn_"}
 }
 
 type pixovueTokenResponse struct {
@@ -53,7 +58,7 @@ func (h *PixovueIntegrationHandler) CreateToken(w http.ResponseWriter, r *http.R
 		writeRepoError(w, err)
 		return
 	}
-	token := "pxv_" + base64.RawURLEncoding.EncodeToString(randomPart)
+	token := h.prefix + base64.RawURLEncoding.EncodeToString(randomPart)
 	hash := sha256.Sum256([]byte(token))
 	lastFour := token[len(token)-4:]
 	status, err := h.tokens.ReplaceToken(r.Context(), userID, hash[:], lastFour)

@@ -372,6 +372,9 @@ export const api = {
   getPixovueTokenStatus: () => apiFetch<{ configured: boolean; created_at?: string | null; last_four?: string | null }>("/integrations/pixovue/token"),
   createPixovueToken: () => apiFetch<{ token: string; created_at: string; last_four: string }>("/integrations/pixovue/token", { method: "POST" }),
   revokePixovueToken: () => apiFetch<{ revoked: boolean }>("/integrations/pixovue/token", { method: "DELETE" }),
+  getPixovueNewsTokenStatus: () => apiFetch<{ configured: boolean; created_at?: string | null; last_four?: string | null }>("/integrations/pixovue/news/token"),
+  createPixovueNewsToken: () => apiFetch<{ token: string; created_at: string; last_four: string }>("/integrations/pixovue/news/token", { method: "POST" }),
+  revokePixovueNewsToken: () => apiFetch<{ revoked: boolean }>("/integrations/pixovue/news/token", { method: "DELETE" }),
   // Sources
   getSources: () => apiFetch<Source[]>("/sources"),
   getSourceItemStats: () => apiFetch<{ items: SourceItemStats[] }>("/sources/stats"),

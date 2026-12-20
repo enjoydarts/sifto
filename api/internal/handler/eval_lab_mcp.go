@@ -170,17 +170,18 @@ type evalLabMCPCompareResult struct {
 }
 
 type evalLabMCPJevShadowResult struct {
-	AsOf           time.Time                       `json:"as_of"`
-	Timezone       string                          `json:"timezone"`
-	Status         string                          `json:"status"`
-	Campaign       *evalLabMCPJevShadowCampaign    `json:"campaign"`
-	ReferenceModel string                          `json:"reference_model"`
-	CandidateModel string                          `json:"candidate_model"`
-	Days           []repository.JevShadowDay       `json:"days"`
-	Totals         repository.JevShadowTotals      `json:"totals"`
-	Reversals      map[string]int                  `json:"reversals"`
-	ReversalRate   *float64                        `json:"reversal_rate"`
-	Criteria       []repository.JevShadowCriterion `json:"criteria"`
+	AsOf           time.Time                        `json:"as_of"`
+	Timezone       string                           `json:"timezone"`
+	Status         string                           `json:"status"`
+	Campaign       *evalLabMCPJevShadowCampaign     `json:"campaign"`
+	ReferenceModel string                           `json:"reference_model"`
+	CandidateModel string                           `json:"candidate_model"`
+	Days           []repository.JevShadowDay        `json:"days"`
+	Totals         repository.JevShadowTotals       `json:"totals"`
+	Reversals      map[string]int                   `json:"reversals"`
+	ReversalRate   *float64                         `json:"reversal_rate"`
+	Criteria       []repository.JevShadowCriterion  `json:"criteria"`
+	ErrorCounts    []repository.JevShadowErrorCount `json:"error_counts"`
 }
 
 type evalLabMCPJevShadowCampaign struct {
@@ -224,10 +225,17 @@ func safeJevShadowReport(report *repository.JevShadowReport, asOf time.Time) eva
 	if report.Campaign != nil {
 		campaign = &evalLabMCPJevShadowCampaign{ID: report.Campaign.ID, ReferenceRunID: report.Campaign.ReferenceRunID, CandidateRunID: report.Campaign.CandidateRunID, StartAt: report.Campaign.StartAt, EndAt: report.Campaign.EndAt, StoppedAt: report.Campaign.StoppedAt}
 	}
+	errorCounts := make([]repository.JevShadowErrorCount, 0, len(report.ErrorCounts))
+	for _, entry := range report.ErrorCounts {
+		if (entry.Kind == "facts" || entry.Kind == "faithfulness") && entry.Count > 0 {
+			entry.Code = repository.SafeJevShadowErrorCode(entry.Code, "")
+			errorCounts = append(errorCounts, entry)
+		}
+	}
 	return evalLabMCPJevShadowResult{
 		AsOf: asOf.UTC(), Timezone: "Asia/Tokyo", Status: report.Status,
 		Campaign: campaign, ReferenceModel: report.ReferenceModel, CandidateModel: report.CandidateModel,
-		Days: report.Days, Totals: report.Totals, Reversals: reversals, ReversalRate: rate, Criteria: criteria,
+		Days: report.Days, Totals: report.Totals, Reversals: reversals, ReversalRate: rate, Criteria: criteria, ErrorCounts: errorCounts,
 	}
 }
 
@@ -357,7 +365,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			rows, err := analytics.ListArticleTaskCostAlerts(ctx, userID, from, until)
 			return nil, articleCostAlertsResult{Items: rows}, err
 		})
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_production_pairs", Description: "Read overall, series and unassigned production evaluator pairs in JST, with metric definition and publication cutoff. Archived v3 coverage is labeled legacy.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPPairInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_production_pairs", Description: "Read overall, series and unassigned production evaluator pairs in JST, with metric definition and publication cutoff. v3.1 coverage is valid planned pairs divided by all planned pairs, including unassigned; use summed overall numerators and denominators for multi-day coverage. Missing both is included in missing A and missing B, and unassigned can overlap with missing. Archived v3 coverage is labeled legacy.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPPairInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 			userID, err := requireEvalLabMCPAdmin(ctx)
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
@@ -374,10 +382,12 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
 				item := evaluationlab.Document{"local_date": row.LocalDate, "scope": row.Scope, "evaluation_type": row.EvaluationType, "series_key": row.SeriesKey, "a_provider": row.AProvider, "b_provider": row.BProvider, "a_model": row.AModel, "b_model": row.BModel, "a_fingerprint": row.AFingerprint, "b_fingerprint": row.BFingerprint, "attempts": row.Attempts, "planned_pairs": row.PlannedPairs, "valid_pairs": row.ValidPairs, "both_pass": row.BothPass, "a_only_pass": row.AOnlyPass, "b_only_pass": row.BOnlyPass, "both_review": row.BothReview, "missing_a": row.MissingA, "missing_b": row.MissingB, "unverified_material": row.UnverifiedMaterial, "unverified_attempts": row.UnverifiedAttempts, "planned_rate": row.PlannedRate, "pair_coverage": row.PairCoverage, "disagreement_rate": row.DisagreementRate, "a_pass_rate": row.APassRate, "b_pass_rate": row.BPassRate, "comparison_status": row.ComparisonStatus, "selection_basis": row.SelectionBasis, "as_of": row.AsOf, "revision": row.Revision, "metric_definition_version": row.MetricDefinitionVersion, "aggregation_level": row.AggregationLevel}
+				item["pair_coverage_definition"] = row.PairCoverageDefinition
 				if row.MetricDefinitionVersion == "v3.1" {
 					item["unassigned_planned_pairs"] = row.UnassignedPlannedPairs
 					item["unverified_configuration"] = row.UnverifiedConfiguration
 					item["missing_both"] = row.MissingBoth
+					item["missing_either"] = row.MissingEither
 					item["unplanned_valid_pairs"] = row.UnplannedValidPairs
 					item["unknown_plan_valid_pairs"] = row.UnknownPlanValidPairs
 				} else {

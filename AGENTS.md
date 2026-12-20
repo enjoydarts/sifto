@@ -13,6 +13,7 @@ See [Contributing](CONTRIBUTING.md) or [貢献ガイド](CONTRIBUTING.ja.md) for
 
 ## Project conventions
 
+- Keep internal operational documents and evaluation drafts in Obsidian.
 - Use `Asia/Tokyo` for the reporting date boundaries that already follow JST. Keep date filters consistent across daily, monthly, and model-level usage summaries.
 - Check the API, worker, web settings, and usage accounting when changing model providers. Verify schema enforcement, retries, fallback behavior, and empty responses for structured output.
 - Keep separate providers distinct in the [model catalog](shared/llm_catalog.json). List representative models and handle compatibility aliases in provider matching rules. Verify model names and prices before publishing changes.

@@ -53,23 +53,36 @@ type EvalLabAuditDeliveryReason struct {
 }
 
 type EvalLabAuditDeliveryChannel struct {
-	Channel                   string     `json:"channel"`
-	EnabledAt                 *time.Time `json:"enabled_at"`
-	Status                    string     `json:"status"`
-	EligibleCount             int        `json:"eligible_count"`
-	MissingEligibleCount      int        `json:"missing_eligible_count"`
-	PendingCount              int        `json:"pending_count"`
-	RetryPendingCount         int        `json:"retry_pending_count"`
-	LeasedCount               int        `json:"leased_count"`
-	QuotaBlockedCount         int        `json:"quota_blocked_count"`
-	AcceptedCount             int        `json:"provider_accepted_count"`
-	FailedCount               int        `json:"failed_count"`
-	ExhaustedCount            int        `json:"exhausted_count"`
-	ConfigurationStoppedCount int        `json:"configuration_stopped_count"`
-	SuppressedCount           int        `json:"suppressed_count"`
-	LastAcceptedAt            *time.Time `json:"last_accepted_at"`
-	AcceptedSinceFixCount     int        `json:"accepted_since_fix_count"`
-	LastFailureAt             *time.Time `json:"last_failure_at"`
+	Channel                          string     `json:"channel"`
+	EnabledAt                        *time.Time `json:"enabled_at"`
+	Status                           string     `json:"status"`
+	EligibleCount                    int        `json:"eligible_count"`
+	MissingEligibleCount             int        `json:"missing_eligible_count"`
+	PendingCount                     int        `json:"pending_count"`
+	RetryPendingCount                int        `json:"retry_pending_count"`
+	LeasedCount                      int        `json:"leased_count"`
+	QuotaBlockedCount                int        `json:"quota_blocked_count"`
+	AcceptedCount                    int        `json:"provider_accepted_count"`
+	FailedCount                      int        `json:"failed_count"`
+	ExhaustedCount                   int        `json:"exhausted_count"`
+	ConfigurationStoppedCount        int        `json:"configuration_stopped_count"`
+	SuppressedCount                  int        `json:"suppressed_count"`
+	LastAcceptedAt                   *time.Time `json:"last_accepted_at"`
+	AcceptedSinceFixCount            int        `json:"accepted_since_fix_count"`
+	LastFailureAt                    *time.Time `json:"last_failure_at"`
+	CurrentFailureCount              int        `json:"current_failure_count"`
+	CurrentExhaustedCount            int        `json:"current_exhausted_count"`
+	CurrentConfigurationStoppedCount int        `json:"current_configuration_stopped_count"`
+	HistoricalFailureCount           int        `json:"historical_failure_count"`
+	CurrentSuppressedCount           int        `json:"current_suppressed_count"`
+	CurrentPendingCount              int        `json:"current_pending_count"`
+	CurrentRetryPendingCount         int        `json:"current_retry_pending_count"`
+	CurrentLeasedCount               int        `json:"current_leased_count"`
+	CurrentQuotaBlockedCount         int        `json:"current_quota_blocked_count"`
+	CurrentMissingEligibleCount      int        `json:"current_missing_eligible_count"`
+	CurrentEligibleCount             int        `json:"current_eligible_count"`
+	LifecycleDeliveryCount           int        `json:"lifecycle_delivery_count"`
+	CurrentStatus                    string     `json:"current_status"`
 }
 
 type EvalLabAuditDeliverySummary struct {
@@ -200,6 +213,15 @@ func (r *EvalLabAlertDeliveryRepo) AuditDeliveries(ctx context.Context, user str
 		}
 		channelArgs := append([]any(nil), args...)
 		channelArgs[4] = channel.Channel
+		// A later provider acceptance supersedes historical terminal failures for
+		// this channel. The instrumentation boundary preserves uncertainty about
+		// older failures, and re-enabling begins a new delivery lifecycle.
+		if err := tx.QueryRow(ctx, `SELECT max(accepted_at),count(*) FILTER (WHERE accepted_at >= $4) FROM eval_lab_alert_deliveries
+   WHERE user_id=$1::uuid AND channel=$2 AND status='accepted' AND accepted_at<=$3`, user, channel.Channel, f.Window.AsOf, s.FailureEvidenceSince).Scan(&channel.LastAcceptedAt, &channel.AcceptedSinceFixCount); err != nil {
+			return report, err
+		}
+		boundary := latestDeliveryTime(s.FailureEvidenceSince, channel.EnabledAt, channel.LastAcceptedAt)
+		channelArgs = append(channelArgs, boundary)
 		if err := tx.QueryRow(ctx, `WITH `+evalLabAuditDeliveryQuota+`
    SELECT count(*) FILTER (WHERE d.status='pending'),
     count(*) FILTER (WHERE d.status='pending' AND d.attempt_count>0),
@@ -210,10 +232,34 @@ func (r *EvalLabAlertDeliveryRepo) AuditDeliveries(ctx context.Context, user str
     count(*) FILTER (WHERE d.status='failed' AND d.terminal_reason='configuration_stop'),
     count(*) FILTER (WHERE d.status='suppressed'),
     count(*) FILTER (WHERE COALESCE(q.reserved,0)>=10 AND ((d.status='pending' AND d.next_attempt_at<=$2) OR (d.status='leased' AND d.lease_until<=$2))),
-    max(d.last_failure_at)
+    count(*) FILTER (WHERE d.status='failed' AND COALESCE(d.last_failure_at,d.updated_at) < $9)
    FROM eval_lab_alert_deliveries d LEFT JOIN quota q ON d.channel=q.channel WHERE `+evalLabAuditDeliveryFilter, channelArgs...).Scan(
 			&channel.PendingCount, &channel.RetryPendingCount, &channel.LeasedCount, &channel.AcceptedCount, &channel.FailedCount, &channel.ExhaustedCount,
-			&channel.ConfigurationStoppedCount, &channel.SuppressedCount, &channel.QuotaBlockedCount, &channel.LastFailureAt); err != nil {
+			&channel.ConfigurationStoppedCount, &channel.SuppressedCount, &channel.QuotaBlockedCount, &channel.HistoricalFailureCount); err != nil {
+			return report, err
+		}
+		// The current channel state is evaluated across its lifecycle, independent
+		// of the requested history window and history filters.
+		if err := tx.QueryRow(ctx, `WITH quota AS (
+			SELECT count(*) AS reserved FROM eval_lab_alert_deliveries WHERE user_id=$1 AND channel=$2 AND
+			((status='accepted' AND accepted_at<=$3 AND (accepted_at AT TIME ZONE 'Asia/Tokyo')::date=($3::timestamptz AT TIME ZONE 'Asia/Tokyo')::date)
+			OR (status='leased' AND lease_until>$3))
+		), current_work AS (
+			SELECT d.*, COALESCE(d.last_failure_at,d.updated_at)>=$4 AND COALESCE(d.last_failure_at,d.updated_at)<=$3 AS recent_failure,
+				(d.status IN ('pending','leased') AND d.created_at>=coalesce($5::timestamptz,d.created_at)) AS outstanding
+			FROM eval_lab_alert_deliveries d WHERE d.user_id=$1 AND d.channel=$2 AND d.created_at<=$3
+		)
+		SELECT count(*) FILTER (WHERE status='failed' AND recent_failure),
+			count(*) FILTER (WHERE status='failed' AND recent_failure AND COALESCE(terminal_reason,failure_code)='attempts_exhausted'),
+			count(*) FILTER (WHERE status='failed' AND recent_failure AND terminal_reason='configuration_stop'),
+			count(*) FILTER (WHERE status='suppressed' AND updated_at>=$4 AND updated_at<=$3),
+			count(*) FILTER (WHERE outstanding AND status='pending'), count(*) FILTER (WHERE outstanding AND status='pending' AND attempt_count>0),
+			count(*) FILTER (WHERE outstanding AND status='leased'),
+			count(*) FILTER (WHERE outstanding AND (SELECT reserved FROM quota)>=10 AND ((status='pending' AND next_attempt_at<=$3) OR (status='leased' AND lease_until<=$3))),
+			max(last_failure_at) FILTER (WHERE last_failure_at<=$3),
+			count(*) FILTER (WHERE created_at>=coalesce($5::timestamptz,created_at))
+		FROM current_work`, user, channel.Channel, f.Window.AsOf, boundary, channel.EnabledAt).Scan(&channel.CurrentFailureCount, &channel.CurrentExhaustedCount, &channel.CurrentConfigurationStoppedCount, &channel.CurrentSuppressedCount,
+			&channel.CurrentPendingCount, &channel.CurrentRetryPendingCount, &channel.CurrentLeasedCount, &channel.CurrentQuotaBlockedCount, &channel.LastFailureAt, &channel.LifecycleDeliveryCount); err != nil {
 			return report, err
 		}
 		if err := tx.QueryRow(ctx, `WITH `+evalLabDeliveryCandidates+`
@@ -224,11 +270,14 @@ func (r *EvalLabAlertDeliveryRepo) AuditDeliveries(ctx context.Context, user str
 			f.Window.From, f.Window.AsOf, user, f.Window.Until, channel.Channel, f.Scope, f.AlertID).Scan(&channel.EligibleCount, &channel.MissingEligibleCount); err != nil {
 			return report, err
 		}
-		if err := tx.QueryRow(ctx, `SELECT max(accepted_at),count(*) FILTER (WHERE accepted_at >= $4) FROM eval_lab_alert_deliveries
-   WHERE user_id=$1::uuid AND channel=$2 AND status='accepted' AND accepted_at<=$3`, user, channel.Channel, f.Window.AsOf, s.FailureEvidenceSince).Scan(&channel.LastAcceptedAt, &channel.AcceptedSinceFixCount); err != nil {
+		if err := tx.QueryRow(ctx, `WITH `+evalLabDeliveryCandidates+`
+			SELECT count(*),count(*) FILTER (WHERE d.id IS NULL) FROM candidates c
+			LEFT JOIN eval_lab_alert_deliveries d ON d.user_id=c.user_id AND d.scope=c.scope AND d.alert_id=c.alert_id AND d.channel=c.channel AND d.created_at<=$2
+			WHERE c.user_id=$1::uuid AND c.channel=$3`, user, f.Window.AsOf, channel.Channel).Scan(&channel.CurrentEligibleCount, &channel.CurrentMissingEligibleCount); err != nil {
 			return report, err
 		}
-		channel.Status = evalLabDeliveryChannelStatus(channel)
+		channel.CurrentStatus = evalLabDeliveryChannelStatus(channel)
+		channel.Status = channel.CurrentStatus
 		s.Channels = append(s.Channels, channel)
 	}
 
@@ -276,25 +325,35 @@ func evalLabDeliveryChannelStatus(c EvalLabAuditDeliveryChannel) string {
 	switch {
 	case c.EnabledAt == nil:
 		return "disabled"
-	case c.ConfigurationStoppedCount > 0:
+	case c.CurrentConfigurationStoppedCount > 0:
 		return "configuration_stop"
-	case c.ExhaustedCount > 0:
+	case c.CurrentExhaustedCount > 0:
 		return "attempts_exhausted"
-	case c.FailedCount > 0:
+	case c.CurrentFailureCount > 0:
 		return "failed"
-	case c.QuotaBlockedCount > 0:
+	case c.CurrentQuotaBlockedCount > 0:
 		return "daily_quota"
-	case c.RetryPendingCount > 0:
+	case c.CurrentRetryPendingCount > 0:
 		return "retry_pending"
-	case c.PendingCount > 0 || c.MissingEligibleCount > 0 || c.LeasedCount > 0:
+	case c.CurrentPendingCount > 0 || c.CurrentMissingEligibleCount > 0 || c.CurrentLeasedCount > 0:
 		return "pending"
-	case c.EligibleCount == 0 && c.AcceptedCount == 0 && c.SuppressedCount == 0:
-		return "no_target"
-	case c.SuppressedCount > 0:
+	case c.CurrentSuppressedCount > 0:
 		return "suppressed"
-	case c.AcceptedSinceFixCount == 0:
-		return "no_success_since_fix"
-	default:
+	case c.AcceptedSinceFixCount > 0 && c.LastAcceptedAt != nil && !c.LastAcceptedAt.Before(*c.EnabledAt):
 		return "provider_accepted"
+	case c.CurrentEligibleCount == 0 && c.LifecycleDeliveryCount == 0:
+		return "no_target"
+	default:
+		return "no_success_since_fix"
 	}
+}
+
+func latestDeliveryTime(times ...*time.Time) time.Time {
+	var latest time.Time
+	for _, candidate := range times {
+		if candidate != nil && candidate.After(latest) {
+			latest = *candidate
+		}
+	}
+	return latest
 }

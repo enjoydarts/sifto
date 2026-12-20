@@ -207,6 +207,40 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 	}
 	window = originalWindow
 	exec(`UPDATE eval_runs SET status='completed' WHERE id=$1`, pinned)
+	// Golden usage and Jev upgrade shadow have different reference identities.
+	// A valid shadow sample deliberately has no run ID or case key in its log.
+	usageID, campaignID, sampleID, sourceID, articleID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	exec(`INSERT INTO llm_usage_logs(id,user_id,provider,model,purpose,execution_scope,eval_run_id,eval_case_key,created_at)
+		VALUES($1,$2,'jev','golden-model','evaluation_lab','evaluation_lab',$3,'1',$4)`, usageID, user, pinned, today.Add(3*time.Hour))
+	exec(`UPDATE eval_attempts a SET usage_log_id=$2 FROM eval_dataset_items i WHERE a.run_id=$1 AND a.dataset_item_id=i.id AND i.case_key='1' AND a.attempt=1`, pinned, usageID)
+	exec(`INSERT INTO sources(id,user_id,url,type) VALUES($1,$2,$3,'manual')`, sourceID, user, "https://example.invalid/"+sourceID)
+	exec(`INSERT INTO items(id,source_id,url) VALUES($1,$2,$3)`, articleID, sourceID, "https://example.invalid/"+articleID)
+	exec(`INSERT INTO eval_jev_shadow_campaigns(id,user_id,reference_run_id,candidate_run_id,start_at,end_at) VALUES($1,$2,$3,$4,$5,$6)`, campaignID, user, pinned, manual, today, today.AddDate(0, 0, 7))
+	exec(`INSERT INTO eval_jev_shadow_samples(id,campaign_id,user_id,item_id,kind,logical_trigger,material_hash,attempt,reserved_at,status,reference,candidate)
+		VALUES($1,$2,$3,$4,'facts','trigger','material',0,$5,'success','{}','{"request_attempted":true}')`, sampleID, campaignID, user, articleID, today.Add(2*time.Hour))
+	exec(`INSERT INTO llm_usage_logs(user_id,idempotency_key,provider,model,requested_model,purpose,execution_scope,pricing_source,input_tokens,estimated_cost_usd,created_at)
+		VALUES($1,$2,'jev','jev-1.16.0','jev-1.16.0','evaluation_lab','evaluation_lab','fixture',10,.004,$3)`, user, "jev-upgrade-shadow:"+sampleID, today.Add(3*time.Hour))
+	validReferences := find(audit(), "data_integrity").Evidence.(evalLabAuditIntegrityEvidence)
+	if validReferences.UnlinkedLabUsage != 0 || validReferences.GoldenLinkedUsage != 1 || validReferences.ShadowLinkedUsage != 1 || validReferences.ShadowReferenceInvalid != 0 {
+		t.Fatalf("valid shadow and Golden usage were incorrectly classified: %+v", validReferences)
+	}
+	budget = find(audit(), "queue_and_budget").Evidence.(evalLabAuditBudgetEvidence)
+	if budget.Shadow == nil || budget.Shadow.PeriodCalls != 1 || budget.Shadow.DailyCalls != 1 || budget.Shadow.PeriodKnownCostUSD != .004 || budget.Shadow.DailyReserved != 1 || budget.Shadow.DailyCallLimit == nil || *budget.Shadow.DailyCallLimit != 48 || budget.DailyProviderAttempts != 3 || budget.DailyKnownCostUSD != .03 {
+		t.Fatalf("shadow usage must stay outside the run budget: %+v", budget)
+	}
+	window = EvalLabAuditWindow{From: today.AddDate(0, 0, -1), Until: today, AsOf: today.Add(4 * time.Hour)}
+	budget = find(audit(), "queue_and_budget").Evidence.(evalLabAuditBudgetEvidence)
+	if budget.Shadow.PeriodCalls != 0 || budget.Shadow.DailyCalls != 1 || budget.Shadow.DailyReserved != 1 {
+		t.Fatalf("daily shadow budget must be independent of the historical window: %+v", budget.Shadow)
+	}
+	window = originalWindow
+	exec(`INSERT INTO llm_usage_logs(user_id,idempotency_key,provider,model,requested_model,purpose,execution_scope,pricing_source,created_at)
+		VALUES($1,$2,'jev','jev-1.16.0','jev-1.16.0','evaluation_lab','evaluation_lab','unknown',$3)`, user, "jev-upgrade-shadow:"+uuid.NewString(), today.Add(3*time.Hour))
+	exec(`INSERT INTO llm_usage_logs(user_id,provider,model,purpose,execution_scope,created_at) VALUES($1,'jev','golden-model','evaluation_lab','evaluation_lab',$2)`, user, today.Add(3*time.Hour))
+	invalidReferences := find(audit(), "data_integrity").Evidence.(evalLabAuditIntegrityEvidence)
+	if invalidReferences.ShadowReferenceInvalid != 1 || invalidReferences.GoldenUnlinkedUsage != 1 || invalidReferences.UnlinkedLabUsage != 2 {
+		t.Fatalf("missing shadow and Golden references must be distinguished: %+v", invalidReferences)
+	}
 
 	secondTarget := uuid.NewString()
 	exec(`INSERT INTO eval_targets(id,user_id,name,provider,model_id,config,enabled,approved_at)
@@ -323,10 +357,18 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 		($1,$2,$4,'facts','a','{"aggregation_level":"series","planned_pairs":20,"valid_pairs":3,"unplanned_valid_pairs":100,"missing_both":5}','v3.1')`, user, knownDay.Format(time.DateOnly), cutoff.Add(-time.Hour), cutoff)
 	exec(`INSERT INTO eval_evaluator_pair_days(user_id,local_date,as_of,evaluation_type,series_key,metrics)
  VALUES($1,$2,$3,'facts','overall','{"pair_coverage":1}')`, user, knownDay.Format(time.DateOnly), cutoff)
+	// A second date with a different denominator must be weighted by planned
+	// pairs, and a series/unassigned row must not be counted a second time.
+	exec(`INSERT INTO eval_pair_day_snapshots(user_id,local_date,as_of) VALUES($1,$2,$3)`, user, today.Format(time.DateOnly), cutoff)
+	exec(`INSERT INTO eval_evaluator_pair_days_v31(user_id,local_date,as_of,evaluation_type,series_key,metrics,metric_definition_version)
+		VALUES($1,$2,$3,'facts','overall','{"aggregation_level":"overall","planned_pairs":80,"valid_pairs":77,"missing_a":2,"missing_b":2,"missing_both":1,"unassigned_planned_pairs":3}','v3.1'),
+		($1,$2,$3,'facts','unassigned','{"aggregation_level":"unassigned","planned_pairs":3,"valid_pairs":0,"missing_a":2,"missing_b":2,"missing_both":1,"unassigned_planned_pairs":3}','v3.1'),
+		($1,$2,$3,'faithfulness','overall','{"aggregation_level":"overall","planned_pairs":0,"valid_pairs":0,"unplanned_valid_pairs":1}','v3.1')`, user, today.Format(time.DateOnly), cutoff)
 	detector := find(audit(), "detector_readiness").Evidence.(evalLabAuditDetectorEvidence)
-	if len(detector.PairCoverageByKind) != 1 || detector.PairCoverageByKind[0].Coverage == nil ||
-		*detector.PairCoverageByKind[0].Coverage != .15 || detector.PairCoverageByKind[0].PlannedPairs != 20 ||
-		detector.PairCoverageByKind[0].MissingBoth != 5 || detector.PairCoverageByKind[0].UnplannedValidPairs != 100 {
+	if len(detector.PairCoverageByKind) != 2 || detector.PairCoverageByKind[0].Coverage == nil ||
+		*detector.PairCoverageByKind[0].Coverage != .8 || detector.PairCoverageByKind[0].PlannedPairs != 100 || detector.PairCoverageByKind[0].ValidPairs != 80 ||
+		detector.PairCoverageByKind[0].MissingBoth != 6 || detector.PairCoverageByKind[0].UnassignedPlannedPairs != 3 || detector.PairCoverageByKind[0].UnplannedValidPairs != 100 ||
+		detector.PairCoverageByKind[1].Coverage != nil || detector.PairCoverageByKind[1].UnplannedValidPairs != 1 {
 		t.Fatalf("weighted pair coverage mixed definitions or duplicate series: %+v", detector)
 	}
 

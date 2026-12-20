@@ -185,6 +185,17 @@ func RegisterEvalLabRoutes(r chi.Router, store evaluationlab.Store, production *
 			registerEvalProductionRoutes(r, store, production)
 			registerEvalLabAlertNotificationRoutes(r, repository.NewEvalLabAlertDeliveryRepo(store.DB))
 			registerJevUpgradeShadowRoutes(r, repository.NewJevShadowRepo(store.DB))
+			r.Get("/budget", serveEval(func(user string, r *http.Request) (any, error) {
+				window := evalLabScreenAuditWindow(time.Now())
+				budget, err := repository.NewEvalLabAuditHealthRepo(store.DB).AuditBudget(r.Context(), user, window)
+				if err != nil {
+					return nil, err
+				}
+				return struct {
+					evalLabAuditMeta
+					repository.EvalLabAuditBudgetSnapshot
+				}{auditMeta(window), budget}, nil
+			}))
 			r.Get("/overview", serveEval(func(user string, r *http.Request) (any, error) {
 				ctx := r.Context()
 				schedule, err := store.Schedule(ctx, user)
@@ -271,6 +282,17 @@ func registerJevUpgradeShadowRoutes(r chi.Router, repo *repository.JevShadowRepo
 }
 
 func registerEvalLabAlertNotificationRoutes(r chi.Router, repo *repository.EvalLabAlertDeliveryRepo) {
+	r.Get("/alert-delivery-summary", serveEval(func(user string, r *http.Request) (any, error) {
+		window := evalLabScreenAuditWindow(time.Now())
+		report, err := repo.AuditDeliveries(r.Context(), user, repository.EvalLabAuditDeliveryFilter{Window: window, Limit: 1})
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			evalLabAuditMeta
+			Summary repository.EvalLabAuditDeliverySummary `json:"summary"`
+		}{auditMeta(window), report.Summary}, nil
+	}))
 	r.Get("/alert-channels", evalRead(func(ctx context.Context, user string) (repository.EvalLabAlertChannelSettings, error) {
 		return repo.GetEvalLabAlertChannelSettings(ctx, user)
 	}))
@@ -291,20 +313,37 @@ func registerEvalLabAlertNotificationRoutes(r chi.Router, repo *repository.EvalL
 		out := make([]evalLabAlertDeliveryView, 0, len(rows))
 		for _, row := range rows {
 			out = append(out, evalLabAlertDeliveryView{Scope: row.Scope, AlertID: row.AlertID, Channel: row.Channel,
-				Status: row.Status, FailureCode: row.FailureCode, AttemptCount: row.AttemptCount, AcceptedAt: row.AcceptedAt})
+				Status: row.Status, FailureCode: row.FailureCode, AttemptCount: row.AttemptCount, AcceptedAt: row.AcceptedAt,
+				LastFailureCode: row.LastFailureCode, TerminalReason: row.TerminalReason, FirstFailureAt: row.FirstFailureAt,
+				LastFailureAt: row.LastFailureAt, Retryable: row.Retryable, FailureStage: row.FailureStage, ProviderHTTPStatus: row.ProviderHTTPStatus})
 		}
 		return out, nil
 	}))
 }
 
 type evalLabAlertDeliveryView struct {
-	Scope        string     `json:"scope"`
-	AlertID      string     `json:"alert_id"`
-	Channel      string     `json:"channel"`
-	Status       string     `json:"status"`
-	FailureCode  *string    `json:"failure_code,omitempty"`
-	AttemptCount int        `json:"attempt_count"`
-	AcceptedAt   *time.Time `json:"accepted_at,omitempty"`
+	Scope              string     `json:"scope"`
+	AlertID            string     `json:"alert_id"`
+	Channel            string     `json:"channel"`
+	Status             string     `json:"status"`
+	FailureCode        *string    `json:"failure_code,omitempty"`
+	AttemptCount       int        `json:"attempt_count"`
+	AcceptedAt         *time.Time `json:"accepted_at,omitempty"`
+	LastFailureCode    *string    `json:"last_failure_code"`
+	TerminalReason     *string    `json:"terminal_reason"`
+	FirstFailureAt     *time.Time `json:"first_failure_at"`
+	LastFailureAt      *time.Time `json:"last_failure_at"`
+	Retryable          *bool      `json:"retryable"`
+	FailureStage       *string    `json:"failure_stage"`
+	ProviderHTTPStatus *int       `json:"provider_http_status"`
+}
+
+// The dashboard uses the same JST half-open date range as the auditor, with
+// today's partial activity included in the 30-day reporting window.
+func evalLabScreenAuditWindow(now time.Time) repository.EvalLabAuditWindow {
+	now = now.In(evalJST)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, evalJST)
+	return repository.EvalLabAuditWindow{From: today.AddDate(0, 0, -29), Until: today.AddDate(0, 0, 1), AsOf: now}
 }
 
 func registerEvalDatasetRoutes(r chi.Router, store evaluationlab.Store) {

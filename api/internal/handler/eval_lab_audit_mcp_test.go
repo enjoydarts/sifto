@@ -38,10 +38,27 @@ func (s *evalLabAuditStub) AuditDeliveries(_ context.Context, user string, f rep
 	s.user, s.delivery = user, f
 	at := f.Window.From.Add(time.Hour)
 	return repository.EvalLabAuditDeliveryReport{
-		Entries:   []repository.EvalLabAuditDelivery{{ID: "00000000-0000-4000-8000-000000000002", CreatedAt: at, Channel: "email"}},
-		Summary:   repository.EvalLabAuditDeliverySummary{EmailEnabledAt: &at, FailedCount: 1, Total: 1},
+		Entries: []repository.EvalLabAuditDelivery{{ID: "00000000-0000-4000-8000-000000000002", CreatedAt: at, Channel: "email"}},
+		Summary: repository.EvalLabAuditDeliverySummary{EmailEnabledAt: &at, FailedCount: 1, Total: 1,
+			Channels: []repository.EvalLabAuditDeliveryChannel{{Channel: "email", EnabledAt: &at, Status: "attempts_exhausted", CurrentStatus: "provider_accepted", ExhaustedCount: 1, HistoricalFailureCount: 1, AcceptedSinceFixCount: 1}}},
 		Truncated: f.AfterID == "",
 	}, s.deliveryErr
+}
+
+func TestEvalLabAuditDeliveryHealthUsesCurrentStatus(t *testing.T) {
+	user := "00000000-0000-4000-8000-000000000001"
+	stub := &evalLabAuditStub{}
+	session := openEvalLabAuditSession(t, user, "admin@example.test", stub)
+	r, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_lab_health", Arguments: map[string]any{}})
+	if err != nil || r.IsError {
+		t.Fatalf("health call failed: %+v %v", r, err)
+	}
+	checks := r.StructuredContent.(map[string]any)["checks"].([]any)
+	check := checks[len(checks)-1].(map[string]any)
+	if check["key"] != "alert_delivery" || check["status"] != "healthy" {
+		t.Fatalf("historical exhausted delivery contaminated current health: %#v", check)
+	}
+	_ = session.Close()
 }
 
 func (s *evalLabAuditStub) AuditJobs(_ context.Context, user string, f repository.EvalLabAuditJobFilter) (repository.EvalLabAuditJobReport, error) {

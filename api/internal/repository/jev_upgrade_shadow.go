@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,9 @@ var ErrJevShadowConflict = errors.New("Jev Shadow requires a full, comparable 1.
 
 const jevShadowReferenceModel = "jev-1.14.0"
 const jevShadowCandidateModel = "jev-1.16.0"
+
+// The sample uniqueness constraint allows one reservation per kind per hour.
+const jevShadowDailyReservationLimit = 2 * 24
 
 var jevShadowJST = time.FixedZone("JST", 9*3600)
 
@@ -32,6 +36,7 @@ type JevShadowOutcome struct {
 	Decision         string                        `json:"decision"`
 	Dimensions       map[string]JevShadowDimension `json:"dimensions"`
 	ErrorKind        string                        `json:"error_kind,omitempty"`
+	ErrorCode        string                        `json:"error_code,omitempty"`
 	InputTokens      int                           `json:"input_tokens"`
 	OutputTokens     int                           `json:"output_tokens"`
 	EstimatedCostUSD float64                       `json:"estimated_cost_usd"`
@@ -85,15 +90,47 @@ type JevShadowTotals struct {
 	Errors  int `json:"errors"`
 }
 
+type JevShadowErrorCount struct {
+	Kind  string `json:"kind"`
+	Code  string `json:"code"`
+	Count int    `json:"count"`
+}
+
 type JevShadowReport struct {
-	Status         string               `json:"status"`
-	Campaign       *JevShadowCampaign   `json:"campaign"`
-	ReferenceModel string               `json:"reference_model"`
-	CandidateModel string               `json:"candidate_model"`
-	Days           []JevShadowDay       `json:"days"`
-	Totals         JevShadowTotals      `json:"totals"`
-	Reversals      map[string]int       `json:"reversals"`
-	Criteria       []JevShadowCriterion `json:"criteria"`
+	Status         string                `json:"status"`
+	Campaign       *JevShadowCampaign    `json:"campaign"`
+	ReferenceModel string                `json:"reference_model"`
+	CandidateModel string                `json:"candidate_model"`
+	Days           []JevShadowDay        `json:"days"`
+	Totals         JevShadowTotals       `json:"totals"`
+	Reversals      map[string]int        `json:"reversals"`
+	Criteria       []JevShadowCriterion  `json:"criteria"`
+	ErrorCounts    []JevShadowErrorCount `json:"error_counts"`
+}
+
+// Closed vocabulary for both newly classified errors and historical coarse
+// codes. Never expose arbitrary persisted provider text through audit APIs.
+func SafeJevShadowErrorCode(code, legacy string) string {
+	switch code {
+	case "shadow_timeout", "shadow_rate_limited", "shadow_provider_authentication", "shadow_provider_unavailable",
+		"shadow_provider_rejected", "shadow_transport_error", "shadow_configuration_error", "shadow_provider_error",
+		"shadow_schema_invalid", "shadow_canceled", "shadow_returned_model_mismatch", "shadow_failure_unknown", "shadow_key_lookup_failed":
+		return code
+	}
+	switch legacy {
+	case "timeout":
+		return "shadow_timeout"
+	case "http_error":
+		return "shadow_provider_error"
+	case "schema_error", "missing_evaluation":
+		return "shadow_schema_invalid"
+	case "configuration_error":
+		return "shadow_configuration_error"
+	case "returned_model_mismatch":
+		return "shadow_returned_model_mismatch"
+	default:
+		return "shadow_failure_unknown"
+	}
 }
 
 func (r *JevShadowRepo) Start(ctx context.Context, user, reference, candidate string, now time.Time) (JevShadowCampaign, error) {
@@ -205,12 +242,15 @@ func (r *JevShadowRepo) Complete(ctx context.Context, user, id string, outcome J
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if outcome.ErrorKind != "" || outcome.ErrorCode != "" {
+		outcome.ErrorCode = SafeJevShadowErrorCode(outcome.ErrorCode, outcome.ErrorKind)
+	}
 	body, err := json.Marshal(outcome)
 	if err != nil {
 		return err
 	}
 	status := "error"
-	if outcome.ErrorKind == "" && outcome.Model == jevShadowCandidateModel && (outcome.Decision == "accepted" || outcome.Decision == "escalated") {
+	if outcome.ErrorKind == "" && outcome.ErrorCode == "" && outcome.Model == jevShadowCandidateModel && (outcome.Decision == "accepted" || outcome.Decision == "escalated") {
 		status = "success"
 	}
 	var sampleID string
@@ -238,7 +278,7 @@ func (r *JevShadowRepo) Complete(ctx context.Context, user, id string, outcome J
 }
 
 func (r *JevShadowRepo) Report(ctx context.Context, user string, now time.Time) (*JevShadowReport, error) {
-	out := &JevShadowReport{Status: "idle", ReferenceModel: jevShadowReferenceModel, CandidateModel: jevShadowCandidateModel, Days: []JevShadowDay{}, Criteria: []JevShadowCriterion{}, Reversals: map[string]int{"both_pass": 0, "reference_only": 0, "candidate_only": 0, "both_review": 0}}
+	out := &JevShadowReport{Status: "idle", ReferenceModel: jevShadowReferenceModel, CandidateModel: jevShadowCandidateModel, Days: []JevShadowDay{}, Criteria: []JevShadowCriterion{}, ErrorCounts: []JevShadowErrorCount{}, Reversals: map[string]int{"both_pass": 0, "reference_only": 0, "candidate_only": 0, "both_review": 0}}
 	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -284,6 +324,34 @@ func (r *JevShadowRepo) Report(ctx context.Context, user string, now time.Time) 
 		out.Totals.Missing += day.Missing
 		out.Totals.Errors += day.Errors
 	}
+	rows, err = tx.Query(ctx, `SELECT kind,coalesce(candidate->>'error_code',''),coalesce(candidate->>'error_kind',''),count(*)
+		FROM eval_jev_shadow_samples WHERE campaign_id=$1 AND user_id=$2 AND status='error' GROUP BY 1,2,3`, campaign.ID, user)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[[2]string]int{}
+	for rows.Next() {
+		var kind, code, legacy string
+		var n int
+		if err := rows.Scan(&kind, &code, &legacy, &n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		counts[[2]string{kind, SafeJevShadowErrorCode(code, legacy)}] += n
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for key, n := range counts {
+		out.ErrorCounts = append(out.ErrorCounts, JevShadowErrorCount{Kind: key[0], Code: key[1], Count: n})
+	}
+	sort.Slice(out.ErrorCounts, func(i, j int) bool {
+		if out.ErrorCounts[i].Kind != out.ErrorCounts[j].Kind {
+			return out.ErrorCounts[i].Kind < out.ErrorCounts[j].Kind
+		}
+		return out.ErrorCounts[i].Code < out.ErrorCounts[j].Code
+	})
 	var outBothPass, outReferenceOnly, outCandidateOnly, outBothReview int
 	err = tx.QueryRow(ctx, `SELECT count(*) FILTER(WHERE reference->>'decision'='accepted' AND candidate->>'decision'='accepted'),
 		count(*) FILTER(WHERE reference->>'decision'='accepted' AND candidate->>'decision'='escalated'),

@@ -49,3 +49,33 @@ func TestPixovueIntegrationAuthRejectsMalformedToken(t *testing.T) {
 		t.Fatalf("malformed token result = status %d, handler called=%v", response.Code, called)
 	}
 }
+
+func TestPixovueNewsScopeCannotUseCostToken(t *testing.T) {
+	newsToken := "pxn_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	costToken := "pxv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	newsHash := sha256.Sum256([]byte(newsToken))
+	costHash := sha256.Sum256([]byte(costToken))
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if GetUserID(r) != "owner" {
+			t.Fatal("wrong tenant")
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	for _, tc := range []struct {
+		handler http.Handler
+		token   string
+		status  int
+	}{
+		{PixovueNewsAuth(pixovueTokenLookupFake{hash: newsHash[:], userID: "owner"})(next), newsToken, 200},
+		{PixovueNewsAuth(pixovueTokenLookupFake{hash: costHash[:], userID: "owner"})(next), costToken, 401},
+		{PixovueIntegrationAuth(pixovueTokenLookupFake{hash: newsHash[:], userID: "owner"})(next), newsToken, 401},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/integrations/pixovue/news", nil)
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		rec := httptest.NewRecorder()
+		tc.handler.ServeHTTP(rec, req)
+		if rec.Code != tc.status {
+			t.Fatalf("status = %d, expected %d", rec.Code, tc.status)
+		}
+	}
+}

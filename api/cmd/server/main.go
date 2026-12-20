@@ -81,6 +81,10 @@ func main() {
 		)
 		r.With(chimiddleware.Timeout(12*time.Second), middleware.PixovueIntegrationAuth(repository.NewPixovueIntegrationRepo(pixovueReadPool)), rateLimiter.Middleware).
 			Get("/api/integrations/pixovue/summary", pixovueSummary.Summary)
+		newsRepo := repository.NewPixovueNewsRepo(pixovueReadPool)
+		pixovueNews := handler.NewPixovueNewsHandler(newsRepo)
+		r.With(chimiddleware.Timeout(6*time.Second), middleware.PixovueNewsAuth(newsRepo), rateLimiter.Middleware).
+			Get("/api/integrations/pixovue/news", pixovueNews.News)
 	}
 
 	for _, m := range modules {

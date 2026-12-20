@@ -945,6 +945,8 @@ export const enDict: Dict = {
   "settings.section.integrations": "Integrations",
   "settings.section.integrationsDescription": "Manage external connections and data sync.",
   "settings.pixovueTitle": "Pixovue",
+  "settings.pixovueNewsTitle": "Pixovue News",
+  "settings.pixovueNewsDescription": "A dedicated read token for displaying your summarized articles from the past 24 hours on Pixovue.",
   "settings.pixovueDescription": "Configure read-only access to LLM costs and processing summaries. Store the token in the Pixovue server configuration.",
   "settings.pixovueRotateConfirm": "Revoke the existing Pixovue token and create a replacement?",
   "settings.pixovueRevokeConfirm": "Revoke the Pixovue read token?",

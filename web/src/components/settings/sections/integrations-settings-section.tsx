@@ -207,6 +207,7 @@ export default function IntegrationsSettingsSection({
         </form>
       </SectionCard>
       <PixovueIntegrationCard t={t} />
+      <PixovueIntegrationCard t={t} news />
     </div>
   );
 }

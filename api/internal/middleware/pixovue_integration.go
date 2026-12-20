@@ -12,6 +12,14 @@ type pixovueTokenLookup interface {
 }
 
 func PixovueIntegrationAuth(tokens pixovueTokenLookup) func(http.Handler) http.Handler {
+	return pixovueScopedAuth(tokens, "pxv_")
+}
+
+func PixovueNewsAuth(tokens pixovueTokenLookup) func(http.Handler) http.Handler {
+	return pixovueScopedAuth(tokens, "pxn_")
+}
+
+func pixovueScopedAuth(tokens pixovueTokenLookup, prefix string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "private, no-store")
@@ -21,7 +29,7 @@ func PixovueIntegrationAuth(tokens pixovueTokenLookup) func(http.Handler) http.H
 				return
 			}
 			token := strings.TrimPrefix(header, "Bearer ")
-			if !validPixovueToken(token) {
+			if !validScopedPixovueToken(token, prefix) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
@@ -38,7 +46,11 @@ func PixovueIntegrationAuth(tokens pixovueTokenLookup) func(http.Handler) http.H
 }
 
 func validPixovueToken(token string) bool {
-	if len(token) != 47 || !strings.HasPrefix(token, "pxv_") {
+	return validScopedPixovueToken(token, "pxv_")
+}
+
+func validScopedPixovueToken(token, prefix string) bool {
+	if len(token) != 47 || !strings.HasPrefix(token, prefix) {
 		return false
 	}
 	for _, char := range token[4:] {

@@ -8,8 +8,8 @@ import { api } from "@/lib/api";
 
 type Translate = (key: string, fallback?: string) => string;
 
-export default function PixovueIntegrationCard({ t }: { t: Translate }) {
-  const status = useQuery({ queryKey: ["pixovue-integration"], queryFn: api.getPixovueTokenStatus, staleTime: 30_000 });
+export default function PixovueIntegrationCard({ t, news = false }: { t: Translate; news?: boolean }) {
+  const status = useQuery({ queryKey: ["pixovue-integration", news], queryFn: news ? api.getPixovueNewsTokenStatus : api.getPixovueTokenStatus, staleTime: 30_000 });
   const [pending, setPending] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -22,7 +22,7 @@ export default function PixovueIntegrationCard({ t }: { t: Translate }) {
     setMessage(null);
     setToken(null);
     try {
-      const result = await api.createPixovueToken();
+      const result = await (news ? api.createPixovueNewsToken() : api.createPixovueToken());
       setToken(result.token);
       await status.refetch();
     } catch {
@@ -39,7 +39,7 @@ export default function PixovueIntegrationCard({ t }: { t: Translate }) {
     setMessage(null);
     setToken(null);
     try {
-      await api.revokePixovueToken();
+      await (news ? api.revokePixovueNewsToken() : api.revokePixovueToken());
       await status.refetch();
     } catch {
       setFailed(true);
@@ -62,9 +62,9 @@ export default function PixovueIntegrationCard({ t }: { t: Translate }) {
     <SectionCard>
       <h3 className="inline-flex items-center gap-2 text-base font-semibold text-[var(--color-editorial-ink)]">
         <KeyRound className="size-4 text-[var(--color-editorial-ink-faint)]" aria-hidden="true" />
-        {t("settings.pixovueTitle")}
+        {news ? t("settings.pixovueNewsTitle") : t("settings.pixovueTitle")}
       </h3>
-      <p className="mt-2 text-sm text-[var(--color-editorial-ink-soft)]">{t("settings.pixovueDescription")}</p>
+      <p className="mt-2 text-sm text-[var(--color-editorial-ink-soft)]">{news ? t("settings.pixovueNewsDescription") : t("settings.pixovueDescription")}</p>
       {status.isPending ? <p className="mt-3 text-sm">{t("common.loading")}</p> : null}
       {status.isError || failed ? <p className="mt-3 text-sm text-red-600" role="alert">{t("settings.pixovueError")}</p> : null}
       {status.data ? (

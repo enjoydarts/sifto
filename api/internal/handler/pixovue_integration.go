@@ -5,6 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"time"
 
@@ -20,8 +23,8 @@ type pixovueTokenRepo interface {
 
 type pixovueUsageRepo interface {
 	UsageSummary(context.Context, string, time.Time, time.Time) (repository.PixovueUsageSummary, error)
-	GetMCPProcessingStats(context.Context, string, repository.MCPOperationsQuery) (repository.MCPProcessingStats, error)
-	GetMCPQualityMetrics(context.Context, string, repository.MCPOperationsQuery) ([]repository.MCPQualityMetrics, error)
+	PixovueProcessingSummary(context.Context, string, time.Time, time.Time) (repository.PixovueProcessingSummary, error)
+	PixovueQualitySummary(context.Context, string, time.Time, time.Time) ([]repository.MCPQualityMetrics, error)
 }
 
 type PixovueIntegrationHandler struct {
@@ -108,7 +111,7 @@ func (h *PixovueIntegrationHandler) Summary(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
 	defer cancel()
 	location, err := time.LoadLocation("Asia/Tokyo")
 	if err != nil {
@@ -118,34 +121,32 @@ func (h *PixovueIntegrationHandler) Summary(w http.ResponseWriter, r *http.Reque
 	now := time.Now().In(location)
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, location)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, location)
-	todayQuery := pixovuePeriodQuery(todayStart, now)
-	monthQuery := pixovuePeriodQuery(monthStart, now)
-	today, err := h.periodSummary(ctx, userID, now.Format("2006-01-02"), todayStart, now, todayQuery)
+	today, err := h.periodSummary(ctx, userID, now.Format("2006-01-02"), todayStart, now)
 	if err != nil {
-		writeRepoError(w, err)
+		writePixovueSummaryError(w, err)
 		return
 	}
-	month, err := h.periodSummary(ctx, userID, now.Format("2006-01"), monthStart, now, monthQuery)
+	month, err := h.periodSummary(ctx, userID, now.Format("2006-01"), monthStart, now)
 	if err != nil {
-		writeRepoError(w, err)
+		writePixovueSummaryError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, pixovueSummaryResponse{AsOf: now.Format(time.RFC3339), AsOfJST: now.Format("2006-01-02"), Today: today, Month: month})
 }
 
-func (h *PixovueIntegrationHandler) periodSummary(ctx context.Context, userID, periodKey string, start, end time.Time, query repository.MCPOperationsQuery) (pixovuePeriodSummary, error) {
+func (h *PixovueIntegrationHandler) periodSummary(ctx context.Context, userID, periodKey string, start, end time.Time) (pixovuePeriodSummary, error) {
 	usage, err := h.usage.UsageSummary(ctx, userID, start, end)
 	if err != nil {
-		return pixovuePeriodSummary{}, err
+		return pixovuePeriodSummary{}, &pixovueSummaryQueryError{stage: "usage", err: err}
 	}
-	stats, err := h.usage.GetMCPProcessingStats(ctx, userID, query)
+	stats, err := h.usage.PixovueProcessingSummary(ctx, userID, start, end)
 	if err != nil {
-		return pixovuePeriodSummary{}, err
+		return pixovuePeriodSummary{}, &pixovueSummaryQueryError{stage: "processing", err: err}
 	}
-	quality, err := h.usage.GetMCPQualityMetrics(ctx, userID, query)
+	quality, err := h.usage.PixovueQualitySummary(ctx, userID, start, end)
 	if err != nil {
-		return pixovuePeriodSummary{}, err
+		return pixovuePeriodSummary{}, &pixovueSummaryQueryError{stage: "quality", err: err}
 	}
 	return pixovuePeriodSummary{
 		PeriodJST: periodKey, UsageCalls: usage.Calls, EstimatedCostUSD: usage.EstimatedCostUSD,
@@ -153,6 +154,25 @@ func (h *PixovueIntegrationHandler) periodSummary(ctx context.Context, userID, p
 	}, nil
 }
 
-func pixovuePeriodQuery(start, end time.Time) repository.MCPOperationsQuery {
-	return repository.MCPOperationsQuery{Since: start, Until: end, Timezone: "Asia/Tokyo", Granularity: "day"}
+type pixovueSummaryQueryError struct {
+	stage string
+	err   error
+}
+
+func (e *pixovueSummaryQueryError) Error() string { return e.stage + " summary query failed" }
+func (e *pixovueSummaryQueryError) Unwrap() error { return e.err }
+
+func writePixovueSummaryError(w http.ResponseWriter, err error) {
+	stage := "unknown"
+	var queryErr *pixovueSummaryQueryError
+	if errors.As(err, &queryErr) {
+		stage = queryErr.stage
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		log.Printf("Pixovue summary failed stage=%s timeout=true", stage)
+		http.Error(w, "summary temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	log.Printf("Pixovue summary failed stage=%s timeout=false", stage)
+	writeRepoError(w, fmt.Errorf("Pixovue summary %s query error", stage))
 }

@@ -54,9 +54,10 @@ func (evalLabMCPAnalyticsTestProduction) CompareInputComposition(context.Context
 }
 func (evalLabMCPAnalyticsTestProduction) ListProductionPairsAsOf(_ context.Context, _ string, _, _ time.Time, version string, cutoff *time.Time) ([]repository.ProductionEvaluatorPairDay, error) {
 	if version == "v3" {
-		return []repository.ProductionEvaluatorPairDay{{MetricDefinitionVersion: "v3", AggregationLevel: "legacy", ComparisonStatus: "legacy_definition", LegacyComparisonStatus: "insufficient_data", PlannedPairs: 100, ValidPairs: 50}}, nil
+		return []repository.ProductionEvaluatorPairDay{{MetricDefinitionVersion: "v3", PairCoverageDefinition: "legacy_v3_observed_series", AggregationLevel: "legacy", ComparisonStatus: "legacy_definition", LegacyComparisonStatus: "insufficient_data", PlannedPairs: 100, ValidPairs: 50}}, nil
 	}
-	row := repository.ProductionEvaluatorPairDay{MetricDefinitionVersion: "v3.1", AggregationLevel: "overall", PlannedPairs: 100, ValidPairs: 98, UnassignedPlannedPairs: 2, MissingBoth: 1}
+	missingEither := 2
+	row := repository.ProductionEvaluatorPairDay{MetricDefinitionVersion: "v3.1", PairCoverageDefinition: "valid_planned_pairs_over_all_planned_pairs", AggregationLevel: "overall", PlannedPairs: 100, ValidPairs: 98, UnassignedPlannedPairs: 2, MissingA: 1, MissingB: 2, MissingBoth: 1, MissingEither: &missingEither}
 	if cutoff != nil {
 		row.AsOf = *cutoff
 	}
@@ -315,7 +316,7 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 		t.Fatalf("pair history read: %v %v", pairs, err)
 	}
 	row := pairs.StructuredContent.(map[string]any)["items"].([]any)[0].(map[string]any)
-	if row["metric_definition_version"] != "v3.1" || row["aggregation_level"] != "overall" || row["unassigned_planned_pairs"] != json.Number("2") || row["missing_both"] != json.Number("1") {
+	if row["metric_definition_version"] != "v3.1" || row["aggregation_level"] != "overall" || row["unassigned_planned_pairs"] != json.Number("2") || row["missing_both"] != json.Number("1") || row["missing_either"] != json.Number("2") || row["pair_coverage_definition"] != "valid_planned_pairs_over_all_planned_pairs" {
 		t.Fatalf("pair projection: %v", row)
 	}
 	legacy, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_production_pairs", Arguments: map[string]any{"metric_definition_version": "v3"}})
@@ -323,8 +324,11 @@ func TestEvaluationLabMCPToolsRequireAdminAndScopeResults(t *testing.T) {
 		t.Fatalf("legacy pair read: %v %v", legacy, err)
 	}
 	old := legacy.StructuredContent.(map[string]any)["items"].([]any)[0].(map[string]any)
-	if _, ok := old["missing_both"]; ok || old["comparison_status"] != "legacy_definition" {
+	if _, ok := old["missing_both"]; ok || old["comparison_status"] != "legacy_definition" || old["pair_coverage_definition"] != "legacy_v3_observed_series" {
 		t.Fatalf("legacy evidence misrepresented: %v", old)
+	}
+	if _, ok := old["missing_either"]; ok {
+		t.Fatalf("legacy evidence exposes v3.1 missing-either count: %v", old)
 	}
 	regression, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_eval_regression_metrics", Arguments: map[string]any{"include_case_audit": true, "limit": 1}})
 	if err != nil || regression.IsError {

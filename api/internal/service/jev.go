@@ -172,6 +172,18 @@ type JevHTTPError struct {
 	RetryAfter time.Duration
 }
 
+// These types preserve the provider error message for existing callers while
+// allowing observers to classify failures without persisting raw errors.
+type JevResponseError struct{ Err error }
+
+func (e *JevResponseError) Error() string { return e.Err.Error() }
+func (e *JevResponseError) Unwrap() error { return e.Err }
+
+type JevConfigurationError struct{ Err error }
+
+func (e *JevConfigurationError) Error() string { return e.Err.Error() }
+func (e *JevConfigurationError) Unwrap() error { return e.Err }
+
 func (e *JevHTTPError) Error() string {
 	return fmt.Sprintf("%s HTTP status=%d", e.Provider, e.StatusCode)
 }
@@ -240,14 +252,14 @@ func (c *JevClient) evaluate(ctx context.Context, apiKey string, state any, ques
 		} `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-		return nil, fmt.Errorf("decode %s response: %w", c.providerName, err)
+		return nil, &JevResponseError{Err: fmt.Errorf("decode %s response: %w", c.providerName, err)}
 	}
 	if strings.TrimSpace(decoded.Model) == "" || len(decoded.Answers) != len(questions) {
-		return nil, fmt.Errorf("invalid %s response", c.providerName)
+		return nil, &JevResponseError{Err: fmt.Errorf("invalid %s response", c.providerName)}
 	}
 	for name := range questions {
 		if _, ok := decoded.Answers[name]; !ok {
-			return nil, fmt.Errorf("missing %s answer %s", c.providerName, name)
+			return nil, &JevResponseError{Err: fmt.Errorf("missing %s answer %s", c.providerName, name)}
 		}
 	}
 	dimensions := make(map[string]JevDimension)
@@ -255,7 +267,7 @@ func (c *JevClient) evaluate(ctx context.Context, apiKey string, state any, ques
 	for name, raw := range decoded.Answers {
 		question, ok := questions[name].(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("invalid %s question %s", c.providerName, name)
+			return nil, &JevConfigurationError{Err: fmt.Errorf("invalid %s question %s", c.providerName, name)}
 		}
 		var answer struct {
 			Type          string             `json:"type"`
@@ -266,26 +278,26 @@ func (c *JevClient) evaluate(ctx context.Context, apiKey string, state any, ques
 			Noul          float64            `json:"noul"`
 		}
 		if err := json.Unmarshal(raw, &answer); err != nil {
-			return nil, fmt.Errorf("decode %s answer %s: %w", c.providerName, name, err)
+			return nil, &JevResponseError{Err: fmt.Errorf("decode %s answer %s: %w", c.providerName, name, err)}
 		}
 		switch question["type"] {
 		case "score":
 			if answer.Type != "score" || answer.Score < 0 || answer.Score > 4 || answer.Confidence < 0 || answer.Confidence > 1 || !validJevProbabilities(answer.Probabilities) {
-				return nil, fmt.Errorf("invalid %s score answer %s", c.providerName, name)
+				return nil, &JevResponseError{Err: fmt.Errorf("invalid %s score answer %s", c.providerName, name)}
 			}
 			dimensions[name] = JevDimension{Score: answer.Score / 4, RawScore: answer.Score, Confidence: answer.Confidence, Legend: answer.Legend, Probabilities: answer.Probabilities}
 		case "noul":
 			if answer.Type != "noul" || answer.Noul < 0 || answer.Noul > 1 {
-				return nil, fmt.Errorf("invalid %s noul answer %s", c.providerName, name)
+				return nil, &JevResponseError{Err: fmt.Errorf("invalid %s noul answer %s", c.providerName, name)}
 			}
 			signals[name] = JevSignal{Probability: answer.Noul}
 		default:
-			return nil, fmt.Errorf("unsupported %s question type for %s", c.providerName, name)
+			return nil, &JevConfigurationError{Err: fmt.Errorf("unsupported %s question type for %s", c.providerName, name)}
 		}
 	}
 	pricing, ok := c.catalog.ResolvePricingAt(decoded.Model, requestedModel, started)
 	if !ok {
-		return nil, fmt.Errorf("%s pricing not configured for model %s", c.providerName, decoded.Model)
+		return nil, &JevConfigurationError{Err: fmt.Errorf("%s pricing not configured for model %s", c.providerName, decoded.Model)}
 	}
 	cost := float64(decoded.Usage.InputTokens)*pricing.InputPerMTokUSD/1_000_000 + float64(decoded.Usage.OutputTokens)*pricing.OutputPerMTokUSD/1_000_000
 	requestID := strings.TrimSpace(decoded.ID)

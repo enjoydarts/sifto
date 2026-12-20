@@ -170,17 +170,18 @@ type evalLabMCPCompareResult struct {
 }
 
 type evalLabMCPJevShadowResult struct {
-	AsOf           time.Time                       `json:"as_of"`
-	Timezone       string                          `json:"timezone"`
-	Status         string                          `json:"status"`
-	Campaign       *evalLabMCPJevShadowCampaign    `json:"campaign"`
-	ReferenceModel string                          `json:"reference_model"`
-	CandidateModel string                          `json:"candidate_model"`
-	Days           []repository.JevShadowDay       `json:"days"`
-	Totals         repository.JevShadowTotals      `json:"totals"`
-	Reversals      map[string]int                  `json:"reversals"`
-	ReversalRate   *float64                        `json:"reversal_rate"`
-	Criteria       []repository.JevShadowCriterion `json:"criteria"`
+	AsOf           time.Time                        `json:"as_of"`
+	Timezone       string                           `json:"timezone"`
+	Status         string                           `json:"status"`
+	Campaign       *evalLabMCPJevShadowCampaign     `json:"campaign"`
+	ReferenceModel string                           `json:"reference_model"`
+	CandidateModel string                           `json:"candidate_model"`
+	Days           []repository.JevShadowDay        `json:"days"`
+	Totals         repository.JevShadowTotals       `json:"totals"`
+	Reversals      map[string]int                   `json:"reversals"`
+	ReversalRate   *float64                         `json:"reversal_rate"`
+	Criteria       []repository.JevShadowCriterion  `json:"criteria"`
+	ErrorCounts    []repository.JevShadowErrorCount `json:"error_counts"`
 }
 
 type evalLabMCPJevShadowCampaign struct {
@@ -224,10 +225,17 @@ func safeJevShadowReport(report *repository.JevShadowReport, asOf time.Time) eva
 	if report.Campaign != nil {
 		campaign = &evalLabMCPJevShadowCampaign{ID: report.Campaign.ID, ReferenceRunID: report.Campaign.ReferenceRunID, CandidateRunID: report.Campaign.CandidateRunID, StartAt: report.Campaign.StartAt, EndAt: report.Campaign.EndAt, StoppedAt: report.Campaign.StoppedAt}
 	}
+	errorCounts := make([]repository.JevShadowErrorCount, 0, len(report.ErrorCounts))
+	for _, entry := range report.ErrorCounts {
+		if (entry.Kind == "facts" || entry.Kind == "faithfulness") && entry.Count > 0 {
+			entry.Code = repository.SafeJevShadowErrorCode(entry.Code, "")
+			errorCounts = append(errorCounts, entry)
+		}
+	}
 	return evalLabMCPJevShadowResult{
 		AsOf: asOf.UTC(), Timezone: "Asia/Tokyo", Status: report.Status,
 		Campaign: campaign, ReferenceModel: report.ReferenceModel, CandidateModel: report.CandidateModel,
-		Days: report.Days, Totals: report.Totals, Reversals: reversals, ReversalRate: rate, Criteria: criteria,
+		Days: report.Days, Totals: report.Totals, Reversals: reversals, ReversalRate: rate, Criteria: criteria, ErrorCounts: errorCounts,
 	}
 }
 
@@ -357,7 +365,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			rows, err := analytics.ListArticleTaskCostAlerts(ctx, userID, from, until)
 			return nil, articleCostAlertsResult{Items: rows}, err
 		})
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_production_pairs", Description: "Read overall, series and unassigned production evaluator pairs in JST, with metric definition and publication cutoff. Archived v3 coverage is labeled legacy.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPPairInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_production_pairs", Description: "Read overall, series and unassigned production evaluator pairs in JST, with metric definition and publication cutoff. v3.1 coverage is valid planned pairs divided by all planned pairs, including unassigned; use summed overall numerators and denominators for multi-day coverage. Missing both is included in missing A and missing B, and unassigned can overlap with missing. Archived v3 coverage is labeled legacy.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPPairInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 			userID, err := requireEvalLabMCPAdmin(ctx)
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err

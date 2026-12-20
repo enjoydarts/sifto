@@ -149,17 +149,74 @@ func TestEvalLabDeliveryChannelStatus(t *testing.T) {
 	}{
 		{"disabled", EvalLabAuditDeliveryChannel{}, "disabled"},
 		{"no target", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt}, "no_target"},
-		{"daily quota", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, QuotaBlockedCount: 2}, "daily_quota"},
-		{"pending retry", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, RetryPendingCount: 1}, "retry_pending"},
-		{"configuration stopped", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ConfigurationStoppedCount: 1}, "configuration_stop"},
-		{"exhausted", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ExhaustedCount: 1}, "attempts_exhausted"},
-		{"no successful post-fix acceptance", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, AcceptedCount: 1}, "no_success_since_fix"},
-		{"provider accepted", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, AcceptedCount: 1, AcceptedSinceFixCount: 1}, "provider_accepted"},
+		{"daily quota", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, CurrentQuotaBlockedCount: 2}, "daily_quota"},
+		{"pending retry", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, CurrentRetryPendingCount: 1}, "retry_pending"},
+		{"configuration stopped", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ConfigurationStoppedCount: 1, CurrentConfigurationStoppedCount: 1, CurrentFailureCount: 1}, "configuration_stop"},
+		{"exhausted", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ExhaustedCount: 1, CurrentExhaustedCount: 1, CurrentFailureCount: 1}, "attempts_exhausted"},
+		{"historical exhausted with subsequent acceptance", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ExhaustedCount: 1, FailedCount: 1, HistoricalFailureCount: 1, AcceptedSinceFixCount: 1, LastAcceptedAt: &enabledAt}, "provider_accepted"},
+		{"historical exhausted with no recovery evidence", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, ExhaustedCount: 1, FailedCount: 1, HistoricalFailureCount: 1, LifecycleDeliveryCount: 1}, "no_success_since_fix"},
+		{"historical failure outside history filter", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, LifecycleDeliveryCount: 1}, "no_success_since_fix"},
+		{"current subscription absence", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, SuppressedCount: 1, CurrentSuppressedCount: 1}, "suppressed"},
+		{"no successful post-fix acceptance", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, AcceptedCount: 1, LifecycleDeliveryCount: 1}, "no_success_since_fix"},
+		{"provider accepted", EvalLabAuditDeliveryChannel{EnabledAt: &enabledAt, AcceptedCount: 1, AcceptedSinceFixCount: 1, LastAcceptedAt: &enabledAt}, "provider_accepted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := evalLabDeliveryChannelStatus(tc.channel); got != tc.want {
 				t.Fatalf("status=%s want=%s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestEvalLabDeliverySeparatesRecoveredFailureFromNewFailure(t *testing.T) {
+	ctx, production, user, _ := evaluationV3TestRepo(t)
+	var policy time.Time
+	if err := production.db.QueryRow(ctx, `SELECT installed_at FROM eval_lab_delivery_failure_policy WHERE id`).Scan(&policy); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := production.db.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO eval_lab_alert_channel_settings(user_id,email_enabled_at,push_enabled_at) VALUES($1,$2,$2)`, user, policy.Add(-time.Hour))
+	insert := func(channel, status string, at time.Time, code *string) {
+		exec(`INSERT INTO eval_lab_alert_deliveries(user_id,scope,alert_id,channel,status,created_at,updated_at,next_attempt_at,accepted_at,failure_code,attempt_count,first_claimed_at,snapshot)
+		VALUES($1,'golden_drift',gen_random_uuid(),$2,$3,$4,$4,$4,CASE WHEN $3='accepted' THEN $4::timestamptz END,$5,1,$4,'{}')`, user, channel, status, at, code)
+	}
+	exhausted := "attempts_exhausted"
+	missing := "push_subscription_missing"
+	insert("email", "failed", policy.Add(time.Minute), &exhausted)
+	insert("email", "accepted", policy.Add(2*time.Minute), nil)
+	insert("push", "failed", policy.Add(-time.Minute), &exhausted)
+	// A pre-instrumentation failure has no structured last_failure_at. The
+	// current state must still reflect the lifecycle when history excludes it.
+	oldFailureOnly, err := NewEvalLabAlertDeliveryRepo(production.db).AuditDeliveries(ctx, user, EvalLabAuditDeliveryFilter{Window: EvalLabAuditWindow{From: policy, Until: policy.Add(12 * time.Hour), AsOf: policy.Add(time.Minute)}, Channel: "push", Status: "accepted", Limit: 100})
+	if err != nil || len(oldFailureOnly.Summary.Channels) != 1 || oldFailureOnly.Summary.Channels[0].CurrentStatus != "no_success_since_fix" {
+		t.Fatalf("historical-only state hidden by filtered history: %+v %v", oldFailureOnly.Summary.Channels, err)
+	}
+	insert("push", "suppressed", policy.Add(2*time.Minute), &missing)
+	repo := NewEvalLabAlertDeliveryRepo(production.db)
+	read := func() EvalLabAuditDeliverySummary {
+		t.Helper()
+		result, err := repo.AuditDeliveries(ctx, user, EvalLabAuditDeliveryFilter{Window: EvalLabAuditWindow{From: policy.Add(-12 * time.Hour), Until: policy.Add(12 * time.Hour), AsOf: policy.Add(4 * time.Minute)}, Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Summary
+	}
+	recovered := read()
+	if len(recovered.Channels) != 2 || recovered.Channels[0].CurrentStatus != "provider_accepted" || recovered.Channels[0].CurrentFailureCount != 0 || recovered.Channels[0].HistoricalFailureCount != 1 || recovered.Channels[1].CurrentStatus != "suppressed" || recovered.Channels[1].HistoricalFailureCount != 1 {
+		t.Fatalf("incorrect recovered state: %+v", recovered.Channels)
+	}
+	insert("email", "failed", policy.Add(3*time.Minute), &exhausted)
+	failed := read().Channels[0]
+	if failed.CurrentStatus != "attempts_exhausted" || failed.CurrentFailureCount != 1 || failed.HistoricalFailureCount != 1 {
+		t.Fatalf("new failure hidden by prior acceptance: %+v", failed)
+	}
+	filtered, err := repo.AuditDeliveries(ctx, user, EvalLabAuditDeliveryFilter{Window: EvalLabAuditWindow{From: policy.Add(-12 * time.Hour), Until: policy, AsOf: policy.Add(4 * time.Minute)}, Status: "accepted", Limit: 100})
+	if err != nil || filtered.Summary.Channels[0].CurrentFailureCount != 1 || filtered.Summary.Channels[0].CurrentStatus != "attempts_exhausted" {
+		t.Fatalf("history filters changed current channel status: %+v %v", filtered.Summary.Channels, err)
 	}
 }

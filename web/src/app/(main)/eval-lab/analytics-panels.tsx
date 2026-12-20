@@ -11,7 +11,7 @@ import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, X
 
 type CriterionDistribution = { count?: number; histogram?: number[]; mean?: number; p10?: number; median?: number; iqr?: number; missing_count?: number; threshold?: number; low_rate?: number; scale?: string; rubric_hash?: string };
 const hiddenField = /raw_response|article_text|source_snapshot|candidate_snapshot|facts_snapshot|response_body|private/i;
-const pairCountColumns = ["planned_pairs", "valid_pairs", "pair_coverage", "missing_a", "missing_b", "missing_both", "unassigned_planned_pairs", "unverified_configuration", "unverified_material", "unplanned_valid_pairs", "unknown_plan_valid_pairs"];
+const pairCountColumns = ["planned_pairs", "valid_pairs", "pair_coverage", "missing_a", "missing_b", "missing_both", "missing_either", "unassigned_planned_pairs", "unverified_configuration", "unverified_material", "unplanned_valid_pairs", "unknown_plan_valid_pairs"];
 const pairDecisionColumns = ["both_pass", "a_only_pass", "b_only_pass", "both_review", "disagreement_rate", "comparison_status"];
 const pairIdentityColumns = ["local_date", "evaluation_type", "metric_definition_version"];
 const articleCostColumns = ["local_date", "purpose", "cost_monitoring_state", "cost_monitoring_reason", "regime_eligible_days", "regime_window_start", "regime_window_end", "pricing_definition_version", "recorded_pricing_basis", "pricing_changes", "prior_day_pricing_changes", "model_mix_calls", "pricing_source_costs_usd", "articles", "reached_articles", "known_cost_usd", "cost_per_article_usd", "cost_per_reached_article_usd", "price_coverage", "priced_calls", "unpriced_calls", "input_tokens", "output_tokens", "token_coverage", "calls", "retries", "reference_cost_delta_pct", "runtime_p95_ms", "detailed_review_logs", "detailed_review_logs_per_100_articles", "cost_eligibility"];
@@ -193,7 +193,7 @@ export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange,
   const inputRows = Array.isArray(data.inputComposition?.dimensions) ? data.inputComposition.dimensions as EvalLabAnalyticsRow[] : [];
   const currentPairs = data.productionPairs.filter((row) => row.metric_definition_version === "v3.1");
   const legacyPairs = data.productionPairs.filter((row) => row.metric_definition_version !== "v3.1").map((row) => {
-    const unavailableFields = ["pair_coverage", "missing_both", "unassigned_planned_pairs", "unverified_configuration", "unplanned_valid_pairs", "unknown_plan_valid_pairs"];
+    const unavailableFields = ["pair_coverage", "missing_both", "missing_either", "unassigned_planned_pairs", "unverified_configuration", "unplanned_valid_pairs", "unknown_plan_valid_pairs"];
     const legacy = Object.fromEntries(Object.entries(row).filter(([key]) => !unavailableFields.includes(key)));
     return { ...legacy, metric_definition_version: row.metric_definition_version ?? "v3", legacy_pair_coverage: row.pair_coverage };
   });
@@ -235,7 +235,7 @@ export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange,
         {alertContext && <CriterionHistograms signals={data.signals} baselines={criterionBaselines} t={t} />}
         {!alertContext && <CriterionHistory signals={data.signals} t={t} />}
         <DataTable title={t("evalLab.productionPairsOverall")} description={t("evalLab.productionPairsOverallHelp")} rows={currentPairs.filter((row) => row.aggregation_level === "overall")} empty={empty("evalLab.productionPairs")} details={details} t={t} preferred={[...pairIdentityColumns, ...pairCountColumns, ...pairDecisionColumns]} />
-        <DataTable title={t("evalLab.productionPairsSeries")} rows={currentPairs.filter((row) => row.aggregation_level === "series")} empty={empty("evalLab.productionPairs")} details={details} t={t} preferred={[...pairIdentityColumns, "a_model", "b_model", "series_key", ...pairCountColumns, ...pairDecisionColumns]} />
+        <DataTable title={t("evalLab.productionPairsSeries")} description={t("evalLab.productionPairsSeriesHelp")} rows={currentPairs.filter((row) => row.aggregation_level === "series")} empty={empty("evalLab.productionPairs")} details={details} t={t} preferred={[...pairIdentityColumns, "a_model", "b_model", "series_key", ...pairCountColumns, ...pairDecisionColumns]} />
         <DataTable title={t("evalLab.productionPairsUnassigned")} rows={currentPairs.filter((row) => row.aggregation_level === "unassigned")} empty={empty("evalLab.productionPairs")} details={details} t={t} preferred={[...pairIdentityColumns, ...pairCountColumns, ...pairDecisionColumns]} />
         <DataTable title={t("evalLab.productionPairsLegacy")} description={t("evalLab.productionPairsLegacyHelp")} rows={legacyPairs} empty={empty("evalLab.productionPairs")} details={details} t={t} preferred={[...pairIdentityColumns, "a_model", "b_model", "planned_pairs", "valid_pairs", "legacy_pair_coverage", "missing_a", "missing_b", "unverified_material", ...pairDecisionColumns]} />
         <DataTable title={t("evalLab.articleTaskCosts")} description={t("evalLab.costMonitoringHelp")} rows={articleTaskRows} empty={empty("evalLab.articleTaskCosts")} details={details} t={t} preferred={articleCostColumns} />

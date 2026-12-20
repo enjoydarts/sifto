@@ -94,6 +94,7 @@ func (r *EvalLabAuditHealthRepo) AuditHealth(ctx context.Context, user string, w
 	defer tx.Rollback(ctx)
 	report.Limitations = []string{
 		"job_execution_covers_observed_tenant_work_only",
+		"job_error_code_counts_can_overlap_generic_and_detail_codes",
 		"historical_configuration_requires_retained_audit_evidence",
 		"series_scope_is_observed_scheduled_or_has_a_retained_production_baseline",
 		"current_production_series_is_latest_observed_configuration_per_model",

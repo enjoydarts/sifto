@@ -192,12 +192,27 @@ func TestJevUpgradeShadowCampaign(t *testing.T) {
 	if report.Status != "running" || len(report.Days) != 7 || report.Totals.Pairs != 1 || report.Reversals["reference_only"] != 1 || len(report.Criteria) != 1 || report.Criteria[0].CandidateScoreMean != .5 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
+	failureID, err := repo.Reserve(ctx, user, articleIDs[0], "facts", "failure-trigger", "failure-hash", 0, old, at)
+	if err != nil || failureID == "" {
+		t.Fatalf("failure sample reserve: %q %v", failureID, err)
+	}
+	if claimed, err := repo.Claim(ctx, user, failureID, at); err != nil || !claimed {
+		t.Fatalf("failure claim: %v %v", claimed, err)
+	}
+	failed := repository.JevShadowOutcome{Decision: "error", ErrorKind: "http_error", ErrorCode: "shadow_rate_limited", RequestAttempted: true}
+	if err := repo.Complete(ctx, user, failureID, failed); err != nil {
+		t.Fatal(err)
+	}
+	report, err = readRepo.Report(ctx, user, at)
+	if err != nil || report.Totals.Errors != 1 || len(report.ErrorCounts) != 1 || report.ErrorCounts[0].Code != "shadow_rate_limited" || report.ErrorCounts[0].Kind != "facts" || report.ErrorCounts[0].Count != 1 {
+		t.Fatalf("classified failure not persisted or reported: %+v %v", report, err)
+	}
 	completed, err := readRepo.Report(ctx, user, campaign.EndAt)
 	if err != nil || completed.Status != "completed" {
 		t.Fatalf("read-only pool completed report: %+v %v", completed, err)
 	}
 	var usage int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM llm_usage_logs WHERE user_id=$1 AND execution_scope='evaluation_lab' AND requested_model='jev-1.16.0'`, user).Scan(&usage); err != nil || usage != 1 {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM llm_usage_logs WHERE user_id=$1 AND execution_scope='evaluation_lab' AND requested_model='jev-1.16.0'`, user).Scan(&usage); err != nil || usage != 2 {
 		t.Fatalf("usage logs: %d %v", usage, err)
 	}
 	if err := repo.Stop(ctx, user, at); err != nil {

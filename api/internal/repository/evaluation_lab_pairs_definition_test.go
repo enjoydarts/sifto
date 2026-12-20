@@ -57,7 +57,7 @@ func TestPairDefinitionSeriesAndPublication(t *testing.T) {
 		}
 		switch d.AggregationLevel {
 		case "overall":
-			if d.PlannedPairs != 1001 || d.ValidPairs != 1000 || d.UnplannedValidPairs != 1 || d.UnknownPlanValidPairs != 1 || d.UnverifiedAttempts != 1 || d.MissingBoth != 1 {
+			if d.PlannedPairs != 1001 || d.ValidPairs != 1000 || d.UnplannedValidPairs != 1 || d.UnknownPlanValidPairs != 1 || d.UnverifiedAttempts != 1 || d.MissingBoth != 1 || d.MissingA != 1 || d.MissingB != 1 || d.MissingEither == nil || *d.MissingEither != 1 || d.UnassignedPlannedPairs != 1 || d.PairCoverageDefinition != "valid_planned_pairs_over_all_planned_pairs" {
 				t.Fatal(d)
 			}
 		case "unassigned":
@@ -215,7 +215,7 @@ func TestPairLegacyPublicationRequiresExplicitBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy, err := r.ListProductionPairsAsOf(ctx, user, day, day, "latest", nil)
-	if err != nil || len(legacy) != 1 || legacy[0].MetricDefinitionVersion != "v3" || legacy[0].ComparisonStatus != "legacy_definition" || legacy[0].LegacyComparisonStatus != "insufficient_data" {
+	if err != nil || len(legacy) != 1 || legacy[0].MetricDefinitionVersion != "v3" || legacy[0].ComparisonStatus != "legacy_definition" || legacy[0].LegacyComparisonStatus != "insufficient_data" || legacy[0].PairCoverageDefinition != "legacy_v3_observed_series" || legacy[0].MissingEither != nil {
 		t.Fatalf("legacy projection: %+v %v", legacy, err)
 	}
 	if _, err := r.PreviewProductionPairDays(ctx, user, day.Format(time.DateOnly), cutoff); err != nil {

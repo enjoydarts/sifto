@@ -26,6 +26,50 @@ var (
 	errD1KeyLookup        = errors.New("D1 API key lookup failed")
 )
 
+func classifyShadowFailure(err error) string {
+	if err == nil {
+		return "shadow_failure_unknown"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "shadow_canceled"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "shadow_timeout"
+	}
+	var httpErr *service.JevHTTPError
+	if errors.As(err, &httpErr) {
+		switch {
+		case httpErr.StatusCode == 429:
+			return "shadow_rate_limited"
+		case httpErr.StatusCode == 401 || httpErr.StatusCode == 403:
+			return "shadow_provider_authentication"
+		case httpErr.StatusCode >= 500:
+			return "shadow_provider_unavailable"
+		default:
+			return "shadow_provider_rejected"
+		}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		if netErr.Timeout() {
+			return "shadow_timeout"
+		}
+		return "shadow_transport_error"
+	}
+	var configurationErr *service.JevConfigurationError
+	if errors.Is(err, errD1KeyLookup) {
+		return "shadow_key_lookup_failed"
+	}
+	if errors.Is(err, errD1KeyNotConfigured) || errors.As(err, &configurationErr) {
+		return "shadow_configuration_error"
+	}
+	var responseErr *service.JevResponseError
+	if errors.As(err, &responseErr) {
+		return "shadow_schema_invalid"
+	}
+	return "shadow_provider_error"
+}
+
 func runD1ShadowChecks(ctx context.Context, config jevPrecheckConfig, key string, sleep func(context.Context, string, time.Duration)) (*jevPrecheckStepResult, error) {
 	return runD1ShadowChecksObserved(ctx, config, key, sleep, nil)
 }
@@ -50,11 +94,11 @@ func runD1ShadowChecksObserved(ctx context.Context, config jevPrecheckConfig, ke
 				if errors.Is(evalErr, errD1KeyLookup) {
 					reason = service.JevEscalationConfigurationError
 				}
-				finish("failed", 1, 0, 1, "shadow_evaluation_failed")
+				finish("failed", 1, 0, 1, "shadow_evaluation_failed", classifyShadowFailure(evalErr))
 				return &d1ShadowAttemptResult{Result: jevErrorStepResult(reason, evalErr), RetryDelay: d1RetryDelay(evalErr, attempt)}, nil
 			}
 			if evaluation == nil {
-				finish("failed", 1, 0, 1, "shadow_evaluation_failed")
+				finish("failed", 1, 0, 1, "shadow_evaluation_failed", "shadow_schema_invalid")
 				return &d1ShadowAttemptResult{Result: jevErrorStepResult(service.JevEscalationSchemaError, errors.New("D1 returned no evaluation"))}, nil
 			}
 			gate := service.EvaluateJevGate(evaluation.Dimensions, evaluation.Signals, config.Critical, config.Catalog.GatePolicy)
@@ -189,7 +233,7 @@ func d1ShadowFn(client inngestgo.Client, db *pgxpool.Pool, keys *service.UserKey
 			err := persistJevPrecheck(callCtx, deps, config, result)
 			switch {
 			case err != nil:
-				finish("failed", 1, 0, 1, "shadow_persistence_failed")
+				finish("failed", 1, 0, 1, "shadow_persistence_failed", "shadow_persistence_database_error")
 			case result.Evaluation == nil:
 				finish("failed", 1, 0, 1, "shadow_evaluation_failed")
 			default:

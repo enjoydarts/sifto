@@ -11,6 +11,8 @@ import (
 
 type ProductionEvaluatorPairDay struct {
 	MetricDefinitionVersion string    `json:"metric_definition_version"`
+	PairCoverageDefinition  string    `json:"pair_coverage_definition"`
+	MissingEither           *int      `json:"missing_either,omitempty"`
 	LegacyComparisonStatus  string    `json:"legacy_comparison_status,omitempty"`
 	UnassignedPlannedPairs  int       `json:"unassigned_planned_pairs"`
 	UnverifiedConfiguration int       `json:"unverified_configuration"`
@@ -59,6 +61,7 @@ func evaluationFraction(n, d int) *float64 {
 }
 
 func (d *ProductionEvaluatorPairDay) setRates() {
+	d.setCoverageDefinition()
 	d.PlannedRate = evaluationFraction(d.PlannedPairs, d.Attempts+d.UnverifiedAttempts)
 	d.PairCoverage = evaluationFraction(d.ValidPairs, d.PlannedPairs)
 	d.APassRate = evaluationFraction(d.BothPass+d.AOnlyPass, d.ValidPairs)
@@ -73,6 +76,21 @@ func (d *ProductionEvaluatorPairDay) setRates() {
 		d.ComparisonStatus = "insufficient_data"
 	default:
 		d.ComparisonStatus = "comparable"
+	}
+}
+
+// Missing A and B overlap at MissingBoth. Unassigned is an independent
+// property of a planned pair and must not be added to the missing-side counts.
+func (d *ProductionEvaluatorPairDay) setCoverageDefinition() {
+	if d.MetricDefinitionVersion == "v3.1" {
+		d.PairCoverageDefinition = "valid_planned_pairs_over_all_planned_pairs"
+		if d.MissingBoth <= min(d.MissingA, d.MissingB) {
+			missingEither := d.MissingA + d.MissingB - d.MissingBoth
+			d.MissingEither = &missingEither
+		}
+	} else {
+		d.PairCoverageDefinition = "legacy_v3_observed_series"
+		d.MissingEither = nil
 	}
 }
 
@@ -268,6 +286,7 @@ func (r *EvaluationLabProductionRepo) ListProductionPairsAsOf(ctx context.Contex
 			result.LegacyComparisonStatus = result.ComparisonStatus
 			result.ComparisonStatus = "legacy_definition"
 		}
+		result.setCoverageDefinition()
 		return result, nil
 	})
 }

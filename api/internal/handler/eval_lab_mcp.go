@@ -382,10 +382,12 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
 				item := evaluationlab.Document{"local_date": row.LocalDate, "scope": row.Scope, "evaluation_type": row.EvaluationType, "series_key": row.SeriesKey, "a_provider": row.AProvider, "b_provider": row.BProvider, "a_model": row.AModel, "b_model": row.BModel, "a_fingerprint": row.AFingerprint, "b_fingerprint": row.BFingerprint, "attempts": row.Attempts, "planned_pairs": row.PlannedPairs, "valid_pairs": row.ValidPairs, "both_pass": row.BothPass, "a_only_pass": row.AOnlyPass, "b_only_pass": row.BOnlyPass, "both_review": row.BothReview, "missing_a": row.MissingA, "missing_b": row.MissingB, "unverified_material": row.UnverifiedMaterial, "unverified_attempts": row.UnverifiedAttempts, "planned_rate": row.PlannedRate, "pair_coverage": row.PairCoverage, "disagreement_rate": row.DisagreementRate, "a_pass_rate": row.APassRate, "b_pass_rate": row.BPassRate, "comparison_status": row.ComparisonStatus, "selection_basis": row.SelectionBasis, "as_of": row.AsOf, "revision": row.Revision, "metric_definition_version": row.MetricDefinitionVersion, "aggregation_level": row.AggregationLevel}
+				item["pair_coverage_definition"] = row.PairCoverageDefinition
 				if row.MetricDefinitionVersion == "v3.1" {
 					item["unassigned_planned_pairs"] = row.UnassignedPlannedPairs
 					item["unverified_configuration"] = row.UnverifiedConfiguration
 					item["missing_both"] = row.MissingBoth
+					item["missing_either"] = row.MissingEither
 					item["unplanned_valid_pairs"] = row.UnplannedValidPairs
 					item["unknown_plan_valid_pairs"] = row.UnknownPlanValidPairs
 				} else {

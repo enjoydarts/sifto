@@ -87,6 +87,20 @@ func TestMCPOperationsQueriesUsePersistedUserScopedCohorts(t *testing.T) {
 
 	repo := NewLLMUsageLogRepo(pool)
 	query := MCPOperationsQuery{Since: since, Until: until, Timezone: "Asia/Tokyo", Granularity: "day"}
+	pixovueProcessing, err := repo.PixovueProcessingSummary(ctx, userID, since, until)
+	if err != nil {
+		t.Fatalf("PixovueProcessingSummary: %v", err)
+	}
+	if pixovueProcessing.ArticlesCreated != 2 || pixovueProcessing.ArticlesSummarized != 2 {
+		t.Fatalf("unexpected Pixovue article totals: %#v", pixovueProcessing)
+	}
+	pixovueQuality, err := repo.PixovueQualitySummary(ctx, userID, since, until)
+	if err != nil {
+		t.Fatalf("PixovueQualitySummary: %v", err)
+	}
+	if len(pixovueQuality) != 2 || pixovueQuality[0].Kind != "facts" || pixovueQuality[0].Evaluations != 2 || pixovueQuality[0].Accepted != 1 {
+		t.Fatalf("unexpected Pixovue quality groups: %#v", pixovueQuality)
+	}
 	processing, err := repo.GetMCPProcessingStats(ctx, userID, query)
 	if err != nil {
 		t.Fatalf("GetMCPProcessingStats: %v", err)

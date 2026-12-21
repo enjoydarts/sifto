@@ -6,7 +6,7 @@ import { evalLabFieldLabel, evalLabValueLabel } from "./analytics-labels";
 
 function jstYesterday() { return new Date(Date.now() + 9 * 3600000 - 86400000).toISOString().slice(0, 10); }
 
-export function EvalLabLifecyclePanels({ datasetId, costRows, onCostBaselineChange, onVersionCreated, t }: { datasetId: string; costRows: EvalLabAnalyticsRow[]; onCostBaselineChange: () => void; onVersionCreated: (versionId: string) => void; t: (key: string) => string }) {
+export function EvalLabLifecyclePanels({ datasetId, costRows, onCostBaselineChange, onGoldenBaselineChange, onVersionCreated, t }: { datasetId: string; costRows: EvalLabAnalyticsRow[]; onCostBaselineChange: () => void; onGoldenBaselineChange: () => void; onVersionCreated: (versionId: string) => void; t: (key: string) => string }) {
   const [series, setSeries] = useState<EvalGoldenSeries[]>([]);
   const [rolling, setRolling] = useState<EvalLabAnalyticsRow[]>([]);
   const [costBaselines, setCostBaselines] = useState<EvalArticleTaskCostBaseline[]>([]);
@@ -26,7 +26,19 @@ export function EvalLabLifecyclePanels({ datasetId, costRows, onCostBaselineChan
   const review = (row: EvalGoldenSeries, action: "approve" | "restore") => {
     const reason = window.prompt(action === "approve" ? t("evalLab.goldenApproveReason") : t("evalLab.goldenRestoreReason"));
     if (!reason?.trim()) return;
-    void perform(() => action === "approve" ? api.transitionEvalGoldenSeries(row.id, reason.trim()) : api.restoreEvalGoldenSeries(row.id, reason.trim()));
+    void perform(async () => {
+      if (action === "approve") await api.transitionEvalGoldenSeries(row.id, reason.trim());
+      else await api.restoreEvalGoldenSeries(row.id, reason.trim());
+      onGoldenBaselineChange();
+    });
+  };
+  const createGoldenCandidate = (row: EvalGoldenSeries) => {
+    const reason = window.prompt(t("evalLab.goldenCandidateReason"));
+    if (!reason?.trim()) return;
+    void perform(async () => {
+      await api.activateEvalBaseline({ comparison_fingerprint: row.comparison_fingerprint, reason: reason.trim() });
+      onGoldenBaselineChange();
+    });
   };
   const costWindows = costRows.flatMap((row) => {
     if (row.purpose !== costPurpose || row.regime_eligible_days !== 7 || row.cost_monitoring_reason !== "candidate_ready_for_admin_review" || typeof row.regime_window_start !== "string" || typeof row.regime_window_end !== "string") return [];
@@ -56,7 +68,31 @@ export function EvalLabLifecyclePanels({ datasetId, costRows, onCostBaselineChan
     {error && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-100">{error}</p>}
     <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5">
       <h3 className="mb-4 text-base font-semibold">{t("evalLab.goldenSeries")}</h3>
-      {!series.length ? <p className="text-sm text-slate-500">{t("evalLab.noAnalyticsData")}</p> : <ul className="space-y-2">{series.map((row) => <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700"><div><strong>{evalLabValueLabel(row.status, t)}</strong><div className="font-mono text-xs text-slate-500" title={row.comparison_fingerprint}>{row.comparison_fingerprint.slice(0, 12)}… · {t("evalLab.eligibleDays")}: {row.eligible_days ?? 0}</div>{row.reason && <div className="mt-1 text-xs">{evalLabValueLabel(row.reason, t)}</div>}</div><div className="flex gap-2">{row.status === "pending_review" && <button disabled={busy} className="button-primary" onClick={() => review(row, "approve")}>{t("evalLab.approveGoldenSeries")}</button>}{(row.status === "retired" || row.status === "degraded") && row.baseline_id && <button disabled={busy} className="button-secondary" onClick={() => review(row, "restore")}>{t("evalLab.restoreGoldenSeries")}</button>}</div></li>)}</ul>}
+      {!series.length ? <p className="text-sm text-slate-500">{t("evalLab.noAnalyticsData")}</p> : (
+        <ul className="space-y-2">
+          {series.map((row) => {
+            const needsCandidate = row.status === "pending_review" && !row.baseline_id;
+            const canApprove = row.status === "pending_review" && row.baseline_id;
+            return (
+              <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
+                <div>
+                  <strong>{needsCandidate ? t("evalLab.goldenCandidateMissing") : evalLabValueLabel(row.status, t)}</strong>
+                  <div className="font-mono text-xs text-slate-500" title={row.comparison_fingerprint}>
+                    {row.comparison_fingerprint.slice(0, 12)}… · {t("evalLab.eligibleDays")}: {row.eligible_days ?? 0}
+                  </div>
+                  {row.reason && <div className="mt-1 text-xs">{evalLabValueLabel(row.reason, t)}</div>}
+                  {needsCandidate && <p className="mt-1 text-xs text-slate-500">{t("evalLab.goldenCandidateNextStep")}</p>}
+                </div>
+                <div className="flex gap-2">
+                  {needsCandidate && <button disabled={busy} className="button-primary" onClick={() => createGoldenCandidate(row)}>{t("evalLab.createGoldenCandidate")}</button>}
+                  {canApprove && <button disabled={busy} className="button-primary" onClick={() => review(row, "approve")}>{t("evalLab.approveGoldenSeries")}</button>}
+                  {(row.status === "retired" || row.status === "degraded") && row.baseline_id && <button disabled={busy} className="button-secondary" onClick={() => review(row, "restore")}>{t("evalLab.restoreGoldenSeries")}</button>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
     <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 md:p-5">
       <h3 className="mb-1 text-base font-semibold">{t("evalLab.articleTaskCostBaselines")}</h3>

@@ -203,6 +203,65 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Set Pixovue evidence producer environment
+        env:
+          COOLIFY_URL: ${{ vars.COOLIFY_URL }}
+          COOLIFY_API_UUID: ${{ vars.COOLIFY_API_UUID }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          PIXOVUE_EVIDENCE_KEY: ${{ secrets.PIXOVUE_EVIDENCE_KEY }}
+        run: |
+          python3 -B - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          base = os.environ['COOLIFY_URL'].rstrip('/') + '/api/v1'
+          app = os.environ['COOLIFY_API_UUID']
+          token = os.environ['COOLIFY_TOKEN']
+          key = os.environ['PIXOVUE_EVIDENCE_KEY']
+          name = 'PIXOVUE_EVIDENCE_KEY'
+          endpoint = 'https://api.pixovue.com/internal/infra/evidence'
+          headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json'}
+          if not key:
+              print('::notice::PIXOVUE_EVIDENCE_KEY is not configured; skipping optional evidence producer setup')
+              raise SystemExit(0)
+
+          def request(method, path, body=None):
+              data = None if body is None else json.dumps(body).encode()
+              request_headers = dict(headers)
+              if data is not None:
+                  request_headers['Content-Type'] = 'application/json'
+              req = urllib.request.Request(base + path, data=data, headers=request_headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      return response.status, None
+              except urllib.error.HTTPError as exc:
+                  code = exc.code
+                  exc.close()
+                  return code, None
+
+          path = '/applications/' + app + '/envs'
+          body = {'key': name, 'value': key, 'is_literal': True, 'is_shown_once': True, 'is_preview': False}
+          status, _ = request('PATCH', path, body)
+          if status == 404:
+              status, _ = request('POST', path, body)
+          if status < 200 or status >= 300:
+              raise RuntimeError('Coolify environment write failed (HTTP ' + str(status) + ')')
+
+          # Keep the endpoint URL non-secret and managed by this workflow.
+          body = {
+              'key': 'PIXOVUE_EVIDENCE_URL',
+              'value': endpoint,
+              'is_literal': True,
+              'is_preview': False,
+          }
+          status, _ = request('PATCH', path, body)
+          if status == 404:
+              status, _ = request('POST', path, body)
+          if status < 200 or status >= 300:
+              raise RuntimeError('Coolify endpoint environment write failed (HTTP ' + str(status) + ')')
+          PY
       - name: Pin Coolify source, deploy once, verify commit and health
         env:
           GH_TOKEN: ${{ github.token }}

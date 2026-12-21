@@ -81,6 +81,7 @@ func NewHandler(db *pgxpool.Pool, worker *service.WorkerClient, resend *service.
 	register(computePreferenceProfilesFn(client, db))
 	register(computeTopicPulseDailyFn(client, db))
 	register(aggregateProductionLeadingSignalsFn(client, db))
+	register(sendPixovueEvidenceFn(client, db))
 	register(queueEvaluationLabDailyFn(client, db))
 	register(processEvaluationLabQueueFn(client, db, keyProvider))
 	register(deliverEvalLabAlertsFn(client, db, resend, oneSignal))

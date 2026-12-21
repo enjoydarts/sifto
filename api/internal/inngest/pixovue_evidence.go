@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,8 @@ const pixovueEvidenceMaxRows = 128
 const pixovueEvidenceMaxBytes = 32 * 1024
 
 var evidenceKeyPart = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
+var workerErrorWrapper = regexp.MustCompile(`(?s)^worker [^:\n]+:\s*status[= ]\d{3}\s+detail=(.*)$`)
+var explicitHTTPStatus = regexp.MustCompile(`(?i)(?:status[= ]|http[ =])([1-5]\d\d)\b`)
 
 type pixovueEvidenceWindow struct {
 	Producer        string  `json:"producer"`
@@ -64,7 +67,7 @@ type pixovueEvidenceSummary struct {
 func sendPixovueEvidenceFn(client inngestgo.Client, db *pgxpool.Pool) (inngestgo.ServableFunction, error) {
 	return inngestgo.CreateFunction(client, inngestgo.FunctionOpts{
 		ID: "send-pixovue-passive-evidence", Name: "Send Pixovue Passive Evidence",
-	}, inngestgo.CronTrigger("*/5 * * * *"), func(ctx context.Context, _ inngestgo.Input[any]) (any, error) {
+	}, inngestgo.CronTrigger("*/5 * * * *"), func(ctx context.Context, input inngestgo.Input[any]) (any, error) {
 		endpoint := strings.TrimSpace(os.Getenv("PIXOVUE_EVIDENCE_URL"))
 		key := os.Getenv("PIXOVUE_EVIDENCE_KEY")
 		if endpoint == "" || key == "" {
@@ -74,7 +77,7 @@ func sendPixovueEvidenceFn(client inngestgo.Client, db *pgxpool.Pool) (inngestgo
 			return nil, fmt.Errorf("Pixovue evidence endpoint is not the approved destination")
 		}
 		now := time.Now().UTC()
-		end := now.Truncate(pixovueEvidenceBucket).Add(-pixovueEvidenceBucket)
+		end := pixovueEvidenceBucketEnd(input.Event.Timestamp, now)
 		rows, err := loadPixovueEvidence(ctx, db, end)
 		if err != nil {
 			return nil, err
@@ -91,13 +94,21 @@ func sendPixovueEvidenceFn(client inngestgo.Client, db *pgxpool.Pool) (inngestgo
 	})
 }
 
+func pixovueEvidenceBucketEnd(eventTimestamp int64, now time.Time) time.Time {
+	scheduledAt := now.UTC()
+	if eventTimestamp > 0 {
+		scheduledAt = time.UnixMilli(eventTimestamp).UTC()
+	}
+	return scheduledAt.Truncate(pixovueEvidenceBucket).Add(-pixovueEvidenceBucket)
+}
+
 func loadPixovueEvidence(ctx context.Context, db *pgxpool.Pool, end time.Time) ([]pixovueEvidenceWindow, error) {
 	start := end.Add(-pixovueEvidenceBucket)
 	rows, err := db.Query(ctx, `
 		SELECT provider, model, status, error_kind, error_message, worker_elapsed_ms, created_at
 		FROM llm_execution_events
 		WHERE created_at >= $1 AND created_at < $2
-		  AND provider IN ('gemini', 'mimo', 'otari')
+		  AND provider IN ('gemini', 'xiaomi_mimo', 'otari')
 		ORDER BY provider, model, created_at`, start, end)
 	if err != nil {
 		return nil, err
@@ -114,7 +125,7 @@ func loadPixovueEvidence(ctx context.Context, db *pgxpool.Pool, end time.Time) (
 		if !evidenceKeyPart.MatchString(a.Model) {
 			continue
 		}
-		k := key{a.Provider, a.Model}
+		k := key{pixovueEvidenceProvider(a.Provider), a.Model}
 		groups[k] = append(groups[k], a)
 	}
 	if err := rows.Err(); err != nil {
@@ -156,24 +167,67 @@ func loadPixovueEvidence(ctx context.Context, db *pgxpool.Pool, end time.Time) (
 			if a.ErrorMessage != nil {
 				message = strings.ToLower(*a.ErrorMessage)
 			}
-			switch {
-			case kind == "timeout" || strings.Contains(message, "timeout") || strings.Contains(message, "deadline exceeded"):
+			failure := classifyPixovueEvidenceFailure(kind, message)
+			switch failure {
+			case "timeout":
 				w.TimeoutCount++
-			case kind == "rate_limit" || strings.Contains(message, "status=429") || strings.Contains(message, "status 429"):
+			case "rate_limited":
 				w.RateLimited++
-			case containsHTTP5xx(message):
+			case "http5xx":
 				w.HTTP5xx++
-			case strings.Contains(message, "status=401") || strings.Contains(message, "status 401") || strings.Contains(message, "status=403") || strings.Contains(message, "status 403") || strings.Contains(message, "quota") || strings.Contains(message, "unauthorized"):
+			case "auth_or_quota":
 				w.AuthOrQuota++
-			case kind == "empty_response" || kind == "schema_error" || kind == "parse_error" || kind == "incomplete_output":
+			case "invalid_data":
 				w.InvalidData++
-			default:
-				// Worker-side errors do not prove an upstream HTTP outcome.
 			}
 		}
 		out = append(out, w)
 	}
 	return out, nil
+}
+
+func pixovueEvidenceProvider(provider string) string {
+	if provider == "xiaomi_mimo" {
+		return "mimo"
+	}
+	return provider
+}
+
+func classifyPixovueEvidenceFailure(kind, message string) string {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	message = strings.ToLower(strings.TrimSpace(message))
+	wrapped := workerErrorWrapper.MatchString(message)
+	if wrapped {
+		message = workerErrorWrapper.FindStringSubmatch(message)[1]
+	}
+	if statusMatch := explicitHTTPStatus.FindStringSubmatch(message); len(statusMatch) > 1 {
+		status, _ := strconv.Atoi(statusMatch[1])
+		switch {
+		case status == http.StatusTooManyRequests:
+			return "rate_limited"
+		case status == http.StatusUnauthorized || status == http.StatusForbidden:
+			return "auth_or_quota"
+		case status >= 500:
+			return "http5xx"
+		}
+	}
+	switch kind {
+	case "timeout":
+		return "timeout"
+	case "rate_limit":
+		if !wrapped {
+			return "rate_limited"
+		}
+	case "empty_response", "schema_error", "parse_error", "incomplete_output":
+		return "invalid_data"
+	}
+	if !wrapped && (strings.Contains(message, "timeout") || strings.Contains(message, "deadline exceeded")) {
+		return "timeout"
+	}
+	if !wrapped && (strings.Contains(message, "quota") || strings.Contains(message, "unauthorized")) {
+		return "auth_or_quota"
+	}
+	return ""
 }
 
 func isoEvidenceTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
@@ -197,12 +251,6 @@ func chunkPixovueEvidence(rows []pixovueEvidenceWindow) [][]pixovueEvidenceWindo
 }
 
 func parseEvidenceTime(raw string) time.Time { t, _ := time.Parse(time.RFC3339, raw); return t }
-
-var httpStatusPattern = regexp.MustCompile(`(?:status[= ]|http[ =])5\d\d\b`)
-
-func containsHTTP5xx(message string) bool {
-	return httpStatusPattern.MatchString(strings.ToLower(message))
-}
 
 func postPixovueEvidence(ctx context.Context, endpoint, key string, now time.Time, rows []pixovueEvidenceWindow) error {
 	body, err := json.Marshal(rows)

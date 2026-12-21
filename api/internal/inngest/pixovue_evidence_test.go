@@ -13,20 +13,58 @@ import (
 	"time"
 )
 
-func TestContainsHTTP5xxRequiresExplicitHTTPStatus(t *testing.T) {
+func TestClassifyPixovueExplicitHTTPStatus(t *testing.T) {
 	for _, tc := range []struct {
 		message string
-		want    bool
+		want    string
 	}{
-		{"upstream status=503", true},
-		{"HTTP 502", true},
-		{"status 429", false},
-		{"worker status=500", true},
-		{"internal error 500", false},
+		{"upstream status=503", "http5xx"},
+		{"HTTP 502", "http5xx"},
+		{"status 429", "rate_limited"},
+		{"worker /extract: status 500 detail=internal", ""},
+		{"internal error 500", ""},
 	} {
-		if got := containsHTTP5xx(tc.message); got != tc.want {
-			t.Errorf("containsHTTP5xx(%q)=%v, want %v", tc.message, got, tc.want)
+		if got := classifyPixovueEvidenceFailure("", tc.message); got != tc.want {
+			t.Errorf("classifyPixovueEvidenceFailure(%q)=%q, want %q", tc.message, got, tc.want)
 		}
+	}
+}
+
+func TestPixovueEvidenceProviderMapsXiaomiMimo(t *testing.T) {
+	if got := pixovueEvidenceProvider("xiaomi_mimo"); got != "mimo" {
+		t.Fatalf("pixovueEvidenceProvider(xiaomi_mimo)=%q", got)
+	}
+	if got := pixovueEvidenceProvider("gemini"); got != "gemini" {
+		t.Fatalf("pixovueEvidenceProvider(gemini)=%q", got)
+	}
+}
+
+func TestClassifyPixovueEvidenceFailureStripsWorkerWrapper(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, message, want string
+	}{
+		{"worker status is not upstream", "worker_error", "worker /extract-facts: status 500 detail=internal worker failure", ""},
+		{"nested upstream status is retained", "worker_error", "worker /extract-facts: status 500 detail=provider request failed status=503", "http5xx"},
+		{"known wrapped parse kind", "parse_error", "worker /extract-facts: status 500 detail=invalid output", "invalid_data"},
+		{"wrapper status does not become rate limit", "rate_limit", "worker /extract-facts: status 429 detail=worker admission limit", ""},
+		{"explicit upstream rate limit", "worker_error", "worker /extract-facts: status 500 detail=provider status=429", "rate_limited"},
+		{"known timeout kind", "timeout", "worker /extract-facts: status 500 detail=request failed", "timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyPixovueEvidenceFailure(tc.kind, tc.message); got != tc.want {
+				t.Fatalf("classification=%q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPixovueEvidenceBucketUsesInngestEventTimestamp(t *testing.T) {
+	scheduled := time.Date(2026, 12, 21, 2, 10, 0, 0, time.UTC)
+	want := time.Date(2026, 12, 21, 2, 5, 0, 0, time.UTC)
+	first := pixovueEvidenceBucketEnd(scheduled.UnixMilli(), scheduled.Add(2*time.Minute))
+	retry := pixovueEvidenceBucketEnd(scheduled.UnixMilli(), scheduled.Add(40*time.Minute))
+	if !first.Equal(want) || !retry.Equal(want) {
+		t.Fatalf("bucket end differs across retries: first=%s retry=%s want=%s", first, retry, want)
 	}
 }
 

@@ -141,9 +141,9 @@ def _apply_openai_compat_request_overrides(provider_name: str, normalized_model:
         body["thinking"] = {"type": "disabled"}
         body["max_completion_tokens"] = body.pop("max_tokens")
         return
-    if provider_name == "otari" and schema_name == "summary" and _is_otari_mimo_v26_flash(normalized_model):
+    if provider_name == "otari" and schema_name in {"facts", "facts_localized", "summary"} and _is_otari_mimo_v26_flash(normalized_model):
         # Otari's Chat Completions API accepts the standard reasoning_effort field;
-        # MiMo otherwise spends the bounded summary output budget on thinking.
+        # MiMo otherwise spends the bounded structured-output budget on thinking.
         body["reasoning_effort"] = "none"
         return
     if provider_name == "cerebras":

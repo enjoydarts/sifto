@@ -4,6 +4,13 @@ import time
 import anthropic
 
 
+def _claude_56_model(model: str) -> str | None:
+    candidate = str(model or "").strip().removesuffix("-latest")
+    if candidate in ("claude-opus-5-6", "claude-sonnet-5-6"):
+        return candidate
+    return None
+
+
 def supports_sampling_parameters(model: str) -> bool:
     # SDK v2 uses API version 2026-10-21, which removed sampling parameters
     # for every model, including older models that previously accepted them.
@@ -30,6 +37,19 @@ def message_text(message) -> str:
 
 
 def _validate_answer_text(message, model: str):
+    normalized_model = str(model or "").strip()
+    if _claude_56_model(normalized_model) is not None:
+        stop_reason = getattr(message, "stop_reason", None)
+        if stop_reason != "end_turn":
+            raise RuntimeError(
+                f"anthropic {normalized_model} returned incomplete response "
+                f"(stop_reason={stop_reason})"
+            )
+        if not message_text(message):
+            raise RuntimeError(
+                f"anthropic {normalized_model} returned no text "
+                f"(stop_reason={stop_reason})"
+            )
     if str(model or "").strip() == "claude-haiku-5-5" and not message_text(message):
         raise RuntimeError(f"anthropic Haiku 5.5 returned no text (stop_reason={getattr(message, 'stop_reason', None)})")
     if str(model or "").strip() == "claude-fable-5-2" and not message_text(message):
@@ -37,6 +57,29 @@ def _validate_answer_text(message, model: str):
     if str(model or "").strip() in ("claude-opus-5-5", "claude-sonnet-5-5") and not message_text(message):
         raise RuntimeError(f"anthropic {model} returned no text (stop_reason={getattr(message, 'stop_reason', None)})")
     return message
+
+
+def _request_options(model: str, max_tokens: int) -> dict:
+    """Return model-specific Messages API options shared by sync and async calls."""
+    normalized_model = str(model or "").strip()
+    options = {"model": model, "max_tokens": max_tokens}
+    claude_56 = _claude_56_model(normalized_model)
+    if claude_56 is not None:
+        # 5.6 always runs adaptive thinking. Keep reasoning modest for Sifto's
+        # bounded JSON tasks and reserve room for answer text in the shared cap.
+        options["model"] = claude_56
+        options["max_tokens"] = min(max_tokens * 2, 128000)
+        options["extra_body"] = {
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "low"},
+        }
+    elif normalized_model == "claude-sonnet-5-5":
+        options["extra_body"] = {"thinking": {"type": "between_tools"}}
+    elif normalized_model == "claude-haiku-5-5":
+        # Keep small JSON/translation budgets for answer text, using the newer tokenizer.
+        options["extra_body"] = {"thinking": {"type": "disabled"}}
+        options["max_tokens"] = min((max_tokens * 13 + 9) // 10, 128000)
+    return options
 
 
 def env_timeout_seconds(name: str, default: float) -> float:
@@ -117,17 +160,7 @@ def messages_create(
     if client is None:
         return None
     req_timeout = timeout_sec if timeout_sec and timeout_sec > 0 else env_timeout_seconds("ANTHROPIC_TIMEOUT_SEC", 300.0)
-    kwargs = {
-        "model": model,
-        "max_tokens": max_tokens,
-        "timeout": req_timeout,
-    }
-    if str(model or "").strip() == "claude-sonnet-5-5":
-        kwargs["extra_body"] = {"thinking": {"type": "between_tools"}}
-    if str(model or "").strip() == "claude-haiku-5-5":
-        # Keep small JSON/translation budgets for answer text, using the newer tokenizer.
-        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
-        kwargs["max_tokens"] = min((max_tokens * 13 + 9) // 10, 128000)
+    kwargs = {**_request_options(model, max_tokens), "timeout": req_timeout}
     if temperature is not None and supports_sampling_parameters(model):
         kwargs["temperature"] = temperature
     if top_p is not None and supports_sampling_parameters(model):
@@ -295,16 +328,7 @@ async def messages_create_async(
     if client is None:
         return None
     req_timeout = timeout_sec if timeout_sec and timeout_sec > 0 else env_timeout_seconds("ANTHROPIC_TIMEOUT_SEC", 300.0)
-    kwargs = {
-        "model": model,
-        "max_tokens": max_tokens,
-        "timeout": req_timeout,
-    }
-    if str(model or "").strip() == "claude-sonnet-5-5":
-        kwargs["extra_body"] = {"thinking": {"type": "between_tools"}}
-    if str(model or "").strip() == "claude-haiku-5-5":
-        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
-        kwargs["max_tokens"] = min((max_tokens * 13 + 9) // 10, 128000)
+    kwargs = {**_request_options(model, max_tokens), "timeout": req_timeout}
     if temperature is not None and supports_sampling_parameters(model):
         kwargs["temperature"] = temperature
     if top_p is not None and supports_sampling_parameters(model):

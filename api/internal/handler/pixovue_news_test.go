@@ -15,7 +15,7 @@ type newsReaderStub struct{ owner string }
 
 func (s *newsReaderStub) LatestNews(_ context.Context, owner string, now time.Time) ([]repository.PixovueNewsItem, error) {
 	s.owner = owner
-	return []repository.PixovueNewsItem{{ID: "synthetic", Title: "Title", Summary: "Summary", Publisher: "Publisher", PublishedAt: now}}, nil
+	return []repository.PixovueNewsItem{{ID: "synthetic", Title: "Title", Summary: "Summary", Publisher: "Publisher", PublishedAt: &now, IngestedAt: now}}, nil
 }
 func TestPixovueNewsResponseIsOwnerScoped(t *testing.T) {
 	reader := &newsReaderStub{}
@@ -24,7 +24,8 @@ func TestPixovueNewsResponseIsOwnerScoped(t *testing.T) {
 	request = request.WithContext(context.WithValue(request.Context(), middleware.UserIDKey, "owner"))
 	result := httptest.NewRecorder()
 	h.News(result, request)
-	if result.Code != 200 || reader.owner != "owner" || !strings.Contains(result.Body.String(), `"publisher":"Publisher"`) {
+	if result.Code != 200 || reader.owner != "owner" || !strings.Contains(result.Body.String(), `"publisher":"Publisher"`) ||
+		!strings.Contains(result.Body.String(), `"published_at":`) || !strings.Contains(result.Body.String(), `"ingested_at":`) {
 		t.Fatalf("unexpected result %d", result.Code)
 	}
 	result = httptest.NewRecorder()

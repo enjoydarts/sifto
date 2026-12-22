@@ -26,21 +26,27 @@ func TestPixovueNewsRepoOwnerScopeAndAge(t *testing.T) {
 	defer func() { _, _ = db.Exec(ctx, "DELETE FROM users WHERE id IN ($1,$2)", owner, other) }()
 	source, otherSource := uuid.NewString(), uuid.NewString()
 	exec("INSERT INTO sources(id,user_id,url,type,title) VALUES($1,$2,$3,'rss','Publisher'),($4,$5,$6,'rss','Other')", source, owner, "https://fixture.test/"+source, otherSource, other, "https://fixture.test/"+otherSource)
-	now := time.Now().UTC()
-	add := func(source string, at time.Time, deleted bool) string {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	add := func(source string, publishedAt *time.Time, ingestedAt time.Time, deleted bool) string {
 		id := uuid.NewString()
-		exec("INSERT INTO items(id,source_id,url,title,status,published_at,deleted_at) VALUES($1,$2,$3,'Headline','summarized',$4,CASE WHEN $5 THEN NOW() ELSE NULL END)", id, source, "https://fixture.test/"+id, at, deleted)
+		exec("INSERT INTO items(id,source_id,url,title,status,published_at,created_at,deleted_at) VALUES($1,$2,$3,'Headline','summarized',$4,$5,CASE WHEN $6 THEN NOW() ELSE NULL END)", id, source, "https://fixture.test/"+id, publishedAt, ingestedAt, deleted)
 		exec("INSERT INTO item_summaries(item_id,summary) VALUES($1,'Summary')", id)
 		return id
 	}
-	expected := add(source, now.Add(-time.Hour), false)
-	add(source, now.Add(-25*time.Hour), false)
-	add(source, now.Add(-2*time.Hour), true)
-	add(otherSource, now.Add(-time.Minute), false)
+	articleTime := now.Add(-72 * time.Hour)
+	newest := add(source, &articleTime, now.Add(-time.Minute), false)
+	older := add(source, &articleTime, now.Add(-time.Hour), false)
+	add(source, &articleTime, now.Add(-25*time.Hour), false)
+	add(source, &articleTime, now.Add(-2*time.Hour), true)
+	add(otherSource, &articleTime, now.Add(-time.Minute), false)
+	noArticleDate := add(source, nil, now.Add(-2*time.Minute), false)
 	repo := NewPixovueNewsRepo(db)
 	items, err := repo.LatestNews(ctx, owner, now)
-	if err != nil || len(items) != 1 || items[0].ID != expected || items[0].Publisher != "Publisher" {
+	if err != nil || len(items) != 3 || items[0].ID != newest || items[1].ID != noArticleDate || items[2].ID != older || items[0].Publisher != "Publisher" {
 		t.Fatalf("unexpected scoped result: %d, %v", len(items), err)
+	}
+	if items[0].PublishedAt == nil || !items[0].PublishedAt.Equal(articleTime) || !items[0].IngestedAt.Equal(now.Add(-time.Minute)) || items[1].PublishedAt != nil {
+		t.Fatalf("published and intake timestamps were not preserved: %#v", items)
 	}
 	newsHash := sha256.Sum256([]byte("synthetic-news-" + owner))
 	costHash := sha256.Sum256([]byte("synthetic-cost-" + owner))

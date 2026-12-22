@@ -7,10 +7,172 @@ from types import SimpleNamespace
 import anthropic
 import httpx2 as httpx
 
-from app.services.anthropic_transport import message_text, messages_create, messages_create_async
+from app.services.anthropic_transport import (
+    call_with_model_fallback,
+    message_text,
+    messages_create,
+    messages_create_async,
+)
 
 
 class AnthropicTransportTests(unittest.TestCase):
+    def test_56_adaptive_options_reach_sdk_http_request(self):
+        for model in ("claude-opus-5-6", "claude-sonnet-5-6"):
+            with self.subTest(model=model):
+                requests = []
+
+                def respond(request):
+                    requests.append(json.loads(request.content))
+                    return httpx.Response(200, json={
+                        "id": "msg_test", "type": "message", "role": "assistant",
+                        "model": model, "content": [{"type": "text", "text": "{}"}],
+                        "stop_reason": "end_turn", "stop_sequence": None,
+                        "usage": {"input_tokens": 10, "output_tokens": 2},
+                    })
+
+                with anthropic.Anthropic(api_key="test-key", http_client=httpx.Client(transport=httpx.MockTransport(respond))) as client:
+                    with patch("app.services.anthropic_transport.client_for_api_key", return_value=client):
+                        message = messages_create("prompt", model, max_tokens=200, api_key="test-key", temperature=0.2)
+
+                self.assertEqual(message_text(message), "{}")
+                self.assertEqual(requests[0]["model"], model)
+                self.assertEqual(requests[0]["max_tokens"], 400)
+                self.assertEqual(requests[0]["thinking"], {"type": "adaptive"})
+                self.assertEqual(requests[0]["output_config"], {"effort": "low"})
+                self.assertNotIn("temperature", requests[0])
+
+    @patch("app.services.anthropic_transport.client_for_api_key")
+    def test_56_models_use_adaptive_low_effort_and_double_answer_budget(self, client_for_api_key):
+        for model in ("claude-opus-5-6", "claude-sonnet-5-6"):
+            with self.subTest(model=model):
+                client = Mock()
+                client.messages.create.return_value = SimpleNamespace(
+                    content=[{"type": "text", "text": "{}"}], stop_reason="end_turn"
+                )
+                client_for_api_key.return_value = client
+
+                messages_create(
+                    "prompt", model, max_tokens=200, api_key="test-key",
+                    temperature=0.2, top_p=0.8,
+                )
+
+                kwargs = client.messages.create.call_args.kwargs
+                self.assertEqual(kwargs["max_tokens"], 400)
+                self.assertEqual(kwargs["extra_body"], {
+                    "thinking": {"type": "adaptive"},
+                    "output_config": {"effort": "low"},
+                })
+                self.assertNotIn("temperature", kwargs)
+                self.assertNotIn("top_p", kwargs)
+
+    @patch("app.services.anthropic_transport.client_for_api_key")
+    def test_56_answer_budget_is_capped(self, client_for_api_key):
+        client = Mock()
+        client.messages.create.return_value = SimpleNamespace(
+            content=[{"type": "text", "text": "{}"}], stop_reason="end_turn"
+        )
+        client_for_api_key.return_value = client
+
+        messages_create("prompt", "claude-sonnet-5-6", max_tokens=100000, api_key="test-key")
+
+        self.assertEqual(client.messages.create.call_args.kwargs["max_tokens"], 128000)
+
+    @patch("app.services.anthropic_transport.client_for_api_key")
+    def test_56_latest_compatibility_alias_uses_official_model_id(self, client_for_api_key):
+        client = Mock()
+        client.messages.create.return_value = SimpleNamespace(
+            content=[{"type": "text", "text": "{}"}], stop_reason="end_turn"
+        )
+        client_for_api_key.return_value = client
+
+        messages_create("prompt", "claude-opus-5-6-latest", max_tokens=100, api_key="test-key")
+
+        kwargs = client.messages.create.call_args.kwargs
+        self.assertEqual(kwargs["model"], "claude-opus-5-6")
+        self.assertEqual(kwargs["max_tokens"], 200)
+        self.assertEqual(kwargs["extra_body"]["thinking"], {"type": "adaptive"})
+
+    @patch("app.services.anthropic_transport.async_client_for_api_key")
+    def test_56_async_uses_same_adaptive_options(self, async_client_for_api_key):
+        client = Mock()
+        client.messages.create = AsyncMock(return_value=SimpleNamespace(
+            content=[{"type": "text", "text": "{}"}], stop_reason="end_turn"
+        ))
+        async_client_for_api_key.return_value = client
+
+        asyncio.run(messages_create_async(
+            "prompt", "claude-opus-5-6", max_tokens=300, api_key="test-key",
+            temperature=0.4,
+        ))
+
+        kwargs = client.messages.create.call_args.kwargs
+        self.assertEqual(kwargs["max_tokens"], 600)
+        self.assertEqual(kwargs["extra_body"], {
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "low"},
+        })
+        self.assertNotIn("temperature", kwargs)
+
+    def test_56_response_requires_end_turn_and_text(self):
+        from app.services.anthropic_transport import _validate_answer_text
+
+        for stop_reason in ("max_tokens", "refusal", "schema_enforcement_failed", "tool_use", None):
+            with self.subTest(stop_reason=stop_reason):
+                message = SimpleNamespace(
+                    content=[{"type": "text", "text": '{"facts":[]}'}],
+                    stop_reason=stop_reason,
+                )
+                with self.assertRaisesRegex(RuntimeError, "incomplete response"):
+                    _validate_answer_text(message, "claude-sonnet-5-6")
+
+        thinking_only = SimpleNamespace(
+            content=[{"type": "thinking", "thinking": "private reasoning"}],
+            stop_reason="end_turn",
+        )
+        with self.assertRaisesRegex(RuntimeError, "returned no text"):
+            _validate_answer_text(thinking_only, "claude-opus-5-6")
+
+    def test_56_response_skips_thinking_and_preserves_usage(self):
+        from app.services.anthropic_transport import _validate_answer_text, message_usage
+
+        message = SimpleNamespace(
+            content=[
+                {"type": "thinking", "thinking": "private reasoning"},
+                {"type": "text", "text": '{"facts":[]}'}],
+            stop_reason="end_turn",
+            usage=SimpleNamespace(
+                input_tokens=11, output_tokens=19,
+                cache_creation_input_tokens=2, cache_read_input_tokens=3,
+            ),
+        )
+        self.assertIs(_validate_answer_text(message, "claude-sonnet-5-6"), message)
+        self.assertEqual(message_text(message), '{"facts":[]}')
+        self.assertEqual(message_usage(message), {
+            "input_tokens": 11, "output_tokens": 19,
+            "cache_creation_input_tokens": 2, "cache_read_input_tokens": 3,
+        })
+
+    @patch("app.services.anthropic_transport.call_with_retries")
+    @patch("app.services.anthropic_transport.client_for_api_key", return_value=object())
+    def test_56_invalid_terminal_response_flows_to_configured_fallback(self, _client, call_with_retries):
+        fallback_message = SimpleNamespace(
+            content=[{"type": "text", "text": '{"facts":[]}'}], stop_reason="end_turn"
+        )
+        call_with_retries.side_effect = [
+            RuntimeError("anthropic claude-sonnet-5-6 returned incomplete response (stop_reason=max_tokens)"),
+            fallback_message,
+        ]
+
+        message, used_model, failures = call_with_model_fallback(
+            "prompt", "claude-sonnet-5-6", "claude-sonnet-5-5",
+            api_key="test-key", max_tokens=200,
+        )
+
+        self.assertIs(message, fallback_message)
+        self.assertEqual(used_model, "claude-sonnet-5-5")
+        self.assertEqual(failures[0]["model"], "claude-sonnet-5-6")
+        self.assertEqual(call_with_retries.call_count, 2)
+
     def test_sonnet_5_5_thinking_reaches_sdk_http_request(self):
         requests = []
 

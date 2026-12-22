@@ -1447,10 +1447,9 @@
       "recommendation": "strong",
       "best_for": "digest",
       "highlights": [
-        "latest",
         "long-context"
       ],
-      "comment": "Anthropic の最新 Opus。複雑な長時間タスクや重いダイジェスト生成向けの高品質枠で、Opus 5 より低い単価で利用できる。",
+      "comment": "Claude Opus 5.5。複雑な長時間タスクや重いダイジェスト生成向けの高品質枠。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": false,
@@ -1468,7 +1467,41 @@
       }
     },
     {
-      "id": "claude-sonnet-5-5",
+      "id": "claude-opus-5-6",
+      "provider": "anthropic",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "digest",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Claude Opus 5.6。1Mコンテキスト、128K最大出力、常時adaptive thinking（Siftoではlow effort）。複雑な要約・Ask・ダイジェスト向け。対象組織を除き30日間のデータ保持が必要。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": true
+      },
+      "pricing": {
+        "pricing_source": "anthropic_docs_2026_12",
+        "input_per_mtok_usd": 4.0,
+        "output_per_mtok_usd": 20.0,
+        "cache_write_per_mtok_usd": 5.0,
+        "cache_read_per_mtok_usd": 0.2
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6",
       "provider": "anthropic",
       "available_purposes": [
         "facts",
@@ -1482,10 +1515,43 @@
       "best_for": "balanced",
       "highlights": [
         "latest",
+        "long-context"
+      ],
+      "comment": "Claude Sonnet 5.6。1Mコンテキスト、128K最大出力、常時adaptive thinking（Siftoではlow effort）。速度と品質のバランスに優れた候補。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": true
+      },
+      "pricing": {
+        "pricing_source": "anthropic_docs_2026_12",
+        "input_per_mtok_usd": 2.0,
+        "output_per_mtok_usd": 10.0,
+        "cache_write_per_mtok_usd": 2.5,
+        "cache_read_per_mtok_usd": 0.1
+      }
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "provider": "anthropic",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "recommended",
+      "best_for": "balanced",
+      "highlights": [
         "jsonStable",
         "long-context"
       ],
-      "comment": "Anthropic の最新 Sonnet。要約・Ask・ダイジェスト向けの速度と品質のバランスが良い候補。",
+      "comment": "Claude Sonnet 5.5。要約・Ask・ダイジェスト向けの速度と品質のバランスが良い候補。",
       "capabilities": {
         "supports_structured_output": true,
         "supports_strict_json_schema": false,

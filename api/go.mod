@@ -7,8 +7,8 @@ require (
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
-	github.com/inngest/inngest v1.55.0
-	github.com/inngest/inngestgo v0.16.6-0.20261204091129-489e512930fd
+	github.com/inngest/inngest v1.56.0
+	github.com/inngest/inngestgo v0.16.6-0.20261211130855-592a683a4c55
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/mmcdole/gofeed v1.7.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1

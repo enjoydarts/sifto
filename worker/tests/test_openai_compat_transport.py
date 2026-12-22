@@ -538,6 +538,24 @@ class RunChatJsonTests(unittest.TestCase):
         self.assertEqual(usage["cache_read_input_tokens"], 250_000)
         self.assertEqual(usage["cache_creation_input_tokens"], 500_000)
 
+    def test_reasoning_usage_is_optional_and_a_subset_of_completion_tokens(self):
+        for value in (0, 40):
+            with self.subTest(value=value):
+                usage = usage_from_chat_response({"usage": {
+                    "completion_tokens": 100,
+                    "completion_tokens_details": {"reasoning_tokens": value},
+                }})
+                self.assertEqual(usage["output_tokens"], 100)
+                self.assertEqual(usage["reasoning_tokens"], value)
+        for value in (None, True, -1, 101, "40"):
+            with self.subTest(value=value):
+                usage = usage_from_chat_response({"usage": {
+                    "completion_tokens": 100,
+                    "completion_tokens_details": {"reasoning_tokens": value},
+                }})
+                self.assertEqual(usage["output_tokens"], 100)
+                self.assertNotIn("reasoning_tokens", usage)
+
     @patch("app.services.openai_compat_transport.httpx.Client", _FakeClient)
     def test_deepseek_flash_requests_disable_thinking(self):
         run_chat_json(

@@ -50,13 +50,16 @@ def llm_usage_summary(result: dict | None) -> dict:
     llm = (result or {}).get("llm") or {}
     if not isinstance(llm, dict):
         return {}
-    return {
+    summary = {
         "llm_provider": llm.get("provider") or "",
         "llm_model": llm.get("model") or "",
         "estimated_cost_usd": llm.get("estimated_cost_usd") or 0,
         "input_tokens": llm.get("input_tokens") or 0,
         "output_tokens": llm.get("output_tokens") or 0,
     }
+    if llm.get("reasoning_tokens") is not None:
+        summary["reasoning_tokens"] = int(llm["reasoning_tokens"])
+    return summary
 
 
 def observe_result(

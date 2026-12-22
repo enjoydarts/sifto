@@ -212,8 +212,11 @@ export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange,
     quiet_alert_day_fraction: row.quiet_alert_day_fraction ?? "N/A",
   })) : []);
   const rollingRows: EvalLabAnalyticsRow[] = [
-    ...runs.filter((run) => run.aggregate_metrics?.rolling_baseline).map((run) => ({
-      scope: "golden", local_date: run.scheduled_for, model_id: run.requested_model,
+    ...runs.filter((run) => {
+      const scheduledDay = run.scheduled_for?.slice(0, 10);
+      return Boolean(run.aggregate_metrics?.rolling_baseline && scheduledDay && scheduledDay >= start && scheduledDay <= end);
+    }).map((run) => ({
+      scope: "golden", local_date: run.scheduled_for?.slice(0, 10), model_id: run.requested_model,
       comparison_fingerprint: run.comparison_fingerprint, fixed_status: run.aggregate_metrics?.fixed_status,
       hybrid_status: run.aggregate_metrics?.hybrid_status, ...run.aggregate_metrics?.rolling_baseline,
     })),

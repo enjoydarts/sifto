@@ -3553,6 +3553,8 @@ export const jaDict: Dict = {
   "evalLab.value.rubric_mismatch": "評価基準が不一致",
   "evalLab.value.configuration_mismatch": "設定が不一致",
   "evalLab.value.insufficient_history": "履歴不足",
+  "evalLab.value.recovery_only_last_valid_band": "最後の有効な帯域を回復判定に使用",
+  "evalLab.value.insufficient_history_outside_recovery_band": "履歴不足・回復帯域外",
   "evalLab.value.dataset_changed": "データセット変更",
   "evalLab.value.comparison_mismatch": "比較条件が不一致",
   "evalLab.value.eligible": "評価可能",

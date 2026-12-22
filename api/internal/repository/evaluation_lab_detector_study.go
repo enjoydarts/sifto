@@ -195,8 +195,29 @@ func scoreDetectorStudy(m EvaluationBacktestMetric, samples []replaySample, afte
 	var history []rollingbaseline.Observation
 	var fixed []productionObservation
 	activeDirections := map[string]bool{}
+	var lastValidRolling rollingbaseline.Evidence
 	var lastNormal time.Time
 	var normalCount, quietEpisodes, quietAlertDays, incidentEvaluable int
+	recoverOn := func(day time.Time, normal bool) bool {
+		if !normal {
+			normalCount = 0
+			return false
+		}
+		if lastNormal.AddDate(0, 0, 1).Equal(day) {
+			normalCount++
+		} else {
+			normalCount = 1
+		}
+		lastNormal = day
+		if normalCount < 2 {
+			return false
+		}
+		clear(activeDirections)
+		fixed = nil
+		row.RecoveryDay = day.Format(time.DateOnly)
+		normalCount = 0
+		return true
+	}
 	for _, s := range samples {
 		studyDay := !s.day.Before(after)
 		known := !s.value.Unknown && s.value.Fingerprint != "" && !strings.HasPrefix(s.value.Fingerprint, "unknown:")
@@ -244,7 +265,7 @@ func scoreDetectorStudy(m EvaluationBacktestMetric, samples []replaySample, afte
 				}
 			}
 		}
-		rollingReady := false
+		rollingReady, rollingNormal := false, false
 		var rollingReason, rollingDirection string
 		if setting.rolling != nil {
 			e := rollingbaseline.Evaluate(observation, history, *setting.rolling)
@@ -252,17 +273,33 @@ func scoreDetectorStudy(m EvaluationBacktestMetric, samples []replaySample, afte
 			row.LatestRolling = &e
 			row.RollingStatus = e.Status
 			rollingReady = e.Status == "in_band" || e.Status == "candidate"
+			rollingNormal = e.Status == "in_band" || rollingbaseline.RecoveryInBand(e, lastValidRolling)
+			if e.Frozen && e.Status == "insufficient_history" && lastValidRolling.Lower != nil {
+				e.Reason = "insufficient_history_outside_recovery_band"
+				if rollingNormal {
+					e.Reason = "recovery_only_last_valid_band"
+				}
+			}
+			if rollingReady {
+				lastValidRolling = e
+			}
 			if e.Candidate {
 				rollingReason = e.Reason
 				rollingDirection = e.Direction
 			}
 		}
 		ready := (setting.mode == "fixed" && fixedReady) || (setting.mode == "rolling" && rollingReady) || (setting.mode == "hybrid" && fixedReady && rollingReady)
+		normal := (setting.mode == "fixed" && fixedNormal) || (setting.mode == "rolling" && rollingNormal) || (setting.mode == "hybrid" && fixedNormal && rollingNormal)
 		incidentDay := o.IncidentAt != nil && !s.available.Before(*o.IncidentAt) && (o.IncidentEnd == nil || !s.available.After(*o.IncidentEnd))
 		quiet := quietDay(s.day, o.QuietWindows)
 		if !ready {
 			row.UnavailableDays++
 			row.Exclusions["detector_not_ready"]++
+			// An expired band can establish recovery against its last valid bounds,
+			// but it cannot score this day or count it in performance denominators.
+			if len(activeDirections) > 0 && recoverOn(s.day, normal) && row.LatestRolling != nil {
+				row.LatestRolling.Frozen = false
+			}
 			if len(activeDirections) == 0 {
 				history = append(history, observation)
 			}
@@ -307,23 +344,8 @@ func scoreDetectorStudy(m EvaluationBacktestMetric, samples []replaySample, afte
 			if quiet {
 				quietAlertDays++
 			}
-			normal := (setting.mode == "fixed" && fixedNormal) || (setting.mode == "rolling" && rollingReason == "") || (setting.mode == "hybrid" && fixedNormal && rollingReason == "")
-			if normal {
-				if lastNormal.AddDate(0, 0, 1).Equal(s.day) {
-					normalCount++
-				} else {
-					normalCount = 1
-				}
-				lastNormal = s.day
-				if normalCount >= 2 {
-					clear(activeDirections)
-					fixed = nil
-					row.RecoveryDay = s.day.Format(time.DateOnly)
-					normalCount = 0
-					candidate = false
-				}
-			} else {
-				normalCount = 0
+			if recoverOn(s.day, normal) {
+				candidate = false
 			}
 		}
 		if row.LatestRolling != nil {

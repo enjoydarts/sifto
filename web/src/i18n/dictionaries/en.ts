@@ -3553,6 +3553,8 @@ export const enDict: Dict = {
   "evalLab.value.rubric_mismatch": "Rubric mismatch",
   "evalLab.value.configuration_mismatch": "Configuration mismatch",
   "evalLab.value.insufficient_history": "Insufficient history",
+  "evalLab.value.recovery_only_last_valid_band": "Previous band used for recovery only",
+  "evalLab.value.insufficient_history_outside_recovery_band": "Insufficient history and outside recovery band",
   "evalLab.value.dataset_changed": "Dataset changed",
   "evalLab.value.comparison_mismatch": "Comparison mismatch",
   "evalLab.value.eligible": "Eligible",

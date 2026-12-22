@@ -116,6 +116,29 @@ func TestHybridDeduplicatesOnlyMatchingDirections(t *testing.T) {
 	}
 }
 
+func TestDetectorStudyRecoversAfterRollingHistoryExpires(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, evaluationReportingZone)
+	var days []evaluationReplayDay
+	for i := 0; i < 53; i++ {
+		day := start.AddDate(0, 0, i)
+		pass := 80.0
+		if i >= 10 && i < 41 {
+			pass = 40
+		}
+		days = append(days, evaluationReplayDay{Day: day, Available: day.Add(27 * time.Hour), Data: []evaluationReplayDatum{{Kind: "facts", Provider: "d1", Model: "synthetic", Fingerprint: "verified", Metric: "pass_rate", Numerator: pass, Denominator: 100}}})
+	}
+	o := EvaluationReplayOptions{Minimum: 100, Rules: defaultProductionDetectorRules, Study: true}
+	rows := replayDetectorStudy(days, start.AddDate(0, 0, 9), start.AddDate(0, 0, 10), o)
+	for _, row := range rows {
+		if row.Mode == "fixed" {
+			continue
+		}
+		if row.RecoveryDay != start.AddDate(0, 0, 42).Format(time.DateOnly) || row.LatestRolling == nil || row.LatestRolling.Frozen || row.LatestRolling.Status != "in_band" || row.LatestRolling.Center == nil || *row.LatestRolling.Center != .8 || row.UnavailableDays == 0 {
+			t.Fatalf("expired rolling history did not recover: %+v", row)
+		}
+	}
+}
+
 func TestProductionRollingShadowEvidenceAndRevision(t *testing.T) {
 	ctx, repo, user, _ := evaluationV3TestRepo(t)
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, evaluationReportingZone)

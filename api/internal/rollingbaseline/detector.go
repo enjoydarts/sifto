@@ -171,6 +171,16 @@ func Evaluate(current Observation, prior []Observation, config Config) Evidence 
 }
 
 func ptr(v float64) *float64 { return &v }
+
+// RecoveryInBand checks a frozen observation against the last computed band.
+// Callers must preserve the last candidate evidence only during recovery.
+func RecoveryInBand(current, lastValid Evidence) bool {
+	if current.Status != "insufficient_history" || current.CurrentValue == nil || lastValid.Lower == nil || lastValid.Upper == nil || current.Series == "" || current.Series != lastValid.Series {
+		return false
+	}
+	return *current.CurrentValue >= *lastValid.Lower && *current.CurrentValue <= *lastValid.Upper
+}
+
 func median(v []float64) float64 {
 	x := append([]float64(nil), v...)
 	sort.Float64s(x)
@@ -188,17 +198,30 @@ func EvaluateSeries(observations []Observation, config Config) Evidence {
 	var history []Observation
 	var frozen bool
 	var recoveryDay time.Time
+	var recoveryEvidence *Evidence
 	var result Evidence
 	for _, observation := range observations {
 		result = Evaluate(observation, history, config)
+		if result.Candidate {
+			copy := result
+			recoveryEvidence = &copy
+		}
+		if frozen && result.Status == "insufficient_history" && valid(observation) && recoveryEvidence != nil {
+			if RecoveryInBand(result, *recoveryEvidence) {
+				result.Reason = "recovery_only_last_valid_band"
+			} else {
+				result.Reason = "insufficient_history_outside_recovery_band"
+			}
+		}
 		switch {
 		case result.Candidate:
 			frozen = true
 			recoveryDay = time.Time{}
-		case frozen && result.Status == "in_band":
+		case frozen && (result.Status == "in_band" || result.Status == "insufficient_history" && result.Reason == "recovery_only_last_valid_band"):
 			if !recoveryDay.IsZero() && recoveryDay.AddDate(0, 0, 1).Equal(observation.Day) {
 				frozen = false
 				recoveryDay = time.Time{}
+				recoveryEvidence = nil
 			} else {
 				recoveryDay = observation.Day
 			}
@@ -206,7 +229,7 @@ func EvaluateSeries(observations []Observation, config Config) Evidence {
 			recoveryDay = time.Time{}
 		}
 		result.Frozen = frozen
-		if !frozen && valid(observation) && !result.Candidate {
+		if !frozen && valid(observation) && !result.Candidate && (result.Status == "in_band" || result.Status == "insufficient_history") {
 			history = append(history, observation)
 		}
 	}

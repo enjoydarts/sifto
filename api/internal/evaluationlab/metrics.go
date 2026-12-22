@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"slices"
 	"sort"
@@ -238,7 +239,18 @@ func finishRun(ctx context.Context, tx pgx.Tx, run string) error {
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	return evaluateGolden(ctx, tx, run)
+	if err := evaluateGolden(ctx, tx, run); err != nil {
+		return err
+	}
+	shadowTx, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := recordGoldenRollingShadow(ctx, shadowTx, run); err != nil {
+		log.Printf("evaluation lab Golden rolling shadow unavailable: %T", err)
+		return shadowTx.Rollback(ctx)
+	}
+	return shadowTx.Commit(ctx)
 }
 
 func updateGoldenSeriesState(ctx context.Context, tx pgx.Tx, user, fingerprint, day, runStatus string, coverage float64) error {

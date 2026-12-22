@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/enjoydarts/sifto/api/internal/rollingbaseline"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -27,16 +28,27 @@ type EvaluationReplayOptions struct {
 	RuleVersion   string                  `json:"rule_version"`
 	Minimum       int                     `json:"minimum_daily_count"`
 	Rules         ProductionDetectorRules `json:"rules"`
+	Study         bool                    `json:"study,omitempty"`
+	QuietWindows  []EvaluationQuietWindow `json:"quiet_windows,omitempty"`
+	IncidentEnd   *time.Time              `json:"incident_end,omitempty"`
+	RollingConfig *rollingbaseline.Config `json:"rolling_config,omitempty"`
+	GitCommit     string                  `json:"git_commit,omitempty"`
 }
 
 type EvaluationBacktestSummary struct {
 	EvaluationReplayOptions
-	Source            string                     `json:"source"`
-	RecordedDays      int                        `json:"recorded_days"`
-	ReconstructedDays int                        `json:"reconstructed_days"`
-	NoObservationDays int                        `json:"no_observation_days"`
-	Metrics           []EvaluationBacktestMetric `json:"metrics"`
-	Limitations       []string                   `json:"limitations"`
+	Source              string                         `json:"source"`
+	RecordedDays        int                            `json:"recorded_days"`
+	ReconstructedDays   int                            `json:"reconstructed_days"`
+	NoObservationDays   int                            `json:"no_observation_days"`
+	Metrics             []EvaluationBacktestMetric     `json:"metrics"`
+	Limitations         []string                       `json:"limitations"`
+	SchemaVersion       int                            `json:"schema_version,omitempty"`
+	StudyID             string                         `json:"study_id,omitempty"`
+	SnapshotHash        string                         `json:"snapshot_hash,omitempty"`
+	GoldenObservations  int                            `json:"golden_observations,omitempty"`
+	RollingAlgorithm    string                         `json:"rolling_algorithm,omitempty"`
+	DetectorComparisons []EvaluationDetectorComparison `json:"detector_comparisons,omitempty"`
 }
 
 type EvaluationBacktestMetric struct {
@@ -76,6 +88,7 @@ type EvaluationBacktestMetric struct {
 }
 
 type evaluationReplayDatum struct {
+	Scope       string
 	Kind        string
 	Provider    string
 	Model       string
@@ -85,6 +98,7 @@ type evaluationReplayDatum struct {
 	Denominator int
 	Coverage    *float64
 	Unknown     bool
+	Incomplete  bool
 	Revision    int
 }
 
@@ -117,6 +131,9 @@ func (o *EvaluationReplayOptions) validate() ([4]time.Time, error) {
 		o.Minimum < 1 || o.Minimum > 10000 ||
 		!(o.Rules.Allowance > 0 && o.Rules.Allowance < 1) || !(o.Rules.Threshold > 0 && o.Rules.Threshold <= 10) {
 		return days, fmt.Errorf("invalid replay settings or baseline cutoff; use Asia/Tokyo and cusum-v1")
+	}
+	if err := validateStudyOptions(*o, days); err != nil {
+		return days, err
 	}
 	return days, nil
 }
@@ -168,6 +185,40 @@ func (r *EvaluationLabProductionRepo) ReplayEvaluationLab(ctx context.Context, u
 		result.Source = "no_observations"
 	}
 	result.Metrics = replayEvaluationDays(days, dates[1], dates[2], options)
+	if options.Study {
+		result.SchemaVersion = 2
+		result.RollingAlgorithm = rollingbaseline.AlgorithmVersion
+		studyDays := make([]evaluationReplayDay, len(days))
+		copy(studyDays, days)
+		for i := range studyDays {
+			golden, err := loadGoldenReplayDay(ctx, tx, user, studyDays[i].Day.Format(time.DateOnly), studyDays[i].Available)
+			if err != nil {
+				return EvaluationBacktestSummary{}, err
+			}
+			result.GoldenObservations += len(golden)
+			studyDays[i].Data = append(slices.Clone(studyDays[i].Data), golden...)
+			slices.SortFunc(studyDays[i].Data, func(a, b evaluationReplayDatum) int {
+				return strings.Compare(strings.Join([]string{a.Scope, a.Kind, a.Provider, a.Model, a.Fingerprint, a.Metric}, "|"), strings.Join([]string{b.Scope, b.Kind, b.Provider, b.Model, b.Fingerprint, b.Metric}, "|"))
+			})
+		}
+		result.DetectorComparisons = replayDetectorStudy(studyDays, dates[1], dates[2], options)
+		snapshot, err := json.Marshal(studyDays)
+		if err != nil {
+			return EvaluationBacktestSummary{}, err
+		}
+		snapshotDigest := sha256.Sum256(snapshot)
+		result.SnapshotHash = hex.EncodeToString(snapshotDigest[:])
+		encoded, err := json.Marshal(struct {
+			Options      EvaluationReplayOptions
+			SnapshotHash string
+			Rows         []EvaluationDetectorComparison
+		}{options, result.SnapshotHash, result.DetectorComparisons})
+		if err != nil {
+			return EvaluationBacktestSummary{}, err
+		}
+		digest := sha256.Sum256(encoded)
+		result.StudyID = hex.EncodeToString(digest[:])
+	}
 	return result, tx.Commit(ctx)
 }
 
@@ -177,6 +228,7 @@ type replaySignal struct {
 	Model         string `json:"model_id"`
 	Fingerprint   string `json:"comparison_fingerprint"`
 	Unknown       bool   `json:"config_unknown"`
+	Complete      *bool  `json:"aggregation_complete"`
 	Revision      int    `json:"revision"`
 	Pass          int    `json:"pass_count"`
 	Valid         int    `json:"valid_count"`
@@ -239,7 +291,7 @@ func loadEvaluationReplayDay(ctx context.Context, tx pgx.Tx, user, day string, c
 				daily = append(daily, evaluationReplayDatum{
 					Kind: signal.Kind, Provider: signal.Provider, Model: signal.Model, Fingerprint: signal.Fingerprint,
 					Metric: metric, Numerator: float64(numerator), Denominator: denominator,
-					Coverage: coverage, Unknown: signal.Unknown, Revision: signal.Revision,
+					Coverage: coverage, Unknown: signal.Unknown, Incomplete: signal.Complete != nil && !*signal.Complete, Revision: signal.Revision,
 				})
 			}
 		}
@@ -282,6 +334,14 @@ type replaySample struct {
 	value     evaluationReplayDatum
 }
 
+func replaySeriesKey(data evaluationReplayDatum) string {
+	key := strings.Join([]string{data.Kind, data.Provider, data.Model, data.Fingerprint, data.Metric}, "|")
+	if data.Scope == "golden" {
+		return "golden|" + key
+	}
+	return key
+}
+
 func replayEvaluationDays(days []evaluationReplayDay, baselineEnd, comparisonStart time.Time, o EvaluationReplayOptions) []EvaluationBacktestMetric {
 	groups := make(map[string][]replaySample)
 	totalComparisonDays := 0
@@ -290,7 +350,7 @@ func replayEvaluationDays(days []evaluationReplayDay, baselineEnd, comparisonSta
 			totalComparisonDays++
 		}
 		for _, data := range day.Data {
-			key := strings.Join([]string{data.Kind, data.Provider, data.Model, data.Fingerprint, data.Metric}, "|")
+			key := replaySeriesKey(data)
 			groups[key] = append(groups[key], replaySample{day.Day, day.Available, data})
 		}
 	}
@@ -303,17 +363,27 @@ func replayEvaluationDays(days []evaluationReplayDay, baselineEnd, comparisonSta
 	for _, key := range keys {
 		samples := groups[key]
 		first := samples[0].value
-		m := EvaluationBacktestMetric{Scope: "production", SeriesKey: key, Kind: first.Kind, Provider: first.Provider,
+		scope := first.Scope
+		if scope == "" {
+			scope = "production"
+		}
+		m := EvaluationBacktestMetric{Scope: scope, SeriesKey: key, Kind: first.Kind, Provider: first.Provider,
 			Model: first.Model, Fingerprint: first.Fingerprint, Metric: first.Metric, Unit: "ratio", ComparisonStatus: "baseline_missing"}
 		isCost := first.Metric == "execution_day_estimated_cost_usd"
 		if isCost {
 			m.Unit = "USD/day"
 		}
 		minimum := o.Minimum
+		if scope == "golden" {
+			minimum = 45
+		}
 		if strings.HasPrefix(first.Metric, "criterion_low_rate:") && minimum > 40 {
 			minimum = 40
 		}
 		eligible := func(v evaluationReplayDatum) bool {
+			if o.Study && v.Incomplete {
+				return false
+			}
 			if v.Denominator < minimum {
 				return false
 			}
@@ -516,6 +586,9 @@ func (r *EvaluationLabProductionRepo) ListBacktests(ctx context.Context, user st
 
 func (r *EvaluationLabProductionRepo) SaveBacktestSummary(ctx context.Context, user string, report EvaluationBacktestSummary) (EvaluationBacktestSummary, error) {
 	if _, err := report.EvaluationReplayOptions.validate(); err != nil {
+		return report, err
+	}
+	if err := validateDetectorStudy(report); err != nil {
 		return report, err
 	}
 	if len(report.Metrics) > 200 || len(report.Limitations) > len(replayLimitations) || report.RecordedDays < 0 || report.ReconstructedDays < 0 || report.NoObservationDays < 0 || !slices.Contains(replaySources, report.Source) {

@@ -1,0 +1,1 @@
+DROP TABLE eval_production_rolling_shadow;

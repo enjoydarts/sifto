@@ -150,7 +150,7 @@ class OpenAICompatProvider:
             return self._llm_meta_resolved(model, purpose, usage)
         pricing = self._pricing_for_model(model, purpose)
         actual_model = self._normalize_model_name(model)
-        return with_execution_failures({
+        llm_meta = {
             "provider": self.config.provider_name,
             "model": actual_model,
             "pricing_model_family": pricing.get("pricing_model_family", ""),
@@ -160,7 +160,10 @@ class OpenAICompatProvider:
             "cache_creation_input_tokens": int(usage.get("cache_creation_input_tokens", 0) or 0),
             "cache_read_input_tokens": int(usage.get("cache_read_input_tokens", 0) or 0),
             "estimated_cost_usd": self._resolve_cost(actual_model, purpose, usage),
-        }, usage.get("execution_failures"))
+        }
+        if usage.get("reasoning_tokens") is not None:
+            llm_meta["reasoning_tokens"] = int(usage["reasoning_tokens"])
+        return with_execution_failures(llm_meta, usage.get("execution_failures"))
 
     def _llm_meta_resolved(self, model: str, purpose: str, usage: dict) -> dict:
         requested_model = str(usage.get("requested_model") or model or "").strip()
@@ -168,7 +171,7 @@ class OpenAICompatProvider:
         pricing_target = resolved_model or requested_model or model
         pricing = self._pricing_for_model(pricing_target, purpose)
         actual_model = self._normalize_model_name(pricing_target)
-        return with_execution_failures({
+        llm_meta = {
             "provider": self.config.provider_name,
             "model": requested_model or model,
             "requested_model": requested_model or model,
@@ -180,7 +183,10 @@ class OpenAICompatProvider:
             "cache_creation_input_tokens": int(usage.get("cache_creation_input_tokens", 0) or 0),
             "cache_read_input_tokens": int(usage.get("cache_read_input_tokens", 0) or 0),
             "estimated_cost_usd": self._resolve_cost(actual_model, purpose, usage),
-        }, usage.get("execution_failures"))
+        }
+        if usage.get("reasoning_tokens") is not None:
+            llm_meta["reasoning_tokens"] = int(usage["reasoning_tokens"])
+        return with_execution_failures(llm_meta, usage.get("execution_failures"))
 
     def _resolve_cost(self, model: str, purpose: str, usage: dict) -> float:
         if self.config.use_billed_cost and usage.get("billed_cost_usd") is not None:

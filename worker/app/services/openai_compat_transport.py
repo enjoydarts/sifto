@@ -135,9 +135,9 @@ def _apply_openai_compat_request_overrides(provider_name: str, normalized_model:
         # Keep the small structured-output budget available for the JSON answer.
         body["reasoning_effort"] = "none"
         return
-    if provider_name == "xiaomi_mimo" and schema_name == "summary":
-        # MiMo defaults to thinking, which shares the small summary output
-        # budget with the JSON answer. Reserve that budget for the summary.
+    if provider_name == "xiaomi_mimo" and schema_name in {"facts", "facts_localized", "summary"}:
+        # MiMo defaults to thinking, which shares the output budget and
+        # billed completion tokens with the JSON answer.
         body["thinking"] = {"type": "disabled"}
         body["max_completion_tokens"] = body.pop("max_tokens")
         return
@@ -511,6 +511,11 @@ def usage_from_chat_response(data: dict) -> dict:
         "cache_read_input_tokens": int(cached_tokens or 0),
         "resolved_model": str(data.get("model") or "").strip() or None,
     }
+    completion_details = usage.get("completion_tokens_details")
+    if isinstance(completion_details, dict):
+        reasoning_tokens = completion_details.get("reasoning_tokens")
+        if type(reasoning_tokens) is int and 0 <= reasoning_tokens <= usage_payload["output_tokens"]:
+            usage_payload["reasoning_tokens"] = reasoning_tokens
     if billed_cost is not None:
         try:
             usage_payload["billed_cost_usd"] = float(billed_cost)
@@ -536,6 +541,12 @@ _USAGE_TOTAL_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_to
 
 def _accumulate_retry_usage(total: dict, data: dict) -> None:
     usage = usage_from_chat_response(data)
+    if "output_tokens" not in total:
+        total["reasoning_tokens"] = usage.get("reasoning_tokens")
+    elif total.get("reasoning_tokens") is not None and "reasoning_tokens" in usage:
+        total["reasoning_tokens"] += usage["reasoning_tokens"]
+    else:
+        total["reasoning_tokens"] = None
     for key in _USAGE_TOTAL_FIELDS:
         if key in usage:
             total[key] = total.get(key, 0) + usage[key]
@@ -545,6 +556,12 @@ def _include_retry_usage(usage: dict, total: dict) -> dict:
     for key in _USAGE_TOTAL_FIELDS:
         if key in total:
             usage[key] = usage.get(key, 0) + total[key]
+    if "reasoning_tokens" in total:
+        if total["reasoning_tokens"] is None or "reasoning_tokens" not in usage:
+            # Never report a partial reasoning count as the total across attempts.
+            usage.pop("reasoning_tokens", None)
+        else:
+            usage["reasoning_tokens"] += total["reasoning_tokens"]
     return usage
 
 

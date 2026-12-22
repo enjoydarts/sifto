@@ -181,6 +181,31 @@ class ProviderPricingTests(unittest.TestCase):
             },
         )
 
+    def test_provider_meta_passes_optional_reasoning_tokens_without_costing_them_again(self):
+        for include_resolved in (False, True):
+            with self.subTest(include_resolved=include_resolved):
+                provider = OpenAICompatProvider(
+                    ProviderConfig(
+                        provider_name="test_provider",
+                        env_prefix="TEST_PROVIDER",
+                        pricing_source_version="default_source",
+                        api_base_url="https://example.com",
+                        api_base_url_env="TEST_PROVIDER_BASE_URL",
+                        include_resolved_model_in_meta=include_resolved,
+                    )
+                )
+                meta = provider._llm_meta(
+                    "model",
+                    "summary",
+                    {"input_tokens": 1000, "output_tokens": 200, "reasoning_tokens": 75},
+                )
+
+                self.assertEqual(meta["reasoning_tokens"], 75)
+                self.assertEqual(meta["output_tokens"], 200)
+                previous = provider._llm_meta("model", "summary", {"input_tokens": 1000, "output_tokens": 200})
+                self.assertNotIn("reasoning_tokens", previous)
+                self.assertEqual(meta["estimated_cost_usd"], previous["estimated_cost_usd"])
+
 
 if __name__ == "__main__":
     unittest.main()

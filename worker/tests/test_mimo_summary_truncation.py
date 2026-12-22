@@ -49,10 +49,13 @@ class MiMoSummaryTruncationTests(unittest.TestCase):
                 return asyncio.run(call(**kwargs))
             return call(**kwargs)
 
-    def _response(self, content, finish_reason, tokens=100):
+    def _response(self, content, finish_reason, tokens=100, reasoning_tokens=0):
+        usage = {"prompt_tokens": 2908, "completion_tokens": tokens}
+        if reasoning_tokens is not None:
+            usage["completion_tokens_details"] = {"reasoning_tokens": reasoning_tokens}
         return {
             "choices": [{"finish_reason": finish_reason, "message": {"content": content}}],
-            "usage": {"prompt_tokens": 2908, "completion_tokens": tokens, "completion_tokens_details": {"reasoning_tokens": 90}},
+            "usage": usage,
         }
 
     def test_summary_disables_thinking_in_sync_and_async_requests(self):
@@ -71,12 +74,24 @@ class MiMoSummaryTruncationTests(unittest.TestCase):
         for asynchronous in (False, True):
             with self.subTest(asynchronous=asynchronous):
                 result = self._summarize([
-                    self._response('{"summary":"つくば駅前と大学を結ぶバスが運行を開始し、土日', "length", 1400),
-                    self._response(json.dumps(COMPLETE_SUMMARY), "stop"),
+                    self._response('{"summary":"つくば駅前と大学を結ぶバスが運行を開始し、土日', "length", 1400, reasoning_tokens=90),
+                    self._response(json.dumps(COMPLETE_SUMMARY), "stop", reasoning_tokens=10),
                 ], asynchronous=asynchronous)
                 self.assertEqual(result["summary"], COMPLETE_SUMMARY["summary"])
                 self.assertEqual([body["max_completion_tokens"] for _, body in self.requests], [1400, 2800])
                 self.assertIn("finish_reason=length", result["llm"]["execution_failures"][0]["reason"])
+                self.assertEqual(result["llm"]["output_tokens"], 1500)
+                self.assertEqual(result["llm"]["reasoning_tokens"], 100)
+
+    def test_partial_reasoning_usage_does_not_become_a_reported_total(self):
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                result = self._summarize([
+                    self._response('{"summary":"途中', "length", 1400, reasoning_tokens=None),
+                    self._response(json.dumps(COMPLETE_SUMMARY), "stop", reasoning_tokens=10),
+                ], asynchronous=asynchronous)
+                self.assertEqual(result["llm"]["output_tokens"], 1500)
+                self.assertNotIn("reasoning_tokens", result["llm"])
 
     def test_repeated_truncation_raises_instead_of_returning_partial_summary(self):
         for asynchronous in (False, True):
@@ -113,10 +128,26 @@ class MiMoSummaryTruncationTests(unittest.TestCase):
                 result = self._summarize([self._response('{"summary":"完成した要約です。","topics":[', "stop")], asynchronous=asynchronous)
                 self.assertEqual(result["summary"], "完成した要約です。")
 
-    def test_thinking_override_does_not_apply_to_facts(self):
+    def test_facts_disable_thinking_and_preserve_budget_in_sync_and_async_requests(self):
         for asynchronous in (False, True):
             with self.subTest(asynchronous=asynchronous):
                 result = self._summarize([self._response('{"facts":["日本語の事実です。"]}', "stop")], asynchronous=asynchronous, facts_task=True)
                 self.assertEqual(result["facts"], ["日本語の事実です。"])
-                self.assertNotIn("thinking", self.requests[0][1])
-                self.assertEqual(self.requests[0][1]["max_tokens"], 3000)
+                self.assertEqual(self.requests[0][1]["thinking"], {"type": "disabled"})
+                self.assertEqual(self.requests[0][1]["max_completion_tokens"], 3000)
+                self.assertNotIn("max_tokens", self.requests[0][1])
+                self.assertEqual(result["llm"]["reasoning_tokens"], 0)
+
+    def test_localized_facts_disable_thinking_and_preserve_budget_in_sync_and_async_requests(self):
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                result = self._summarize([
+                    self._response('{"facts":["An autonomous bus service started."]}', "stop"),
+                    self._response('{"facts":["自動運転バスの運行が始まりました。"]}', "stop"),
+                ], asynchronous=asynchronous, facts_task=True)
+                self.assertEqual(result["facts"], ["自動運転バスの運行が始まりました。"])
+                self.assertEqual([body["max_completion_tokens"] for _, body in self.requests], [3000, 1200])
+                for _, body in self.requests:
+                    self.assertEqual(body["thinking"], {"type": "disabled"})
+                    self.assertNotIn("max_tokens", body)
+                self.assertEqual(result["facts_localization_llm"]["reasoning_tokens"], 0)

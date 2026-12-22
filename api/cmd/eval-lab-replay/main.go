@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/enjoydarts/sifto/api/internal/repository"
+	"github.com/enjoydarts/sifto/api/internal/rollingbaseline"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -25,8 +26,9 @@ func main() {
 
 func run(output io.Writer) error {
 	var o repository.EvaluationReplayOptions
-	var user, asOf, incident, format string
+	var user, asOf, incident, incidentEnd, quietWindows, format string
 	var pairPreview bool
+	rolling := rollingbaseline.DefaultConfig()
 	flag.BoolVar(&pairPreview, "pair-preview", false, "preview v3.1 pair aggregation alongside retained v3 rows (JSON, read-only)")
 	flag.StringVar(&user, "user", "", "tenant user UUID (omitted from output)")
 	flag.StringVar(&o.BaselineStart, "baseline-start", "", "first baseline JST date")
@@ -35,6 +37,15 @@ func run(output io.Writer) error {
 	flag.StringVar(&o.PeriodEnd, "end", "", "last comparison JST date")
 	flag.StringVar(&asOf, "as-of", "", "latest visible cutoff, RFC3339")
 	flag.StringVar(&incident, "incident-at", "", "reference event time for reporting delay only, RFC3339")
+	flag.BoolVar(&o.Study, "detector-study", false, "compare fixed, rolling and hybrid detector settings from one read-only snapshot")
+	flag.StringVar(&o.GitCommit, "git-commit", "", "study source commit SHA")
+	flag.IntVar(&rolling.Window, "rolling-window", rolling.Window, "rolling window of eligible observations")
+	flag.IntVar(&rolling.MinimumHistory, "rolling-minimum", rolling.MinimumHistory, "minimum eligible rolling history")
+	flag.IntVar(&rolling.MaxCalendarSpan, "rolling-span", rolling.MaxCalendarSpan, "maximum rolling calendar span")
+	flag.Float64Var(&rolling.BandMultiplier, "rolling-multiplier", rolling.BandMultiplier, "MAD band multiplier")
+	flag.Float64Var(&rolling.MinScale, "rolling-floor", rolling.MinScale, "minimum robust scale")
+	flag.StringVar(&quietWindows, "quiet-windows", "", "JSON array of labeled JST date windows (start, end, evidence)")
+	flag.StringVar(&incidentEnd, "incident-end", "", "incident interval end, RFC3339")
 	flag.StringVar(&o.Timezone, "timezone", "Asia/Tokyo", "reporting timezone")
 	flag.IntVar(&o.CutoffHour, "cutoff-hour", 3, "next-day JST closing hour")
 	flag.IntVar(&o.Minimum, "minimum", 100, "minimum valid observations per daily comparison")
@@ -43,6 +54,9 @@ func run(output io.Writer) error {
 	flag.Float64Var(&o.Rules.Threshold, "cusum-threshold", .25, "two-sided CUSUM alarm threshold")
 	flag.StringVar(&format, "format", "json", "json or markdown")
 	flag.Parse()
+	if o.Study {
+		o.RollingConfig = &rolling
+	}
 	if flag.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
 	}
@@ -61,12 +75,24 @@ func run(output io.Writer) error {
 		}
 		o.IncidentAt = &at
 	}
+	if quietWindows != "" {
+		if err := json.Unmarshal([]byte(quietWindows), &o.QuietWindows); err != nil {
+			return fmt.Errorf("invalid --quiet-windows JSON")
+		}
+	}
+	if incidentEnd != "" {
+		at, err := time.Parse(time.RFC3339, incidentEnd)
+		if err != nil {
+			return fmt.Errorf("invalid --incident-end")
+		}
+		o.IncidentEnd = &at
+	}
 	var pairStart, pairEnd time.Time
 	if pairPreview {
 		var conflictingFlag string
 		flag.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "baseline-start", "baseline-end", "incident-at", "minimum", "rule-version", "cusum-allowance", "cusum-threshold", "cutoff-hour":
+			case "baseline-start", "baseline-end", "incident-at", "minimum", "rule-version", "cusum-allowance", "cusum-threshold", "cutoff-hour", "detector-study", "quiet-windows", "incident-end", "rolling-window", "rolling-minimum", "rolling-span", "rolling-multiplier", "rolling-floor", "git-commit":
 				conflictingFlag = f.Name
 			}
 		})
@@ -130,6 +156,42 @@ func run(output io.Writer) error {
 			escape.Replace(strings.Join([]string{m.Kind, m.Provider, m.Model, m.Fingerprint}, " ")),
 			escape.Replace(m.Metric), m.ComparisonStatus, m.FirstDetectedDay,
 			m.ValidDays, m.MissingDays, hours(m.DelayHours), hours(m.LeadBeforeCostHours), m.PreIncidentAlerts, m.PreIncidentValidDays, m.RecoveryDay)
+	}
+	if report.Study {
+		fmt.Fprintf(&doc, "\n## Detector sensitivity study (exploratory)\n\n- Study ID: %s\n- Snapshot hash: %s\n- Git commit: %s\n- Rolling algorithm: %s\n- Golden observations: %d\n", report.StudyID, report.SnapshotHash, report.GitCommit, report.RollingAlgorithm, report.GoldenObservations)
+		for _, w := range report.QuietWindows {
+			fmt.Fprintf(&doc, "- Quiet window: %s – %s\n", w.Start, w.End)
+		}
+		doc.WriteString("\n| Series | Mode | k/h | Step/shift | Rolling window/minimum/span/multiplier/floor | Detection | Delay (h) | Lead vs cost (h) | Quiet episodes | Quiet evaluable days | Alerts / 30 days | Alert-day fraction |\n|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|\n")
+		floatOrNA := func(v *float64) string {
+			if v == nil {
+				return "N/A"
+			}
+			return fmt.Sprintf("%.3g", *v)
+		}
+		intOrNA := func(v *int) string {
+			if v == nil {
+				return "N/A"
+			}
+			return fmt.Sprint(*v)
+		}
+		for _, r := range report.DetectorComparisons {
+			rules, rolling := "N/A", "N/A"
+			if r.Rules != nil {
+				rules = fmt.Sprintf("%g/%g", r.Rules.Allowance, r.Rules.Threshold)
+			}
+			if r.Rolling != nil {
+				rolling = fmt.Sprintf("%d/%d/%d/%g/%g", r.Rolling.Window, r.Rolling.MinimumHistory, r.Rolling.MaxCalendarSpan, r.Rolling.BandMultiplier, r.Rolling.MinScale)
+			}
+			lead, quiet := floatOrNA(r.LeadBeforeCostHours), intOrNA(r.QuietFalseAlerts)
+			if r.LeadBeforeCostHours == nil && r.LeadReason != "" {
+				lead += " (" + r.LeadReason + ")"
+			}
+			if r.QuietFalseAlerts == nil && r.QuietReason != "" {
+				quiet += " (" + r.QuietReason + ")"
+			}
+			fmt.Fprintf(&doc, "| %s | %s | %s | %.0fpp/%.0fpp×%d | %s | %s (%s) | %s | %s | %s | %d | %s | %s |\n", strings.ReplaceAll(r.SeriesKey, "|", "\\|"), r.Mode, rules, r.Step*100, r.Shift*100, r.ShiftDays, rolling, r.DetectionStatus, r.Reason, floatOrNA(r.DetectionDelayHours), lead, quiet, r.QuietEvaluableDays, floatOrNA(r.QuietAlertsPer30), floatOrNA(r.QuietAlertDayFraction))
+		}
 	}
 	_, err = io.WriteString(output, doc.String())
 	return err

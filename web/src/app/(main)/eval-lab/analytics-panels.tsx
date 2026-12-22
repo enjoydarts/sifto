@@ -6,7 +6,7 @@ import { api, EvalLabAnalyticsRow } from "@/lib/api";
 import { EvalLabLifecyclePanels } from "./lifecycle-panels";
 import { evalLabFieldLabel, evalLabMetricLabel, evalLabValueLabel, formatReviewWorkloadRate } from "./analytics-labels";
 import { useEvalLabAnalytics } from "./use-eval-lab-analytics";
-import { EvalAlert, EvalSignal } from "@/types/api";
+import { EvalAlert, EvalRun, EvalSignal } from "@/types/api";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 type CriterionDistribution = { count?: number; histogram?: number[]; mean?: number; p10?: number; median?: number; iqr?: number; missing_count?: number; threshold?: number; low_rate?: number; scale?: string; rubric_hash?: string };
@@ -169,7 +169,7 @@ function CriterionHistory({ signals, t }: { signals: EvalSignal[]; t: (key: stri
   </section>;
 }
 
-export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange, datasetId, onVersionCreated, onGoldenBaselineChange, alertContext, onClearAlert, t }: { start: string; end: string; lookback: number; onLookbackChange: (value: number) => void; datasetId: string; onVersionCreated: (versionId: string) => void; onGoldenBaselineChange: () => void; alertContext: EvalAlert | null; onClearAlert: () => void; t: (key: string) => string }) {
+export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange, datasetId, onVersionCreated, runs, onGoldenBaselineChange, alertContext, onClearAlert, t }: { start: string; end: string; lookback: number; onLookbackChange: (value: number) => void; datasetId: string; onVersionCreated: (versionId: string) => void; runs: EvalRun[]; onGoldenBaselineChange: () => void; alertContext: EvalAlert | null; onClearAlert: () => void; t: (key: string) => string }) {
   const { data, failedTitles, loading, refresh } = useEvalLabAnalytics(start, end);
   const [criterionBaselines, setCriterionBaselines] = useState<Awaited<ReturnType<typeof api.getEvalLeadingBaselines>>>([]);
   const [error, setError] = useState("");
@@ -202,6 +202,30 @@ export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange,
   const workloadEvidence = alertContext?.evidence?.metric_unit === "logs_per_100_articles" ? alertContext.evidence : null;
   const previousWorkloadDay = typeof workloadEvidence?.previous_local_date === "string" ? workloadEvidence.previous_local_date : "—";
   const empty = (title: string) => failedTitles.includes(title) ? t("evalLab.analyticsViewUnavailable") : t("evalLab.noAnalyticsData");
+  const detectorComparisons = data.backtests.flatMap((report) => Array.isArray(report.detector_comparisons) ? (report.detector_comparisons as EvalLabAnalyticsRow[]).map((row) => ({
+    ...row,
+    study_id: report.study_id,
+    detection_delay_hours: row.detection_delay_hours ?? "N/A",
+    lead_before_cost_hours: row.lead_before_cost_hours ?? "N/A",
+    quiet_false_alerts: row.quiet_false_alerts ?? "N/A",
+    quiet_alerts_per_30_evaluable_days: row.quiet_alerts_per_30_evaluable_days ?? "N/A",
+    quiet_alert_day_fraction: row.quiet_alert_day_fraction ?? "N/A",
+  })) : []);
+  const rollingRows: EvalLabAnalyticsRow[] = [
+    ...runs.filter((run) => {
+      const scheduledDay = run.scheduled_for?.slice(0, 10);
+      return Boolean(run.aggregate_metrics?.rolling_baseline && scheduledDay && scheduledDay >= start && scheduledDay <= end);
+    }).map((run) => ({
+      scope: "golden", local_date: run.scheduled_for?.slice(0, 10), model_id: run.requested_model,
+      comparison_fingerprint: run.comparison_fingerprint, fixed_status: run.aggregate_metrics?.fixed_status,
+      hybrid_status: run.aggregate_metrics?.hybrid_status, ...run.aggregate_metrics?.rolling_baseline,
+    })),
+    ...data.signals.filter((signal) => signal.rolling_shadow?.rolling_baseline).map((signal) => ({
+      scope: "production", model_id: signal.model_id, comparison_fingerprint: signal.comparison_fingerprint,
+      fixed_status: signal.rolling_shadow?.fixed_status, hybrid_status: signal.rolling_shadow?.hybrid_status,
+      ...signal.rolling_shadow?.rolling_baseline,
+    })),
+  ];
   const details = t("evalLab.analyticsDetails");
   return <div className="mt-5 space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900"><p className="text-sm text-slate-500">{t("evalLab.analyticsWindow")}: {start} – {end}. {t("evalLab.analyticsReadOnly")}</p><label className="inline-flex flex-wrap items-center gap-2 text-sm font-medium">{t("evalLab.reportingWindow")}<select className="field" value={lookback} onChange={(event) => onLookbackChange(Number(event.target.value))}><option value={7}>{t("evalLab.days").replace("{count}", "7")}</option><option value={30}>{t("evalLab.days").replace("{count}", "30")}</option><option value={90}>{t("evalLab.days").replace("{count}", "90")}</option></select></label></div>
@@ -242,6 +266,8 @@ export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange,
         <DataTable title={t("evalLab.articleCompletionTime")} description={t("evalLab.articleCompletionTimeHelp")} rows={articleCompletionRows} empty={empty("evalLab.articleTaskCosts")} details={details} t={t} preferred={articleCompletionColumns} />
         <DataTable title={t("evalLab.articleTaskCostAlerts")} rows={data.costAlerts} empty={empty("evalLab.articleTaskCostAlerts")} details={details} t={t} preferred={["last_seen_day", "purpose", "metric_key", "direction", "severity", "status"]} />
         <DataTable title={t("evalLab.inputComposition")} rows={inputRows} empty={empty("evalLab.inputComposition")} details={details} t={t} preferred={["name", "before_count", "after_count", "tvd", "raw_before_pass_rate", "raw_after_pass_rate", "common_layer_before_pass_rate", "common_layer_after_pass_rate", "comparable"]} />
+        <DataTable title={t("evalLab.rollingShadow")} description={t("evalLab.rollingShadowHelp")} rows={rollingRows} empty={t("evalLab.noAnalyticsData")} details={details} t={t} preferred={["scope", "local_date", "model_id", "fixed_status", "status", "hybrid_status", "current_value", "center", "lower", "upper", "count", "frozen", "reason"]} />
+        {detectorComparisons.length > 0 && <DataTable title={t("evalLab.detectorStudy")} description={t("evalLab.detectorStudyHelp")} rows={detectorComparisons} empty={t("evalLab.noAnalyticsData")} details={details} t={t} preferred={["series_key", "detector_mode", "rules", "rolling", "step_threshold", "shift_threshold", "detection_status", "detection_delay_hours", "lead_before_cost_hours", "quiet_false_alerts", "quiet_evaluable_days", "quiet_alerts_per_30_evaluable_days", "quiet_alert_day_fraction", "quiet_status", "quiet_reason", "reason", "lead_reason"]} />}
         <DataTable title={t("evalLab.storedBacktests")} rows={data.backtests} empty={empty("evalLab.storedBacktests")} details={details} t={t} preferred={["period_start", "period_end", "source", "recorded_days", "reconstructed_days", "no_observation_days", "metrics"]} />
         <DataTable title={t("evalLab.baselineTransitions")} rows={data.baselineTransitions} empty={empty("evalLab.baselineTransitions")} details={details} t={t} preferred={["evaluation_type", "provider", "model_id", "state", "observation_status", "latest_requested_date", "latest_due_date", "latest_observed_date", "next_expected_at", "current_series", "approved_baseline", "degradation_kind", "eligible_days", "latest_samples", "degraded_reasons"]} onRestore={restorePredecessor} restoreLabel={t("evalLab.restoreBaseline")} />
       </>}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -62,6 +63,7 @@ type ProductionDailySignal struct {
 	ReviewCompletedRate   *float64       `json:"review_completed_rate"`
 	AvgCostUSD            *float64       `json:"avg_cost_usd"`
 	SampleCount           int            `json:"sample_count"`
+	RollingShadow         map[string]any `json:"rolling_shadow,omitempty"`
 }
 
 func (r *EvaluationLabProductionRepo) Enabled(ctx context.Context, userID string) (bool, error) {
@@ -494,6 +496,18 @@ func (r *EvaluationLabProductionRepo) DetectChangesAsOf(ctx context.Context, use
 			return err
 		}
 	}
+	shadowTx, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := recordProductionRollingShadow(ctx, shadowTx, userID, localDay, cutoff); err != nil {
+		log.Printf("evaluation lab production rolling shadow unavailable: %T", err)
+		if err := shadowTx.Rollback(ctx); err != nil {
+			return err
+		}
+	} else if err := shadowTx.Commit(ctx); err != nil {
+		return err
+	}
 	if err := detectProductionPairChanges(ctx, tx, userID, localDay, cutoff); err != nil {
 		return err
 	}
@@ -563,7 +577,8 @@ func (r *EvaluationLabProductionRepo) ListSignals(ctx context.Context, userID st
 	 CASE WHEN review_requested_count+direct_continue_count=0 THEN NULL ELSE review_requested_count::float/(review_requested_count+direct_continue_count) END,
 	 CASE WHEN review_requested_count=0 THEN NULL ELSE review_dispatched_count::float/review_requested_count END,
 	 CASE WHEN review_dispatched_count=0 THEN NULL ELSE review_completed_count::float/review_dispatched_count END,
-	 avg_cost_usd,sample_count,baseline_id::text,confidence_sample_count,low_confidence_count,decision_reasons
+	 avg_cost_usd,sample_count,baseline_id::text,confidence_sample_count,low_confidence_count,decision_reasons,
+	 (SELECT evidence FROM eval_production_rolling_shadow WHERE signal_day_id=eval_daily_signals.id AND revision=eval_daily_signals.revision)
 	 FROM eval_daily_signals WHERE user_id=$1::uuid AND signal_source='production' AND local_date >= $2::date AND local_date <= $3::date
 		 ORDER BY local_date,evaluation_type,provider,model_id LIMIT 5000`, userID, since, until)
 	if err != nil {
@@ -578,7 +593,7 @@ func (r *EvaluationLabProductionRepo) ListSignals(ctx context.Context, userID st
 			&signal.ValidCount, &signal.PassCount, &signal.ReviewCount, &signal.ErrorCount, &signal.PassRate, &signal.BaselineRate, &signal.DeltaPP, &distribution,
 			&signal.UniqueRoutes, &signal.ReviewRequested, &signal.DirectContinue, &signal.RoutingErrors, &signal.RoutingUnknown, &signal.ReviewDispatched, &signal.ReviewCompleted, &signal.FollowupCoverage,
 			&signal.ReviewRequestedRate, &signal.ReviewDispatchedRate, &signal.ReviewCompletedRate, &signal.AvgCostUSD, &signal.SampleCount,
-			&signal.BaselineID, &signal.ConfidenceSampleCount, &signal.LowConfidenceCount, &signal.DecisionReasons); err != nil {
+			&signal.BaselineID, &signal.ConfidenceSampleCount, &signal.LowConfidenceCount, &signal.DecisionReasons, &signal.RollingShadow); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(distribution, &signal.CriterionDistribution); err != nil {

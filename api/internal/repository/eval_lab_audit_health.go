@@ -65,11 +65,12 @@ type EvalLabAuditSeries struct {
 }
 
 type EvalLabAuditHealthReport struct {
-	Checks          []EvalLabAuditCheck   `json:"checks"`
-	Coverage        *EvalLabAuditCoverage `json:"coverage"`
-	Series          []EvalLabAuditSeries  `json:"series,omitempty"`
-	SeriesTruncated bool                  `json:"series_truncated"`
-	Limitations     []string              `json:"limitations"`
+	Checks           []EvalLabAuditCheck   `json:"checks"`
+	Coverage         *EvalLabAuditCoverage `json:"coverage"`
+	Series           []EvalLabAuditSeries  `json:"series,omitempty"`
+	SeriesTruncated  bool                  `json:"series_truncated"`
+	Limitations      []string              `json:"limitations"`
+	RollingReadiness map[string]any        `json:"rolling_readiness,omitempty"`
 }
 
 func evalLabAuditCheck(key, tool, status, reason string, evidence any) EvalLabAuditCheck {
@@ -150,6 +151,16 @@ func (r *EvalLabAuditHealthRepo) AuditHealth(ctx context.Context, user string, w
 	}
 	if sourcesRead == 0 && report.Coverage == nil {
 		return report, errors.New("evaluation lab health sources unavailable")
+	}
+	shadowTx, err := tx.Begin(ctx)
+	if err != nil {
+		return report, err
+	}
+	if report.RollingReadiness, err = rollingShadowReadiness(ctx, shadowTx, user, w); err != nil {
+		_ = shadowTx.Rollback(ctx)
+		report.RollingReadiness = map[string]any{"shadow": true, "status": "source_unavailable"}
+	} else if err := shadowTx.Commit(ctx); err != nil {
+		return report, err
 	}
 	return report, tx.Commit(ctx)
 }

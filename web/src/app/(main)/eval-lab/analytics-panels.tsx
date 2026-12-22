@@ -169,7 +169,7 @@ function CriterionHistory({ signals, t }: { signals: EvalSignal[]; t: (key: stri
   </section>;
 }
 
-export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange, datasetId, onVersionCreated, alertContext, onClearAlert, t }: { start: string; end: string; lookback: number; onLookbackChange: (value: number) => void; datasetId: string; onVersionCreated: (versionId: string) => void; alertContext: EvalAlert | null; onClearAlert: () => void; t: (key: string) => string }) {
+export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange, datasetId, onVersionCreated, onGoldenBaselineChange, alertContext, onClearAlert, t }: { start: string; end: string; lookback: number; onLookbackChange: (value: number) => void; datasetId: string; onVersionCreated: (versionId: string) => void; onGoldenBaselineChange: () => void; alertContext: EvalAlert | null; onClearAlert: () => void; t: (key: string) => string }) {
   const { data, failedTitles, loading, refresh } = useEvalLabAnalytics(start, end);
   const [criterionBaselines, setCriterionBaselines] = useState<Awaited<ReturnType<typeof api.getEvalLeadingBaselines>>>([]);
   const [error, setError] = useState("");
@@ -246,6 +246,6 @@ export function EvalLabAnalyticsPanels({ start, end, lookback, onLookbackChange,
         <DataTable title={t("evalLab.baselineTransitions")} rows={data.baselineTransitions} empty={empty("evalLab.baselineTransitions")} details={details} t={t} preferred={["evaluation_type", "provider", "model_id", "state", "observation_status", "latest_requested_date", "latest_due_date", "latest_observed_date", "next_expected_at", "current_series", "approved_baseline", "degradation_kind", "eligible_days", "latest_samples", "degraded_reasons"]} onRestore={restorePredecessor} restoreLabel={t("evalLab.restoreBaseline")} />
       </>}
     </div>
-    <EvalLabLifecyclePanels datasetId={datasetId} costRows={data.articleTaskCosts} onCostBaselineChange={refresh} onVersionCreated={onVersionCreated} t={t} />
+    <EvalLabLifecyclePanels datasetId={datasetId} costRows={data.articleTaskCosts} onCostBaselineChange={refresh} onGoldenBaselineChange={onGoldenBaselineChange} onVersionCreated={onVersionCreated} t={t} />
   </div>;
 }

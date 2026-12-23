@@ -3577,6 +3577,7 @@ export const jaDict: Dict = {
   "evalLab.value.active": "有効",
   "evalLab.value.degraded": "要確認",
   "evalLab.value.pending_review": "承認待ち",
+  "evalLab.value.candidate_required": "基準候補の生成が必要",
   "evalLab.value.approved": "承認済み",
   "evalLab.value.rejected": "却下",
   "evalLab.value.retired": "終了",

@@ -95,6 +95,7 @@ func (r *EvalLabAuditHealthRepo) AuditHealth(ctx context.Context, user string, w
 	defer tx.Rollback(ctx)
 	report.Limitations = []string{
 		"job_execution_covers_observed_tenant_work_only",
+		"job_expired_runs_are_stale_observation_receipts_not_inngest_run_lease_expirations",
 		"job_error_code_counts_can_overlap_generic_and_detail_codes",
 		"historical_configuration_requires_retained_audit_evidence",
 		"series_scope_is_observed_scheduled_or_has_a_retained_production_baseline",
@@ -133,7 +134,13 @@ func (r *EvalLabAuditHealthRepo) AuditHealth(ctx context.Context, user string, w
 			return report, err
 		}
 		sourcesRead++
-		report.Checks = append(report.Checks, evalLabAuditCheck(section.key, section.tool, status, reason, evidence))
+		check := evalLabAuditCheck(section.key, section.tool, status, reason, evidence)
+		if section.key == "job_execution" {
+			if jobEvidence, ok := evidence.(evalLabJobHealthEvidence); ok && jobEvidence.ExpiredObservations > 0 && reason != "job_observation_expired" {
+				check.ReasonCodes = append(check.ReasonCodes, "job_observation_expired")
+			}
+		}
+		report.Checks = append(report.Checks, check)
 	}
 	sp, err := tx.Begin(ctx)
 	if err != nil {

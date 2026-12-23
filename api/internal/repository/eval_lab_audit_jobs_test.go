@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -192,7 +193,8 @@ func TestEvalLabAuditJobObservationsRespectSnapshotAndTenant(t *testing.T) {
 		t.Fatalf("filtered no-op query: %+v, %v", report, err)
 	}
 	entry = report.Entries[0]
-	if entry.EvidenceSource != "job_observations" || entry.AttemptCount == nil || *entry.AttemptCount != 2 ||
+	if entry.EvidenceSource != "job_observations" || entry.ObservationStatus != "recorded" || entry.RunExecutionStatus != "unknown" ||
+		entry.ExpiredObservations == nil || *entry.ExpiredObservations != 0 || entry.AttemptCount == nil || *entry.AttemptCount != 2 ||
 		entry.ErrorCodeCounts == nil || (*entry.ErrorCodeCounts)["queue_daily_failed"] != 1 ||
 		entry.ProcessedTargets == nil || *entry.ProcessedTargets != 0 {
 		t.Fatalf("no-op did not preserve retry evidence: %+v", entry)
@@ -213,11 +215,13 @@ func TestEvalLabAuditJobObservationsRespectSnapshotAndTenant(t *testing.T) {
 	filter.Status = "expired"
 	report, err = repo.AuditJobs(ctx, owner, filter)
 	if err != nil || len(report.Entries) != 1 || report.Entries[0].JobName != auditD1ShadowJob ||
-		report.Entries[0].FailedTargets != nil {
+		report.Entries[0].FailedTargets != nil || report.Entries[0].Status != "expired" ||
+		report.Entries[0].ObservationStatus != "stale_receipt" || report.Entries[0].RunExecutionStatus != "unknown" ||
+		report.Entries[0].ExpiredObservations == nil || *report.Entries[0].ExpiredObservations != 1 {
 		t.Fatalf("unfinished attempt should expire without proving failure: %+v, %v", report, err)
 	}
 	health, err := NewEvalLabAuditHealthRepo(pool).AuditHealth(ctx, owner, EvalLabAuditWindow{
-		From: day.AddDate(0, 0, -1), Until: day, AsOf: filter.Window.AsOf,
+		From: day.AddDate(0, 0, -1), Until: day.AddDate(0, 0, 1), AsOf: filter.Window.AsOf,
 	}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -225,8 +229,9 @@ func TestEvalLabAuditJobObservationsRespectSnapshotAndTenant(t *testing.T) {
 	for _, check := range health.Checks {
 		if check.Key == "job_execution" {
 			e, ok := check.Evidence.(evalLabJobHealthEvidence)
-			if check.Status != "warning" || !ok || e.PartialOrFailedJobDays != 1 ||
-				e.ErrorCodeCounts["change_detection_failed"] != 1 {
+			if check.Status != "warning" || !ok || e.PartialOrFailedJobDays != 1 || e.ExpiredObservations != 1 ||
+				e.ErrorCodeCounts["change_detection_failed"] != 1 || !slices.Contains(check.ReasonCodes, "job_partial_or_failed") ||
+				!slices.Contains(check.ReasonCodes, "job_observation_expired") {
 				t.Fatalf("aggregate failure was not tied to the preceding reporting day: %+v", check)
 			}
 			return

@@ -37,8 +37,19 @@ func (r *EvaluationLabProductionRepo) ListProductionTransitions(ctx context.Cont
 }
 
 func (r *EvaluationLabProductionRepo) listProductionTransitionsAt(ctx context.Context, user string, since, until, asOf time.Time) ([]EvaluationBaselineTransition, error) {
+	rows, _, err := r.listProductionTransitionsWithTruncationAt(ctx, user, since, until, asOf, 250)
+	return rows, err
+}
+
+// ListProductionTransitionsWithTruncation is intended for audit surfaces that
+// must disclose when the bounded transition list omitted additional series.
+func (r *EvaluationLabProductionRepo) ListProductionTransitionsWithTruncation(ctx context.Context, user string, since, until time.Time) ([]EvaluationBaselineTransition, bool, error) {
+	return r.listProductionTransitionsWithTruncationAt(ctx, user, since, until, time.Now(), 250)
+}
+
+func (r *EvaluationLabProductionRepo) listProductionTransitionsWithTruncationAt(ctx context.Context, user string, since, until, asOf time.Time, limit int) ([]EvaluationBaselineTransition, bool, error) {
 	if err := validateProductionSignalRange(since, until); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	due := auditLatestSignalDue(asOf)
 	expectedDay := due
@@ -50,7 +61,7 @@ func (r *EvaluationLabProductionRepo) listProductionTransitionsAt(ctx context.Co
 	rows, err := r.db.Query(ctx, `
 		WITH observations AS (
 			SELECT DISTINCT ON (evaluation_type,provider,model_id,comparison_fingerprint) *
-			FROM eval_daily_signals WHERE user_id=$1 AND local_date BETWEEN $2::date AND $3::date
+			FROM eval_daily_signals WHERE user_id=$1 AND signal_source='production' AND local_date BETWEEN $2::date AND $3::date
 				AND aggregation_complete AND aggregated_at<=$4
 			ORDER BY evaluation_type,provider,model_id,comparison_fingerprint,local_date DESC,aggregated_at DESC
 		), series AS (
@@ -62,17 +73,17 @@ func (r *EvaluationLabProductionRepo) listProductionTransitionsAt(ctx context.Co
 		)
 		SELECT k.evaluation_type,k.provider,k.model_id,k.comparison_fingerprint,coalesce(s.local_date::text,''),
 			coalesce(CASE WHEN k.provider='routing' THEN s.review_requested_count+s.direct_continue_count ELSE s.valid_count END,0),
-			CASE WHEN b.status='active' THEN b.id::text END,b.predecessor_id::text,pending.id::text,eligible.n::int,
+			CASE WHEN b.status='active' THEN b.id::text END,b.predecessor_id::text,pending.id::text,eligible.n::int,eligible.samples>=700,
 			CASE WHEN b.status='retired' THEN b.id::text END,
 			coalesce(s.config_unknown,b.config_unknown,pending.config_unknown,false),
 			CASE WHEN k.provider='routing' THEN (s.review_requested_count+s.direct_continue_count)::float8/nullif(s.unique_routing_attempts,0) END,
 			coalesce(b.status,pending.status,'unavailable'),
 			coalesce(b.status='active' AND b.baseline_kind='fixed_condition' AND NOT b.config_unknown,false),
 			coalesce(s.id IS NOT NULL AND NOT s.config_unknown AND EXISTS (
-                SELECT 1 FROM eval_daily_signals observed WHERE observed.user_id=$1
+                SELECT 1 FROM eval_daily_signals observed WHERE observed.user_id=$1 AND observed.signal_source='production'
                     AND (observed.evaluation_type,observed.provider,observed.model_id,observed.comparison_fingerprint)=(k.evaluation_type,k.provider,k.model_id,k.comparison_fingerprint)
                     AND observed.aggregation_complete AND NOT observed.config_unknown AND observed.aggregated_at<=$4
-                    AND observed.local_date=(SELECT max(latest.local_date) FROM eval_daily_signals latest WHERE latest.user_id=$1
+                    AND observed.local_date=(SELECT max(latest.local_date) FROM eval_daily_signals latest WHERE latest.user_id=$1 AND latest.signal_source='production'
                         AND (latest.evaluation_type,latest.provider)=(k.evaluation_type,k.provider) AND latest.aggregation_complete AND NOT latest.config_unknown AND latest.aggregated_at<=$4)),false),
 			coalesce(h.id IS NOT NULL AND h.baseline_kind='fixed_condition' AND NOT h.config_unknown AND NOT s.config_unknown
 				AND s.local_date>h.period_end AND (`+evalLabAuditProductionHistoricalSampleGateSQL+`),false),
@@ -105,6 +116,7 @@ func (r *EvaluationLabProductionRepo) listProductionTransitionsAt(ctx context.Co
 			SELECT id,status,config_unknown FROM eval_production_baselines b
 			WHERE b.user_id=$1 AND (b.evaluation_type,b.provider,b.model_id,b.comparison_fingerprint)=
 				(k.evaluation_type,k.provider,k.model_id,k.comparison_fingerprint) AND b.status='pending'
+                AND b.baseline_kind='fixed_condition' AND NOT b.config_unknown
 				AND b.metric_key=CASE WHEN k.provider='routing' THEN 'escalation_requested_rate' ELSE 'pass_rate' END
 				AND b.created_at<=$4
 			ORDER BY created_at DESC LIMIT 1
@@ -113,27 +125,27 @@ func (r *EvaluationLabProductionRepo) listProductionTransitionsAt(ctx context.Co
 			AND (h.evaluation_type,h.provider,h.model_id,h.comparison_fingerprint)=
 				(k.evaluation_type,k.provider,k.model_id,k.comparison_fingerprint)
 		CROSS JOIN LATERAL (
-			SELECT count(DISTINCT d.local_date) AS n FROM eval_daily_signals d
-			WHERE d.user_id=$1 AND (d.evaluation_type,d.provider,d.model_id,d.comparison_fingerprint)=
+			SELECT count(DISTINCT d.local_date) AS n, coalesce(sum(d.sample_count),0) AS samples FROM eval_daily_signals d
+			WHERE d.user_id=$1 AND d.signal_source='production' AND (d.evaluation_type,d.provider,d.model_id,d.comparison_fingerprint)=
 				(k.evaluation_type,k.provider,k.model_id,k.comparison_fingerprint)
 			AND d.local_date BETWEEN $2::date AND $3::date AND d.aggregation_complete AND d.aggregated_at<=$4 AND NOT d.config_unknown
 			AND ((d.provider<>'routing' AND d.pass_rate IS NOT NULL AND d.valid_count>=100)
 			 OR (d.provider='routing' AND d.escalation_requested_rate IS NOT NULL AND d.review_requested_count+d.direct_continue_count>=100
 			 AND (d.review_requested_count+d.direct_continue_count)::float8/nullif(d.unique_routing_attempts,0)>=.9))
 		) eligible
-		ORDER BY s.local_date DESC NULLS LAST,k.evaluation_type,k.provider,k.model_id,k.comparison_fingerprint LIMIT 250`,
-		user, since.Format(time.DateOnly), until.Format(time.DateOnly), asOf, expectedDay.Format(time.DateOnly))
+		ORDER BY s.local_date DESC NULLS LAST,k.evaluation_type,k.provider,k.model_id,k.comparison_fingerprint LIMIT $6`,
+		user, since.Format(time.DateOnly), until.Format(time.DateOnly), asOf, expectedDay.Format(time.DateOnly), limit+1)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (EvaluationBaselineTransition, error) {
+	collected, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (EvaluationBaselineTransition, error) {
 		out := EvaluationBaselineTransition{Scope: "production", EvalLabAuditDateEvidence: date, DegradedReasons: []string{}}
-		var unknown, comparable, retainedLogs bool
+		var unknown, comparable, retainedLogs, sufficientSamples bool
 		var routeCoverage *float64
 		var minimum int
 		var enabled *bool
 		err := row.Scan(&out.EvaluationType, &out.Provider, &out.ModelID, &out.Fingerprint, &out.LatestDay, &out.LatestSamples,
-			&out.BaselineID, &out.PredecessorID, &out.PendingID, &out.EligibleDays, &out.RetiredBaselineID, &unknown, &routeCoverage,
+			&out.BaselineID, &out.PredecessorID, &out.PendingID, &out.EligibleDays, &sufficientSamples, &out.RetiredBaselineID, &unknown, &routeCoverage,
 			&out.BaselineStatus, &out.ApprovedBaseline, &out.CurrentSeries, &comparable, &minimum, &enabled, &retainedLogs)
 		if err != nil {
 			return out, err
@@ -155,8 +167,11 @@ func (r *EvaluationLabProductionRepo) listProductionTransitionsAt(ctx context.Co
 			if out.CurrentSeries {
 				out.DegradationKind = "operational_incident"
 			}
-		} else if out.CurrentSeries && (out.PendingID != nil || out.EligibleDays >= 7) {
+		} else if out.CurrentSeries && out.PendingID != nil {
 			out.State = "pending_review"
+			out.DegradationKind = "initial_readiness"
+		} else if out.CurrentSeries && out.EligibleDays >= 7 && sufficientSamples {
+			out.State = "candidate_required"
 			out.DegradationKind = "initial_readiness"
 		} else if out.CurrentSeries {
 			out.State = "collecting"
@@ -197,6 +212,14 @@ func (r *EvaluationLabProductionRepo) listProductionTransitionsAt(ctx context.Co
 		}
 		return out, nil
 	})
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(collected) > limit
+	if truncated {
+		collected = collected[:limit]
+	}
+	return collected, truncated, nil
 }
 
 func (r *EvaluationLabProductionRepo) ApproveBaseline(ctx context.Context, user, baselineID string, actor *string, reason string) error {

@@ -309,7 +309,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		return nil, evalLabMCPListResult{Items: sanitizeEvalLabDocuments(projected)}, err
 	})
 	if transitions, ok := deps.Production.(EvalLabMCPTransitionReader); ok {
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_baseline_transitions", Description: "Read production baseline transition and degraded-series status by exact comparison series.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPDateRangeInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_baseline_transitions", Description: "Read production baseline transition and degraded-series status by exact comparison series. candidate_required indicates eligible data with no candidate; pending_review requires an actual pending candidate. Up to 250 rows; truncated results require narrower date windows.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPDateRangeInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 			userID, err := requireEvalLabMCPAdmin(ctx)
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
@@ -318,7 +318,15 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
 			}
-			rows, err := transitions.ListProductionTransitions(ctx, userID, from, until)
+			var rows []repository.EvaluationBaselineTransition
+			var truncated bool
+			if reader, ok := transitions.(interface {
+				ListProductionTransitionsWithTruncation(context.Context, string, time.Time, time.Time) ([]repository.EvaluationBaselineTransition, bool, error)
+			}); ok {
+				rows, truncated, err = reader.ListProductionTransitionsWithTruncation(ctx, userID, from, until)
+			} else {
+				rows, err = transitions.ListProductionTransitions(ctx, userID, from, until)
+			}
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
 				items = append(items, evaluationlab.Document{"scope": row.Scope, "evaluation_type": row.EvaluationType, "provider": row.Provider, "model_id": row.ModelID, "comparison_fingerprint": row.Fingerprint, "state": row.State, "baseline_id": row.BaselineID, "pending_baseline_id": row.PendingID, "predecessor_baseline_id": row.PredecessorID, "latest_day": row.LatestDay, "eligible_days": row.EligibleDays, "latest_samples": row.LatestSamples, "degraded_reasons": row.DegradedReasons,
@@ -328,7 +336,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 					"approved_baseline": row.ApprovedBaseline, "baseline_status": row.BaselineStatus,
 					"comparison_status": row.ComparisonStatus, "degradation_kind": row.DegradationKind, "retired_baseline_id": row.RetiredBaselineID})
 			}
-			return nil, evalLabMCPListResult{Items: items}, err
+			return nil, evalLabMCPListResult{Items: items, Truncated: truncated}, err
 		})
 	}
 	if backtests, ok := deps.Production.(EvalLabMCPBacktestReader); ok {
@@ -365,7 +373,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			rows, err := analytics.ListArticleTaskCostAlerts(ctx, userID, from, until)
 			return nil, articleCostAlertsResult{Items: rows}, err
 		})
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_production_pairs", Description: "Read overall, series and unassigned production evaluator pairs in JST, with metric definition and publication cutoff. v3.1 coverage is valid planned pairs divided by all planned pairs, including unassigned; use summed overall numerators and denominators for multi-day coverage. Missing both is included in missing A and missing B, and unassigned can overlap with missing. Archived v3 coverage is labeled legacy.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPPairInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_production_pairs", Description: "Read overall, series and unassigned production evaluator pairs in JST, with metric definition and publication cutoff. v3.1 coverage is valid planned pairs divided by all planned pairs, including unassigned; use summed overall numerators and denominators for multi-day coverage. Missing both is included in missing A and missing B, and unassigned can overlap with missing. Archived v3 coverage is labeled legacy. Up to 5000 rows; when truncated, narrow the date range before aggregating.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPPairInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 			userID, err := requireEvalLabMCPAdmin(ctx)
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
@@ -378,7 +386,15 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
 			}
-			rows, err := analytics.ListProductionPairsAsOf(ctx, userID, from, until, version, cutoff)
+			var rows []repository.ProductionEvaluatorPairDay
+			var truncated bool
+			if reader, ok := analytics.(interface {
+				ListProductionPairsAsOfWithTruncation(context.Context, string, time.Time, time.Time, string, *time.Time) ([]repository.ProductionEvaluatorPairDay, bool, error)
+			}); ok {
+				rows, truncated, err = reader.ListProductionPairsAsOfWithTruncation(ctx, userID, from, until, version, cutoff)
+			} else {
+				rows, err = analytics.ListProductionPairsAsOf(ctx, userID, from, until, version, cutoff)
+			}
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
 				item := evaluationlab.Document{"local_date": row.LocalDate, "scope": row.Scope, "evaluation_type": row.EvaluationType, "series_key": row.SeriesKey, "a_provider": row.AProvider, "b_provider": row.BProvider, "a_model": row.AModel, "b_model": row.BModel, "a_fingerprint": row.AFingerprint, "b_fingerprint": row.BFingerprint, "attempts": row.Attempts, "planned_pairs": row.PlannedPairs, "valid_pairs": row.ValidPairs, "both_pass": row.BothPass, "a_only_pass": row.AOnlyPass, "b_only_pass": row.BOnlyPass, "both_review": row.BothReview, "missing_a": row.MissingA, "missing_b": row.MissingB, "unverified_material": row.UnverifiedMaterial, "unverified_attempts": row.UnverifiedAttempts, "planned_rate": row.PlannedRate, "pair_coverage": row.PairCoverage, "disagreement_rate": row.DisagreementRate, "a_pass_rate": row.APassRate, "b_pass_rate": row.BPassRate, "comparison_status": row.ComparisonStatus, "selection_basis": row.SelectionBasis, "as_of": row.AsOf, "revision": row.Revision, "metric_definition_version": row.MetricDefinitionVersion, "aggregation_level": row.AggregationLevel}
@@ -395,7 +411,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 				}
 				items = append(items, item)
 			}
-			return nil, evalLabMCPListResult{Items: items}, err
+			return nil, evalLabMCPListResult{Items: items, Truncated: truncated}, err
 		})
 		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_article_task_costs", Description: "Read JST article-creation cohort costs, detailed-review log counts, and time from article creation to saved summary.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPDateRangeInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 			userID, err := requireEvalLabMCPAdmin(ctx)

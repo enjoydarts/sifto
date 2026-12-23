@@ -257,11 +257,18 @@ func (r *EvaluationLabProductionRepo) ListProductionPairs(ctx context.Context, u
 // ListProductionPairsAsOf returns one immutable publication per day, including
 // empty publications, so withdrawn series cannot reappear at a later cutoff.
 func (r *EvaluationLabProductionRepo) ListProductionPairsAsOf(ctx context.Context, user string, since, until time.Time, version string, cutoff *time.Time) ([]ProductionEvaluatorPairDay, error) {
+	result, _, err := r.ListProductionPairsAsOfWithTruncation(ctx, user, since, until, version, cutoff)
+	return result, err
+}
+
+// ListProductionPairsAsOfWithTruncation exposes the query limit without changing the HTTP contract.
+func (r *EvaluationLabProductionRepo) ListProductionPairsAsOfWithTruncation(ctx context.Context, user string, since, until time.Time, version string, cutoff *time.Time) ([]ProductionEvaluatorPairDay, bool, error) {
+	const limit = 5000
 	if version != "v3" && version != "v3.1" && version != "latest" {
-		return nil, fmt.Errorf("unsupported pair metric definition %q", version)
+		return nil, false, fmt.Errorf("unsupported pair metric definition %q", version)
 	}
 	if err := validateProductionSignalRange(since, until); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	rows, err := r.db.Query(ctx, `SELECT d.metrics,d.as_of,d.revision,d.metric_definition_version FROM eval_pair_day_history d
  LEFT JOIN LATERAL (SELECT max(s.as_of) AS latest FROM eval_pair_day_snapshots s WHERE s.user_id=d.user_id AND s.local_date=d.local_date AND ($5::timestamptz IS NULL OR s.as_of<=$5)) snapshot ON true
@@ -269,11 +276,11 @@ func (r *EvaluationLabProductionRepo) ListProductionPairsAsOf(ctx context.Contex
  AND ($5::timestamptz IS NULL OR d.as_of<=$5)
  AND ((d.metric_definition_version='v3.1' AND $4 IN ('v3.1','latest') AND d.as_of=snapshot.latest)
    OR (d.metric_definition_version='v3' AND ($4='v3' OR ($4='latest' AND snapshot.latest IS NULL))))
- ORDER BY local_date,evaluation_type,series_key LIMIT 5000`, user, since.Format(time.DateOnly), until.Format(time.DateOnly), version, cutoff)
+ ORDER BY local_date,evaluation_type,series_key LIMIT $6`, user, since.Format(time.DateOnly), until.Format(time.DateOnly), version, cutoff, limit+1)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ProductionEvaluatorPairDay, error) {
+	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ProductionEvaluatorPairDay, error) {
 		var result ProductionEvaluatorPairDay
 		var asOf time.Time
 		var revision int
@@ -289,6 +296,15 @@ func (r *EvaluationLabProductionRepo) ListProductionPairsAsOf(ctx context.Contex
 		result.setCoverageDefinition()
 		return result, nil
 	})
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(result) > limit
+	if truncated {
+		result = result[:limit]
+	}
+	return result, truncated, nil
+
 }
 
 type productionPairDetection struct {

@@ -212,6 +212,16 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 	}
 	window = originalWindow
 	exec(`UPDATE eval_runs SET status='completed' WHERE id=$1`, pinned)
+	exec(`INSERT INTO eval_backtest_reports(user_id,period_start,period_end,as_of,report_key,summary,created_at)
+        VALUES($1,'2026-11-21','2026-11-30',$2,'fixture-study','{"source":"as_of_log_reconstruction","rule_version":"cusum-v1","recorded_days":0,"reconstructed_days":23,"no_observation_days":1,"study":true,"detector_comparisons":[{"detection_status":"not_evaluable","quiet_status":"unavailable"}]}',$2)`,
+		user, today.Add(3*time.Hour))
+	replayCheck := find(audit(), "replay_readiness")
+	replayEvidence := replayCheck.Evidence.(evalLabAuditReplayEvidence)
+	if replayCheck.Status != "unknown" || !slices.Contains(replayCheck.ReasonCodes, "saved_detector_study_incident_not_evaluable") ||
+		replayEvidence.DetectorComparisons != 1 || replayEvidence.IncidentEvaluableComparisons != 0 || replayEvidence.QuietEvaluableComparisons != 0 {
+		t.Fatalf("a saved diagnostic study must not imply incident detection readiness: %+v", replayCheck)
+	}
+
 	// Golden usage and Jev upgrade shadow have different reference identities.
 	// A valid shadow sample deliberately has no run ID or case key in its log.
 	usageID, campaignID, sampleID, sourceID, articleID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()

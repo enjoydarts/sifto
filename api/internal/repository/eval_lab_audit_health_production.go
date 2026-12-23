@@ -135,6 +135,7 @@ func evalLabAuditFreshness(ctx context.Context, tx pgx.Tx, user string, w EvalLa
 
 type evalLabAuditPairKindCoverage struct {
 	EvaluationType          string   `json:"evaluation_type"`
+	ObservedDays            int      `json:"observed_days"`
 	PlannedPairs            int      `json:"planned_pairs"`
 	ValidPairs              int      `json:"valid_pairs"`
 	UnplannedValidPairs     int      `json:"unplanned_valid_pairs"`
@@ -152,6 +153,8 @@ type evalLabAuditDetectorEvidence struct {
 	ActiveCurrentSeries           int                            `json:"active_current_series"`
 	CurrentApprovedBaselineSeries int                            `json:"current_approved_baseline_series"`
 	CollectingSeries              int                            `json:"collecting_series"`
+	CandidateRequiredSeries       int                            `json:"candidate_required_series"`
+	PendingReviewSeries           int                            `json:"pending_review_series"`
 	CurrentUnavailableSeries      int                            `json:"current_unavailable_series"`
 	HistoricalUnknownSeries       int                            `json:"historical_unknown_series"`
 	RetiredSeries                 int                            `json:"retired_series"`
@@ -189,17 +192,32 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 	err = tx.QueryRow(ctx, `
 		WITH signal_series AS (
 			SELECT DISTINCT ON (s.evaluation_type,s.provider,s.model_id,s.comparison_fingerprint) s.*
-			FROM eval_daily_signals s WHERE s.user_id=$1 AND s.local_date >= $2::date AND s.local_date < $3::date
+			FROM eval_daily_signals s WHERE s.user_id=$1 AND s.signal_source='production' AND s.local_date >= $2::date AND s.local_date < $3::date
 				AND s.aggregated_at<=$4 AND s.aggregation_complete
 			ORDER BY s.evaluation_type,s.provider,s.model_id,s.comparison_fingerprint,s.local_date DESC
 		), matches AS (
 			SELECT s.local_date,s.config_unknown,
 				b.id IS NOT NULL AS approved,
+                EXISTS (SELECT 1 FROM eval_production_baselines pending WHERE pending.user_id=s.user_id
+                    AND (pending.evaluation_type,pending.provider,pending.model_id,pending.comparison_fingerprint)
+                    =(s.evaluation_type,s.provider,s.model_id,s.comparison_fingerprint)
+                    AND pending.metric_key=CASE WHEN s.provider='routing' THEN 'escalation_requested_rate' ELSE 'pass_rate' END
+                    AND pending.status='pending' AND pending.baseline_kind='fixed_condition' AND NOT pending.config_unknown
+                    AND pending.created_at<=$4) AS pending,
+                (SELECT count(DISTINCT d.local_date)>=7 AND coalesce(sum(d.sample_count),0)>=700 FROM eval_daily_signals d WHERE d.user_id=s.user_id AND d.signal_source='production'
+                    AND (d.evaluation_type,d.provider,d.model_id,d.comparison_fingerprint)
+                    =(s.evaluation_type,s.provider,s.model_id,s.comparison_fingerprint)
+                    AND d.local_date >= $2::date AND d.local_date < $3::date
+                    AND d.aggregation_complete AND NOT d.config_unknown AND d.aggregated_at<=$4
+                    AND ((d.provider<>'routing' AND d.pass_rate IS NOT NULL AND d.valid_count>=100)
+                    OR (d.provider='routing' AND d.escalation_requested_rate IS NOT NULL
+                    AND d.review_requested_count+d.direct_continue_count>=100
+                    AND (d.review_requested_count+d.direct_continue_count)::float8/nullif(d.unique_routing_attempts,0)>=.9))) AS eligible_candidate,
 				b.id IS NOT NULL AND s.local_date>b.period_end AND NOT (`+evalLabAuditProductionSampleGateSQL+`) AS current_sample_gate_failed,
-				EXISTS (SELECT 1 FROM eval_daily_signals observed WHERE observed.user_id=s.user_id
+				EXISTS (SELECT 1 FROM eval_daily_signals observed WHERE observed.user_id=s.user_id AND observed.signal_source='production'
                     AND (observed.evaluation_type,observed.provider,observed.model_id,observed.comparison_fingerprint)=(s.evaluation_type,s.provider,s.model_id,s.comparison_fingerprint)
                     AND observed.aggregation_complete AND NOT observed.config_unknown AND observed.aggregated_at<=$4
-                    AND observed.local_date=(SELECT max(latest.local_date) FROM eval_daily_signals latest WHERE latest.user_id=s.user_id
+                    AND observed.local_date=(SELECT max(latest.local_date) FROM eval_daily_signals latest WHERE latest.user_id=s.user_id AND latest.signal_source='production'
                         AND (latest.evaluation_type,latest.provider)=(s.evaluation_type,s.provider) AND latest.aggregation_complete AND NOT latest.config_unknown AND latest.aggregated_at<=$4)) AS current_series,
 				EXISTS (SELECT 1 FROM eval_production_baselines old WHERE old.user_id=s.user_id
 					AND (old.evaluation_type,old.provider,old.model_id,old.comparison_fingerprint)=
@@ -228,6 +246,8 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 			(SELECT count(*) FROM matches WHERE current_series AND NOT config_unknown),
 			(SELECT count(*) FROM matches WHERE current_series AND NOT config_unknown AND approved),
 			(SELECT count(*) FROM matches WHERE current_series AND NOT config_unknown AND NOT approved AND NOT retired),
+            (SELECT count(*) FROM matches WHERE current_series AND NOT config_unknown AND NOT approved AND NOT retired AND NOT pending AND eligible_candidate),
+            (SELECT count(*) FROM matches WHERE current_series AND NOT config_unknown AND NOT approved AND NOT retired AND pending),
 			(SELECT count(*) FROM matches WHERE current_series AND NOT config_unknown AND ((NOT approved AND retired) OR current_sample_gate_failed)),
 			(SELECT count(*) FROM matches WHERE config_unknown),
 			(SELECT count(*) FROM matches WHERE NOT current_series AND NOT config_unknown),
@@ -238,7 +258,7 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 				AND created_at < ($3::date::timestamp AT TIME ZONE 'Asia/Tokyo'))
 		FROM eval_production_baselines WHERE user_id=$1`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf).
 		Scan(&e.ActiveBaselines, &e.PendingBaselines, &e.KnownActiveBaselines, &e.ObservedSeries, &e.ComparableObservedSeries, &e.BaselineAppliedSeries, &e.LatestBaselineAppliedDay,
-			&e.ActiveCurrentSeries, &e.CurrentApprovedBaselineSeries, &e.CollectingSeries, &e.CurrentUnavailableSeries, &e.HistoricalUnknownSeries, &e.RetiredSeries,
+			&e.ActiveCurrentSeries, &e.CurrentApprovedBaselineSeries, &e.CollectingSeries, &e.CandidateRequiredSeries, &e.PendingReviewSeries, &e.CurrentUnavailableSeries, &e.HistoricalUnknownSeries, &e.RetiredSeries,
 			&e.LatestDetectorDay, &e.PairObservations, &e.PairCoverageSamples, &e.MeanObservedPairCoverage, &e.BaselineTransitions)
 	if err != nil {
 		return "", "", nil, err
@@ -251,7 +271,7 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 			SELECT local_date,max(as_of) AS as_of FROM eval_pair_day_snapshots
 			WHERE user_id=$1 AND local_date >= $2::date AND local_date < $3::date AND as_of<=$4 GROUP BY local_date
 		)
-		SELECT p.evaluation_type,sum((p.metrics->>'planned_pairs')::int),sum((p.metrics->>'valid_pairs')::int),
+		SELECT p.evaluation_type,count(DISTINCT p.local_date),sum((p.metrics->>'planned_pairs')::int),sum((p.metrics->>'valid_pairs')::int),
 			coalesce(sum((p.metrics->>'unplanned_valid_pairs')::int),0),coalesce(sum((p.metrics->>'missing_both')::int),0),coalesce(sum((p.metrics->>'unknown_plan_valid_pairs')::int),0),
             coalesce(sum((p.metrics->>'missing_a')::int),0),coalesce(sum((p.metrics->>'missing_b')::int),0),
             coalesce(sum((p.metrics->>'unassigned_planned_pairs')::int),0),coalesce(sum((p.metrics->>'unverified_configuration')::int),0),coalesce(sum((p.metrics->>'unverified_material')::int),0)
@@ -264,7 +284,7 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 	}
 	e.PairCoverageByKind, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (evalLabAuditPairKindCoverage, error) {
 		var c evalLabAuditPairKindCoverage
-		err := row.Scan(&c.EvaluationType, &c.PlannedPairs, &c.ValidPairs, &c.UnplannedValidPairs, &c.MissingBoth, &c.UnknownPlanValidPairs, &c.MissingA, &c.MissingB, &c.UnassignedPlannedPairs, &c.UnverifiedConfiguration, &c.UnverifiedMaterial)
+		err := row.Scan(&c.EvaluationType, &c.ObservedDays, &c.PlannedPairs, &c.ValidPairs, &c.UnplannedValidPairs, &c.MissingBoth, &c.UnknownPlanValidPairs, &c.MissingA, &c.MissingB, &c.UnassignedPlannedPairs, &c.UnverifiedConfiguration, &c.UnverifiedMaterial)
 		c.Coverage = evaluationFraction(c.ValidPairs, c.PlannedPairs)
 		return c, err
 	})
@@ -314,6 +334,10 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 		return "unknown", "production_monitoring_unconfigured", e, nil
 	case e.CurrentUnavailableSeries > 0:
 		return "degraded", "matching_comparable_production_baseline_unavailable", e, nil
+	case e.CandidateRequiredSeries > 0:
+		return "collecting", "production_baseline_candidate_required", e, nil
+	case e.PendingReviewSeries > 0:
+		return "collecting", "production_baseline_pending_review", e, nil
 	case e.CollectingSeries > 0:
 		return "collecting", "known_production_series_collecting_or_pending_review", e, nil
 	case e.ActiveCurrentSeries == 0 && e.HistoricalUnknownSeries > 0:

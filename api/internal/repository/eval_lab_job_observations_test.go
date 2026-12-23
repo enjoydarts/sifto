@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -10,6 +11,28 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func TestRetryEvalLabObservationFinishIsBoundedAndIdempotent(t *testing.T) {
+	attempts := 0
+	err := retryEvalLabObservationFinish(context.Background(), 2, func(context.Context) error {
+		attempts++
+		if attempts == 1 {
+			return errors.New("transient finish write error")
+		}
+		return nil
+	})
+	if err != nil || attempts != 2 {
+		t.Fatalf("finish should recover after one bounded retry: attempts=%d err=%v", attempts, err)
+	}
+	attempts = 0
+	err = retryEvalLabObservationFinish(context.Background(), 2, func(context.Context) error {
+		attempts++
+		return errors.New("persistent finish write error")
+	})
+	if err == nil || attempts != 2 {
+		t.Fatalf("persistent failure should stop after the configured limit: attempts=%d err=%v", attempts, err)
+	}
+}
 
 func TestEvalLabJobObservationWriters(t *testing.T) {
 	dsn := os.Getenv("EVAL_LAB_TEST_DATABASE_URL")

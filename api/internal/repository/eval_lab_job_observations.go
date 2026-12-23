@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	evalLabJobWriteTimeout = 700 * time.Millisecond
-	evalLabJobRetention    = 90 * 24 * time.Hour
-	evalLabJobWriteBackoff = 30 * time.Second
+	evalLabJobWriteTimeout     = 700 * time.Millisecond
+	evalLabJobRetention        = 90 * 24 * time.Hour
+	evalLabJobWriteBackoff     = 30 * time.Second
+	evalLabFinishWriteAttempts = 2
 )
 
 var (
@@ -147,17 +148,40 @@ func (r *EvalLabJobObservationRepo) start(ctx context.Context, user, item string
 				known = append(known, code)
 			}
 		}
-		fctx, finish := context.WithTimeout(context.WithoutCancel(ctx), evalLabJobWriteTimeout)
-		defer finish()
-		if _, err := r.db.Exec(fctx, `
+		finishCtx := context.WithoutCancel(ctx)
+		err := retryEvalLabObservationFinish(finishCtx, evalLabFinishWriteAttempts, func(attemptCtx context.Context) error {
+			fctx, finish := context.WithTimeout(attemptCtx, evalLabJobWriteTimeout)
+			defer finish()
+			_, err := r.db.Exec(fctx, `
 			UPDATE eval_lab_job_observations
 			SET status=$5,finished_at=clock_timestamp(),processed_targets=$6,
 			    succeeded_targets=$7,failed_targets=$8,error_codes=$9
 			WHERE user_id=$1 AND job_name=$2 AND run_key=$3 AND attempt=$4 AND status='running'`,
-			user, inv.JobName, runKey, inv.Attempt, status, processed, succeeded, failed, known); err != nil {
-			r.backoff(context.WithoutCancel(ctx), inv.JobName, "finish")
+				user, inv.JobName, runKey, inv.Attempt, status, processed, succeeded, failed, known)
+			if err != nil {
+				return err
+			}
+			return nil
+		})
+		if err != nil {
+			r.backoff(finishCtx, inv.JobName, "finish")
 		}
 	}
+}
+
+// Finish updates are idempotent and best-effort. Retry once for a transient
+// receipt write failure; never retry the underlying job or its evaluation.
+func retryEvalLabObservationFinish(ctx context.Context, maxAttempts int, update func(context.Context) error) error {
+	var err error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err = update(ctx); err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // ObserveIdle samples known, configured tenants at most once per hour when the

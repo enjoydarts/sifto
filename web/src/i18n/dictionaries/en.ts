@@ -3577,6 +3577,7 @@ export const enDict: Dict = {
   "evalLab.value.active": "Active",
   "evalLab.value.degraded": "Degraded",
   "evalLab.value.pending_review": "Pending review",
+  "evalLab.value.candidate_required": "Candidate generation required",
   "evalLab.value.approved": "Approved",
   "evalLab.value.rejected": "Rejected",
   "evalLab.value.retired": "Retired",

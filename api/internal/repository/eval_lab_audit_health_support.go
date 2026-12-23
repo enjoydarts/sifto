@@ -212,16 +212,20 @@ func evalLabAuditBudget(ctx context.Context, tx pgx.Tx, user string, w EvalLabAu
 func intPtr(v int) *int { return &v }
 
 type evalLabAuditReplayEvidence struct {
-	Source              string    `json:"source"`
-	RuleVersion         string    `json:"rule_version"`
-	From                string    `json:"from"`
-	To                  string    `json:"to"`
-	AsOf                time.Time `json:"report_as_of"`
-	SavedAt             time.Time `json:"saved_at"`
-	RecordedDays        *int      `json:"recorded_days"`
-	ReconstructedDays   *int      `json:"reconstructed_days"`
-	NoObservationDays   *int      `json:"no_observation_days"`
-	ObservationCoverage *float64  `json:"observation_coverage"`
+	Source                       string    `json:"source"`
+	RuleVersion                  string    `json:"rule_version"`
+	From                         string    `json:"from"`
+	To                           string    `json:"to"`
+	AsOf                         time.Time `json:"report_as_of"`
+	SavedAt                      time.Time `json:"saved_at"`
+	RecordedDays                 *int      `json:"recorded_days"`
+	ReconstructedDays            *int      `json:"reconstructed_days"`
+	NoObservationDays            *int      `json:"no_observation_days"`
+	ObservationCoverage          *float64  `json:"observation_coverage"`
+	DetectorStudy                bool      `json:"detector_study"`
+	DetectorComparisons          int       `json:"detector_comparisons"`
+	IncidentEvaluableComparisons int       `json:"incident_evaluable_comparisons"`
+	QuietEvaluableComparisons    int       `json:"quiet_evaluable_comparisons"`
 }
 
 func evalLabAuditReplay(ctx context.Context, tx pgx.Tx, user string, w EvalLabAuditWindow) (string, string, any, error) {
@@ -230,9 +234,13 @@ func evalLabAuditReplay(ctx context.Context, tx pgx.Tx, user string, w EvalLabAu
 		period_end::text,as_of,created_at,
 		CASE WHEN jsonb_typeof(summary->'recorded_days')='number' THEN (summary->>'recorded_days')::int END,
 		CASE WHEN jsonb_typeof(summary->'reconstructed_days')='number' THEN (summary->>'reconstructed_days')::int END,
-		CASE WHEN jsonb_typeof(summary->'no_observation_days')='number' THEN (summary->>'no_observation_days')::int END
-		FROM eval_backtest_reports WHERE user_id=$1 AND created_at<=$2 ORDER BY created_at DESC,id DESC LIMIT 1`, user, w.AsOf).
-		Scan(&e.Source, &e.RuleVersion, &e.From, &e.To, &e.AsOf, &e.SavedAt, &e.RecordedDays, &e.ReconstructedDays, &e.NoObservationDays)
+		CASE WHEN jsonb_typeof(summary->'no_observation_days')='number' THEN (summary->>'no_observation_days')::int END,
+        coalesce(summary->'study'='true'::jsonb,false),
+        (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(summary->'detector_comparisons')='array' THEN summary->'detector_comparisons' ELSE '[]'::jsonb END)),
+        (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(summary->'detector_comparisons')='array' THEN summary->'detector_comparisons' ELSE '[]'::jsonb END) cmp WHERE cmp->>'detection_status' IN ('detected','not_detected')),
+        (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(summary->'detector_comparisons')='array' THEN summary->'detector_comparisons' ELSE '[]'::jsonb END) cmp WHERE cmp->>'quiet_status'='evaluated')
+        FROM eval_backtest_reports WHERE user_id=$1 AND created_at<=$2 ORDER BY created_at DESC,id DESC LIMIT 1`, user, w.AsOf).
+		Scan(&e.Source, &e.RuleVersion, &e.From, &e.To, &e.AsOf, &e.SavedAt, &e.RecordedDays, &e.ReconstructedDays, &e.NoObservationDays, &e.DetectorStudy, &e.DetectorComparisons, &e.IncidentEvaluableComparisons, &e.QuietEvaluableComparisons)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "unknown", "no_saved_backtest_report", nil, nil
 	}
@@ -255,6 +263,9 @@ func evalLabAuditReplay(ctx context.Context, tx pgx.Tx, user string, w EvalLabAu
 	default:
 		if e.ObservationCoverage == nil {
 			return "unknown", "saved_backtest_coverage_unavailable", e, nil
+		}
+		if e.DetectorStudy && e.IncidentEvaluableComparisons == 0 {
+			return "unknown", "saved_detector_study_incident_not_evaluable", e, nil
 		}
 		return "healthy", "saved_backtest_evidence_available", e, nil
 	}

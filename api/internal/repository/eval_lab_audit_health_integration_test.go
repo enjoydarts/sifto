@@ -201,12 +201,27 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 	}
 	// The current JST day remains available even when it is outside the requested history window.
 	window = EvalLabAuditWindow{From: today.AddDate(0, 0, -1), Until: today, AsOf: today.Add(4 * time.Hour)}
-	windowOnlyPriorDay := find(audit(), "queue_and_budget").Evidence.(evalLabAuditBudgetEvidence)
+	priorDayReport := audit()
+	windowOnlyPriorDay := find(priorDayReport, "queue_and_budget").Evidence.(evalLabAuditBudgetEvidence)
+	priorDayExecution := find(priorDayReport, "golden_execution").Evidence.(evalLabAuditExecutionEvidence)
+	if priorDayExecution.PeriodCompletedRuns != 0 || priorDayExecution.ObservedRuns != 1 || priorDayExecution.UnfinishedRuns != 1 || priorDayExecution.PeriodObservedRuns != 0 {
+		t.Fatalf("requested reporting period must exclude today while latest execution includes it: %+v", priorDayExecution)
+	}
 	if windowOnlyPriorDay.DailyProviderAttempts != 3 || windowOnlyPriorDay.DailyCallLimitReached == nil || !*windowOnlyPriorDay.DailyCallLimitReached {
 		t.Fatalf("current-day budget should not depend on requested range: %+v", windowOnlyPriorDay)
 	}
 	window = originalWindow
 	exec(`UPDATE eval_runs SET status='completed' WHERE id=$1`, pinned)
+	exec(`INSERT INTO eval_backtest_reports(user_id,period_start,period_end,as_of,report_key,summary,created_at)
+        VALUES($1,'2026-11-21','2026-11-30',$2,'fixture-study','{"source":"as_of_log_reconstruction","rule_version":"cusum-v1","recorded_days":0,"reconstructed_days":23,"no_observation_days":1,"study":true,"detector_comparisons":[{"detection_status":"not_evaluable","quiet_status":"unavailable"}]}',$2)`,
+		user, today.Add(3*time.Hour))
+	replayCheck := find(audit(), "replay_readiness")
+	replayEvidence := replayCheck.Evidence.(evalLabAuditReplayEvidence)
+	if replayCheck.Status != "unknown" || !slices.Contains(replayCheck.ReasonCodes, "saved_detector_study_incident_not_evaluable") ||
+		replayEvidence.DetectorComparisons != 1 || replayEvidence.IncidentEvaluableComparisons != 0 || replayEvidence.QuietEvaluableComparisons != 0 {
+		t.Fatalf("a saved diagnostic study must not imply incident detection readiness: %+v", replayCheck)
+	}
+
 	// Golden usage and Jev upgrade shadow have different reference identities.
 	// A valid shadow sample deliberately has no run ID or case key in its log.
 	usageID, campaignID, sampleID, sourceID, articleID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -278,6 +293,15 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 		t.Fatal("Golden series missing")
 	}
 	expectComparison("unknown", "unknown", false)
+	// A verified later baseline activation explains pre-approval history but
+	// must never manufacture a historical comparison.
+	exec(`UPDATE eval_baselines SET activated_at=$2 WHERE id=$1`, baseline, today.Add(3*time.Hour+30*time.Minute))
+	expectComparison("collecting", "unknown", false)
+	preapproval := find(audit(), "golden_coverage").Evidence.(evalLabAuditGoldenCoverageEvidence)
+	if preapproval.PreapprovalFrozenRuns != 1 || preapproval.UnverifiedComparisonRuns != 0 || preapproval.ComparableFrozenRuns != 0 {
+		t.Fatalf("pre-approval evidence must not imply comparison: %+v", preapproval)
+	}
+	exec(`UPDATE eval_baselines SET activated_at=$2 WHERE id=$1`, baseline, today.Add(time.Hour))
 	exec(`UPDATE eval_runs SET baseline_id=$2,aggregate_metrics='{"baseline_comparison":{"status":"insufficient_data","matched_count":44}}'
 		WHERE id=$1`, pinned, baseline)
 	expectComparison("degraded", "insufficient_data", false)
@@ -313,10 +337,16 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 		local_date,aggregated_at,config_unknown,valid_count,pass_count,review_count,sample_count,pass_rate)
 		VALUES($1,'production','facts','jev','known-model','known-fingerprint',$2,$3,false,100,90,10,100,.90)`, user,
 		knownDay.Format(time.DateOnly), today.Add(3*time.Hour))
+	for day := today.AddDate(0, 0, -7); day.Before(today); day = day.AddDate(0, 0, 1) {
+		exec(`INSERT INTO eval_daily_signals(user_id,signal_source,evaluation_type,provider,model_id,comparison_fingerprint,
+			local_date,aggregated_at,aggregation_complete,config_unknown,valid_count,pass_count,review_count,sample_count,pass_rate)
+			VALUES($1,'production','facts','jev','candidate-model','candidate-fingerprint',$2,$3,true,false,100,90,10,100,.90)`, user,
+			day.Format(time.DateOnly), day.AddDate(0, 0, 1).Add(3*time.Hour))
+	}
 	transitions := NewEvaluationLabProductionRepo(pool)
 	readTransitions := func() map[string]EvaluationBaselineTransition {
 		t.Helper()
-		rows, err := transitions.listProductionTransitionsAt(ctx, user, window.From, today, window.AsOf)
+		rows, err := transitions.listProductionTransitionsAt(ctx, user, today.AddDate(0, 0, -7), today, window.AsOf)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -328,8 +358,36 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 	}
 	tr := readTransitions()
 	if tr["known-model"].State != "collecting" || tr["known-model"].ObservationStatus != "observed" ||
+		tr["candidate-model"].EligibleDays != 7 || tr["candidate-model"].State != "candidate_required" ||
 		tr["known-model"].RequestedDateStatus != "provisional" || tr["local-model"].State != "historical_unknown" {
 		t.Fatalf("transition states: %+v", tr)
+	}
+	extendedWindow := window
+	extendedWindow.From = today.AddDate(0, 0, -7)
+	extended, err := repo.AuditHealth(ctx, user, extendedWindow, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readiness := find(extended, "detector_readiness").Evidence.(evalLabAuditDetectorEvidence)
+	if readiness.CandidateRequiredSeries != 1 || readiness.PendingReviewSeries != 0 {
+		t.Fatalf("eligible data needs a candidate, not review: %+v", readiness)
+	}
+	pendingCandidate := uuid.NewString()
+	exec(`INSERT INTO eval_production_baselines(id,user_id,evaluation_type,provider,model_id,comparison_fingerprint,
+		config_unknown,baseline_kind,period_start,period_end,day_count,sample_count,pass_count,pass_rate,status,created_at)
+		VALUES($1,$2,'facts','jev','candidate-model','candidate-fingerprint',false,'fixed_condition',$3,$4,7,700,630,.90,'pending',$5)`,
+		pendingCandidate, user, today.AddDate(0, 0, -7).Format(time.DateOnly), today.AddDate(0, 0, -1).Format(time.DateOnly), today.Add(3*time.Hour))
+	tr = readTransitions()
+	if tr["candidate-model"].State != "pending_review" || tr["candidate-model"].PendingID == nil || *tr["candidate-model"].PendingID != pendingCandidate {
+		t.Fatalf("generated candidate should await approval: %+v", tr["candidate-model"])
+	}
+	extended, err = repo.AuditHealth(ctx, user, extendedWindow, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readiness = find(extended, "detector_readiness").Evidence.(evalLabAuditDetectorEvidence)
+	if readiness.CandidateRequiredSeries != 0 || readiness.PendingReviewSeries != 1 {
+		t.Fatalf("candidate must be identified separately from collection: %+v", readiness)
 	}
 	prodBaseline := uuid.NewString()
 	exec(`INSERT INTO eval_production_baselines(id,user_id,evaluation_type,provider,model_id,comparison_fingerprint,
@@ -365,7 +423,7 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 		($1,$2,$3,'facts','unassigned','{"aggregation_level":"unassigned","planned_pairs":3,"valid_pairs":0,"missing_a":2,"missing_b":2,"missing_both":1,"unassigned_planned_pairs":3}','v3.1'),
 		($1,$2,$3,'faithfulness','overall','{"aggregation_level":"overall","planned_pairs":0,"valid_pairs":0,"unplanned_valid_pairs":1}','v3.1')`, user, today.Format(time.DateOnly), cutoff)
 	detector := find(audit(), "detector_readiness").Evidence.(evalLabAuditDetectorEvidence)
-	if len(detector.PairCoverageByKind) != 2 || detector.PairCoverageByKind[0].Coverage == nil ||
+	if len(detector.PairCoverageByKind) != 2 || detector.PairCoverageByKind[0].ObservedDays != 2 || detector.PairCoverageByKind[0].Coverage == nil ||
 		*detector.PairCoverageByKind[0].Coverage != .8 || detector.PairCoverageByKind[0].PlannedPairs != 100 || detector.PairCoverageByKind[0].ValidPairs != 80 ||
 		detector.PairCoverageByKind[0].MissingBoth != 6 || detector.PairCoverageByKind[0].UnassignedPlannedPairs != 3 || detector.PairCoverageByKind[0].UnplannedValidPairs != 100 ||
 		detector.PairCoverageByKind[1].Coverage != nil || detector.PairCoverageByKind[1].UnplannedValidPairs != 1 {

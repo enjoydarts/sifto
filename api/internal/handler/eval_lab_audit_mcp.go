@@ -175,7 +175,7 @@ func registerEvaluationLabAuditTools(server *mcp.Server, deps EvalLabMCPDependen
 			})
 	}
 	if deps.Jobs != nil {
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_lab_job_history", Description: "Read tenant Evaluation Lab execution observations, retries, and related artifacts by JST day. Artifacts are indirect evidence when tenant execution observations are absent. Generic and detailed error codes can describe the same failed attempt; their counts overlap.", Annotations: readOnly},
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_lab_job_history", Description: "Read tenant Evaluation Lab execution observations, retries, and related artifacts by JST day. Artifacts are indirect evidence when tenant execution observations are absent. `expired_runs` is a stale unfinished telemetry receipt, not proof that the Inngest run lease expired; `run_execution_status` remains unknown unless independently observed. Generic and detailed error codes can describe the same failed attempt; their counts overlap.", Annotations: readOnly},
 			func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabAuditJobsInput) (*mcp.CallToolResult, *evalLabAuditJobsResult, error) {
 				user, err := requireEvalLabMCPAdmin(ctx)
 				if err != nil {

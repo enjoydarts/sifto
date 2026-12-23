@@ -70,6 +70,11 @@ func (r evalLabJobObservations) apply(entry *EvalLabAuditJobEntry, asOf time.Tim
 	}
 	entry.EvidenceSource, entry.Observability = "job_observations", "direct_tenant_observation"
 	entry.Status = o.status()
+	entry.ObservationStatus = "recorded"
+	entry.RunExecutionStatus = "unknown"
+	if o.expired > 0 {
+		entry.ObservationStatus = "stale_receipt"
+	}
 	entry.ActualStartedAt = &o.firstStart
 	entry.ActualFinishedAt = o.lastFinish
 	entry.LastAttempt, entry.LastSuccess = &o.lastStart, o.lastSuccess
@@ -78,7 +83,7 @@ func (r evalLabJobObservations) apply(entry *EvalLabAuditJobEntry, asOf time.Tim
 		entry.PlannedTargets, entry.ProcessedTargets = &o.planned, &o.processed
 		entry.SucceededTargets, entry.FailedTargets = &o.succeeded, &o.failed
 	}
-	entry.AttemptCount, entry.RetryCount, entry.ExpiredRuns = &o.attempts, &o.retries, &o.expired
+	entry.AttemptCount, entry.RetryCount, entry.ExpiredRuns, entry.ExpiredObservations = &o.attempts, &o.retries, &o.expired, &o.expired
 	entry.ErrorCodeCounts = &o.errors
 }
 
@@ -154,6 +159,7 @@ type evalLabJobHealthEvidence struct {
 	UnobservedJobDays       int            `json:"unobserved_job_days"`
 	PartialOrFailedJobDays  int            `json:"partial_or_failed_job_days"`
 	ExpiredRuns             int            `json:"expired_runs"`
+	ExpiredObservations     int            `json:"expired_observations"`
 	RunningRuns             int            `json:"running_runs"`
 	Attempts                int            `json:"attempts"`
 	Retries                 int            `json:"retries"`
@@ -189,6 +195,7 @@ func evalLabAuditJobExecution(ctx context.Context, tx pgx.Tx, user string, w Eva
 			}
 			e.ObservedJobDays++
 			e.ExpiredRuns += o.expired
+			e.ExpiredObservations += o.expired
 			e.RunningRuns += o.running
 			e.Attempts += o.attempts
 			e.Retries += o.retries

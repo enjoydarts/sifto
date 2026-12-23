@@ -297,7 +297,14 @@ def build_aivis_payload(
 
 
 def build_aivis_ssml_text(text: str) -> str:
-    raw = (text or "").strip()
+    raw = (
+        (text or "")
+        .replace("\\r\\n", "\n")
+        .replace("\\n", "\n")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .strip()
+    )
     if not raw:
         return "<speak></speak>"
     if raw.startswith("<speak") and raw.endswith("</speak>"):

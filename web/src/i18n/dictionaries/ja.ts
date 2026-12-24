@@ -923,6 +923,8 @@ export const jaDict: Dict = {
   "settings.modelGuide.comments.gemini-4-carbon": "Gemini 4 Carbon。複雑な要約・調査・ダイジェスト向けの高推論モデル。1M共有コンテキスト。明示キャッシュ非対応。",
   "settings.modelGuide.comments.gemini-4-argon": "Gemini 4 Argon。要約・Ask・ダイジェスト向けに速度と推論力を両立。1M共有コンテキスト。明示キャッシュ非対応。",
   "settings.modelGuide.comments.gemini-4-hydrogen": "Gemini 4 Hydrogen。日常的な事実抽出・要約・Ask向けの高速モデル。1M共有コンテキスト。明示キャッシュ非対応。",
+  "settings.modelGuide.comments.gemini-4-neon": "Gemini 4 Neon。複雑な知識作業・要約・長文ダイジェスト向けの高速モデル。1M共有コンテキスト。暗黙キャッシュのみ対応。",
+  "settings.modelGuide.comments.gemini-helium": "Gemini Helium。大量のFacts・要約・ダイジェストや日常の複雑な処理を低コストで行う候補。1M共有コンテキスト。暗黙キャッシュのみ対応。",
   "settings.modelGuide.longContextThreshold": "入力{threshold}トークン超:",
   "settings.modelGuide.longContextPrice": "入力{threshold}トークン超: 入力{input} / 出力{output} / キャッシュ入力{cacheRead}（100万tokenあたり）",
   "settings.modelGuide.comments.gpt-6.1-sol": "OpenAI GPT-6.1 Sol。複雑な要約・Ask・ダイジェスト向けの品質と費用のバランスを比較する候補。",

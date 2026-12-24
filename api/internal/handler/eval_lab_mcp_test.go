@@ -20,6 +20,20 @@ import (
 
 type evalLabMCPTestStore struct{ user string }
 
+func TestEvalMCPRangeUsesJSTCalendarDay(t *testing.T) {
+	now := time.Date(2026, 12, 23, 15, 30, 0, 0, time.UTC) // 00:30 on Dec 24 in JST.
+	start, end, err := evalMCPRangeAt("2026-12-24", "2026-12-24", now)
+	if err != nil {
+		t.Fatalf("JST current day should be accepted at 00:30 JST: %v", err)
+	}
+	if start.Format(time.RFC3339) != "2026-12-24T00:00:00+09:00" || end.Format(time.RFC3339) != "2026-12-24T00:00:00+09:00" {
+		t.Fatalf("parsed JST day boundaries = %s / %s", start, end)
+	}
+	if _, _, err := evalMCPRangeAt("2026-12-25", "2026-12-25", now); err == nil {
+		t.Fatal("future JST day must be rejected")
+	}
+}
+
 type evalLabMCPAnalyticsTestProduction struct{}
 
 func (evalLabMCPAnalyticsTestProduction) ListSignals(context.Context, string, time.Time, time.Time) ([]repository.ProductionDailySignal, error) {

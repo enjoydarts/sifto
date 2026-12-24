@@ -141,6 +141,12 @@ func TestListArticleTaskCostsAsOfUsesJSTCohortAndPricingEvidence(t *testing.T) {
 	if dimensions["all:source"].BeforeCount != 1 || dimensions["all:source"].AfterCount != 1 {
 		t.Fatalf("overall source composition=%+v", dimensions["all:source"])
 	}
+	for _, key := range []string{"all:language", "all:truncation_state"} {
+		d := dimensions[key]
+		if d.MeasurementStatus != "not_measured" || d.TVD != nil || d.Comparable {
+			t.Fatalf("unknown input dimension must not imply a stable distribution: %+v", d)
+		}
+	}
 	if dimensions["facts/jev/model-a/fp-a:source"].BeforeCount != 1 || dimensions["facts/d1/model-b/fp-b:source"].AfterCount != 1 {
 		t.Fatalf("model/fingerprint series mixed: %+v", dimensions)
 	}
@@ -238,6 +244,17 @@ func TestEvaluateArticleTaskCostAlertsPersistsAndDeduplicates(t *testing.T) {
 	for _, snap := range summarySnapshots {
 		if !snap.LastProcessedAsOf.Equal(laterAsOf) || !snap.AsOf.Equal(asOf) || snap.BaselineID == nil {
 			t.Fatalf("same evidence should preserve initial cutoff/revision and update processing time: %+v", snap)
+		}
+		checks, ok := snap.MetricValues["detector_checks"].(map[string]any)
+		if !ok {
+			t.Fatalf("snapshot lacks detector completion evidence: %+v", snap.MetricValues)
+		}
+		cost, ok := checks["cost_per_article_usd"].(map[string]any)
+		if !ok || cost["status"] != "success" || cost["baseline_id"] != baseline {
+			t.Fatalf("cost check should record completion even without an alert: %+v", checks)
+		}
+		if skipped, ok := checks["output_tokens_per_article"].(map[string]any); !ok || skipped["status"] != "skipped" {
+			t.Fatalf("unconfigured metric should have an explicit skip: %+v", checks)
 		}
 	}
 	if _, err := pool.Exec(ctx, `UPDATE llm_usage_logs l SET estimated_cost_usd=.00014 FROM items i WHERE l.item_id=i.id AND l.user_id=$1 AND l.purpose='summary' AND i.created_at>=($2::date::timestamp AT TIME ZONE 'Asia/Tokyo') AND i.created_at<(($2::date+1)::timestamp AT TIME ZONE 'Asia/Tokyo')`, user, end.Format(time.DateOnly)); err != nil {

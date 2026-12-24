@@ -163,28 +163,122 @@ type evalLabAuditDetectorEvidence struct {
 	PairCurrentSeries             int                            `json:"pair_current_series"`
 	PairComparableSeries          int                            `json:"pair_comparable_series"`
 	PairReadySeries               int                            `json:"pair_ready_series"`
+	PairCandidatePendingReview    int                            `json:"pair_candidate_pending_review"`
+	PairCandidateActive           int                            `json:"pair_candidate_active"`
+	PairCandidateRejected         int                            `json:"pair_candidate_rejected"`
+	PairCandidateEligible         int                            `json:"pair_candidate_eligible"`
 	LegacyPairCoverageDefinition  string                         `json:"legacy_pair_coverage_definition"`
 	PairCoverageDefinition        string                         `json:"pair_coverage_definition"`
 
-	ActiveBaselines          int      `json:"active_baselines"`
-	PendingBaselines         int      `json:"pending_baselines"`
-	KnownActiveBaselines     int      `json:"known_active_baselines"`
-	ObservedSeries           int      `json:"observed_series"`
-	BaselineAppliedSeries    int      `json:"baseline_applied_series"`
-	LatestBaselineAppliedDay *string  `json:"latest_baseline_applied_day"`
-	ComparableObservedSeries int      `json:"comparable_observed_series"`
-	LatestDetectorDay        *string  `json:"latest_detector_day"`
-	CUSUMAllowance           float64  `json:"cusum_allowance"`
-	CUSUMThreshold           float64  `json:"cusum_threshold"`
-	PairObservations         int      `json:"pair_observations"`
-	PairCoverageSamples      int      `json:"pair_coverage_samples"`
-	MeanObservedPairCoverage *float64 `json:"mean_observed_pair_coverage"`
-	BaselineTransitions      int      `json:"baseline_transitions"`
+	ActiveBaselines             int                              `json:"active_baselines"`
+	PendingBaselines            int                              `json:"pending_baselines"`
+	KnownActiveBaselines        int                              `json:"known_active_baselines"`
+	ObservedSeries              int                              `json:"observed_series"`
+	BaselineAppliedSeries       int                              `json:"baseline_applied_series"`
+	LatestBaselineAppliedDay    *string                          `json:"latest_baseline_applied_day"`
+	ComparableObservedSeries    int                              `json:"comparable_observed_series"`
+	LatestDetectorDay           *string                          `json:"latest_detector_day"`
+	FixedExpectedChecks         int                              `json:"fixed_expected_checks"`
+	FixedSuccessfulChecks       int                              `json:"fixed_successful_checks"`
+	FixedSkippedChecks          int                              `json:"fixed_skipped_checks"`
+	FixedFailedChecks           int                              `json:"fixed_failed_checks"`
+	FixedMissingChecks          int                              `json:"fixed_missing_checks"`
+	RollingExpectedChecks       int                              `json:"rolling_expected_checks"`
+	RollingSuccessfulChecks     int                              `json:"rolling_successful_checks"`
+	RollingSkippedChecks        int                              `json:"rolling_skipped_checks"`
+	RollingFailedChecks         int                              `json:"rolling_failed_checks"`
+	RollingMissingChecks        int                              `json:"rolling_missing_checks"`
+	HybridExpectedChecks        int                              `json:"hybrid_expected_checks"`
+	HybridSuccessfulChecks      int                              `json:"hybrid_successful_checks"`
+	HybridSkippedChecks         int                              `json:"hybrid_skipped_checks"`
+	HybridFailedChecks          int                              `json:"hybrid_failed_checks"`
+	HybridMissingChecks         int                              `json:"hybrid_missing_checks"`
+	LatestProductionReceipts    []evalLabAuditReceiptDetail      `json:"latest_production_receipts"`
+	ProductionReceiptsTruncated bool                             `json:"production_receipts_truncated"`
+	GoldenCheckReceipts         evalLabAuditCheckReceiptEvidence `json:"golden_check_receipts"`
+	CostCheckReceipts           evalLabAuditCheckReceiptEvidence `json:"cost_check_receipts"`
+	PairCheckReceipts           evalLabAuditCheckReceiptEvidence `json:"pair_check_receipts"`
+	CUSUMAllowance              float64                          `json:"cusum_allowance"`
+	CUSUMThreshold              float64                          `json:"cusum_threshold"`
+	PairObservations            int                              `json:"pair_observations"`
+	PairCoverageSamples         int                              `json:"pair_coverage_samples"`
+	MeanObservedPairCoverage    *float64                         `json:"mean_observed_pair_coverage"`
+	BaselineTransitions         int                              `json:"baseline_transitions"`
 }
 
 func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLabAuditWindow) (string, string, any, error) {
 	var e evalLabAuditDetectorEvidence
 	cfg, err := evalLabAuditProductionConfig(ctx, tx, user)
+	if err != nil {
+		return "", "", nil, err
+	}
+	fixedRuleVersion := evalDetectorRuleVersion("cusum-v1", cfg.CUSUMAllowance, cfg.CUSUMThreshold)
+	criterionRuleVersion := evalDetectorRuleVersion("criterion-v1", cfg.CUSUMAllowance, cfg.CUSUMThreshold)
+	if err := tx.QueryRow(ctx, `WITH eligible AS (
+	 SELECT s.id,s.revision,b.id baseline_id,'production_fixed'::text detector_kind,s.local_date,$5::text rule_version
+	 FROM eval_daily_signals s JOIN eval_production_baselines b ON b.user_id=s.user_id
+	  AND (b.evaluation_type,b.provider,b.model_id,b.comparison_fingerprint)=(s.evaluation_type,s.provider,s.model_id,s.comparison_fingerprint)
+	  AND b.status='active'
+	  AND b.metric_key=CASE WHEN s.provider='routing' THEN 'escalation_requested_rate' ELSE 'pass_rate' END
+	 WHERE s.user_id=$1::uuid AND s.signal_source='production' AND s.local_date >= $2::date AND s.local_date < $3::date
+	  AND s.aggregated_at<=$4 AND s.local_date>b.period_end
+	  AND ((s.provider='routing' AND s.escalation_requested_rate IS NOT NULL AND s.review_requested_count+s.direct_continue_count>=b.minimum_daily_count
+	    AND (s.review_requested_count+s.direct_continue_count)::float8/nullif(s.unique_routing_attempts,0)>=.9)
+	   OR (s.provider<>'routing' AND s.pass_rate IS NOT NULL AND s.valid_count>=b.minimum_daily_count))
+	 UNION ALL
+	 SELECT s.id,s.revision,b.id,'production_criterion'::text,s.local_date,$6::text FROM eval_daily_signals s JOIN eval_production_baselines b ON b.user_id=s.user_id
+	  AND (b.evaluation_type,b.provider,b.model_id,b.comparison_fingerprint)=(s.evaluation_type,s.provider,s.model_id,s.comparison_fingerprint)
+	  AND b.status='active' AND b.metric_key='pass_rate'
+	 WHERE s.user_id=$1::uuid AND s.signal_source='production' AND s.provider<>'routing' AND s.local_date >= $2::date AND s.local_date < $3::date
+	  AND s.aggregated_at<=$4 AND s.local_date>b.period_end
+	  AND s.pass_rate IS NOT NULL AND s.valid_count>=b.minimum_daily_count
+	), latest AS (SELECT max(local_date) AS day FROM eligible), expected AS (
+	 SELECT e.* FROM eligible e JOIN latest l ON e.local_date=l.day
+	), matched AS (
+	 SELECT e.detector_kind,r.status FROM expected e LEFT JOIN eval_detector_check_receipts r ON r.user_id=$1::uuid
+	  AND r.detector_kind=e.detector_kind AND r.signal_day_id=e.id AND r.signal_revision=e.revision AND r.baseline_id=e.baseline_id
+	  AND r.rule_version=e.rule_version
+	  AND r.target_day >= $2::date AND r.target_day < $3::date AND r.completed_at<=$4
+	)
+	SELECT count(*),count(*) FILTER(WHERE status='success'),count(*) FILTER(WHERE status='skipped'),count(*) FILTER(WHERE status='failed'),count(*) FILTER(WHERE status IS NULL)
+	FROM matched`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf, fixedRuleVersion, criterionRuleVersion).
+		Scan(&e.FixedExpectedChecks, &e.FixedSuccessfulChecks, &e.FixedSkippedChecks, &e.FixedFailedChecks, &e.FixedMissingChecks); err != nil {
+		return "", "", nil, err
+	}
+	if err := tx.QueryRow(ctx, `WITH latest AS (
+	 SELECT max(local_date) AS day FROM eval_daily_signals WHERE user_id=$1::uuid AND signal_source='production' AND provider<>'routing'
+	  AND local_date >= $2::date AND local_date < $3::date AND aggregated_at<=$4
+	), expected AS (
+	 SELECT s.id,s.revision,s.baseline_id FROM eval_daily_signals s JOIN latest l ON s.local_date=l.day
+	 WHERE s.user_id=$1::uuid AND s.signal_source='production' AND s.provider<>'routing' AND s.aggregated_at<=$4
+	), kinds AS (SELECT unnest(ARRAY['production_rolling','production_hybrid']) AS detector_kind), matched AS (
+	 SELECT k.detector_kind,r.status FROM expected e CROSS JOIN kinds k LEFT JOIN eval_detector_check_receipts r
+	  ON r.user_id=$1::uuid AND r.detector_kind=k.detector_kind AND r.signal_day_id=e.id AND r.signal_revision=e.revision
+	  AND r.baseline_id IS NOT DISTINCT FROM e.baseline_id AND r.rule_version='median-mad-v1'
+	  AND r.target_day >= $2::date AND r.target_day < $3::date AND r.completed_at<=$4
+	)
+	SELECT count(*) FILTER(WHERE detector_kind='production_rolling'),count(*) FILTER(WHERE detector_kind='production_rolling' AND status='success'),
+	 count(*) FILTER(WHERE detector_kind='production_rolling' AND status='skipped'),count(*) FILTER(WHERE detector_kind='production_rolling' AND status='failed'),count(*) FILTER(WHERE detector_kind='production_rolling' AND status IS NULL),
+	 count(*) FILTER(WHERE detector_kind='production_hybrid'),count(*) FILTER(WHERE detector_kind='production_hybrid' AND status='success'),
+	 count(*) FILTER(WHERE detector_kind='production_hybrid' AND status='skipped'),count(*) FILTER(WHERE detector_kind='production_hybrid' AND status='failed'),count(*) FILTER(WHERE detector_kind='production_hybrid' AND status IS NULL)
+	FROM matched`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf).
+		Scan(&e.RollingExpectedChecks, &e.RollingSuccessfulChecks, &e.RollingSkippedChecks, &e.RollingFailedChecks, &e.RollingMissingChecks,
+			&e.HybridExpectedChecks, &e.HybridSuccessfulChecks, &e.HybridSkippedChecks, &e.HybridFailedChecks, &e.HybridMissingChecks); err != nil {
+		return "", "", nil, err
+	}
+	e.LatestProductionReceipts, e.ProductionReceiptsTruncated, err = evalLabAuditProductionReceiptDetails(ctx, tx, user, w, cfg.CUSUMAllowance, cfg.CUSUMThreshold)
+	if err != nil {
+		return "", "", nil, err
+	}
+	e.GoldenCheckReceipts, err = evalLabAuditGoldenChecks(ctx, tx, user, w)
+	if err != nil {
+		return "", "", nil, err
+	}
+	e.CostCheckReceipts, err = evalLabAuditCostChecks(ctx, tx, user, w)
+	if err != nil {
+		return "", "", nil, err
+	}
+	e.PairCheckReceipts, err = evalLabAuditProductionPairChecks(ctx, tx, user, w)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -313,6 +407,10 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 	if err != nil {
 		return "", "", nil, err
 	}
+	e.PairCandidatePendingReview, e.PairCandidateActive, e.PairCandidateRejected, e.PairReadySeries, e.PairCandidateEligible, err = evalLabAuditPairCandidateCounts(ctx, tx, user, w)
+	if err != nil {
+		return "", "", nil, err
+	}
 	switch {
 	case cfg.ProductionConfigured && !cfg.ProductionEnabled:
 		e.PairMonitoringState = "disabled"
@@ -320,9 +418,17 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 		e.PairMonitoringState = "unknown"
 	case e.PairComparableSeries == 0:
 		e.PairMonitoringState = "insufficient_data"
+	case e.PairCandidatePendingReview > 0:
+		e.PairMonitoringState = "pending_review"
+	case e.PairCandidateEligible > e.PairCandidateActive+e.PairCandidatePendingReview+e.PairCandidateRejected:
+		if e.PairCandidateRejected > 0 {
+			e.PairMonitoringState = "rejected"
+		} else {
+			e.PairMonitoringState = "candidate_missing"
+		}
 	case e.PairReadySeries == 0:
 		e.PairMonitoringState = "collecting"
-	case e.PairReadySeries < e.PairCurrentSeries:
+	case e.PairReadySeries < e.PairCurrentSeries || e.PairCandidateActive < e.PairReadySeries:
 		e.PairMonitoringState = "degraded"
 	default:
 		e.PairMonitoringState = "ready"
@@ -346,8 +452,22 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 		return "unknown", "no_current_production_observations", e, nil
 	case e.LatestDetectorDay == nil:
 		return "unknown", "detector_artifact_unavailable", e, nil
+	case e.FixedMissingChecks > 0 || e.FixedFailedChecks > 0 || e.RollingMissingChecks > 0 || e.RollingFailedChecks > 0 || e.HybridMissingChecks > 0 || e.HybridFailedChecks > 0:
+		return "unknown", "production_detector_check_receipts_incomplete", e, nil
+	case e.PairCheckReceipts.Failed > 0 || e.PairCheckReceipts.Missing > 0:
+		return "unknown", "production_pair_detector_receipts_incomplete", e, nil
+	case e.GoldenCheckReceipts.Failed > 0 || e.GoldenCheckReceipts.Missing > 0 || e.CostCheckReceipts.Failed > 0 || e.CostCheckReceipts.Missing > 0:
+		return "unknown", "golden_or_cost_detector_receipts_incomplete", e, nil
+	case e.PairMonitoringState == "pending_review" || e.PairMonitoringState == "collecting" || e.PairMonitoringState == "insufficient_data":
+		return "collecting", "pair_detector_baseline_not_active_or_warming_up", e, nil
+	case e.PairMonitoringState == "candidate_missing" || e.PairMonitoringState == "rejected" || e.PairMonitoringState == "degraded":
+		return "unknown", "pair_detector_reference_unavailable", e, nil
+	case e.PairCandidateActive > 0 && e.PairCheckReceipts.Expected == 0:
+		return "unknown", "production_pair_detector_checks_not_enumerated", e, nil
+	case e.FixedExpectedChecks == 0 || e.RollingExpectedChecks == 0 || e.GoldenCheckReceipts.Expected == 0 || e.CostCheckReceipts.Expected == 0:
+		return "unknown", "detector_check_scope_not_observed", e, nil
 	default:
-		return "unknown", "detector_artifact_does_not_verify_all_scheduled_checks", e, nil
+		return "healthy", "all_observed_detector_checks_have_completion_evidence", e, nil
 	}
 }
 

@@ -250,7 +250,11 @@ func persistGoldenPairDaily(ctx context.Context, tx pgx.Tx, user, runID string) 
 	seriesKey := hash([]string{aRun.Fingerprint, bRun.Fingerprint, aRun.DatasetID, aRun.RollingVersion})
 	if fixed && common >= 45 && aRun.Coverage >= .9 && bRun.Coverage >= .9 {
 		status = "insufficient_baseline"
-		if rate, days, idA, idB, e := baselinePairDisagreement(ctx, tx, user, aRun.Fingerprint, bRun.Fingerprint); e == nil && days >= 7 {
+		rate, days, idA, idB, e := baselinePairDisagreement(ctx, tx, user, aRun.Fingerprint, bRun.Fingerprint)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return e
+		}
+		if e == nil && days >= 7 {
 			baselineRate, baselineDays, baselineA, baselineB = rate, days, idA, idB
 			seriesKey = hash([]string{aRun.Fingerprint, bRun.Fingerprint, aRun.DatasetID, baselineA, baselineB})
 			status = "comparable"
@@ -261,6 +265,7 @@ func persistGoldenPairDaily(ctx context.Context, tx pgx.Tx, user, runID string) 
 		"rolling_version_id": aRun.RollingVersion, "series_key": seriesKey, "paired_summary": paired, "denominators": Document{"planned_pairs": counts["planned_pairs"], "common_valid": common, "a_only_valid": counts["a_only_valid"], "b_only_valid": counts["b_only_valid"], "missing_a": counts["missing_a"], "missing_b": counts["missing_b"], "unverified_material": counts["unverified_material"]},
 		"unsupported_both_pass": counts["unsupported_both_pass"], "unsafe_both_pass": counts["unsafe_both_pass"], "shared_unsafe_case_keys": sharedUnsafe, "individual_unsafe_case_keys": individualUnsafe, "a_unexpected_pass": counts["a_unexpected_pass"], "b_unexpected_pass": counts["b_unexpected_pass"],
 		"baseline_disagreement_rate": baselineRate, "baseline_pair_days": baselineDays, "baseline_id_a": baselineA, "baseline_id_b": baselineB}
+	alertTriggered := false
 	if len(sharedUnsafe) > 0 {
 		if err := goldenAlert(ctx, tx, user, aRun.ID, baselineA, "unsafe_pass", "critical", "pair_unsupported_both_pass", "up", Document{"case_keys": sharedUnsafe, "severity": "critical", "a_run_id": aRun.ID, "b_run_id": bRun.ID, "sample_count": common, "baseline_id_b": baselineB}); err != nil {
 			return err
@@ -297,10 +302,16 @@ func persistGoldenPairDaily(ctx context.Context, tx pgx.Tx, user, runID string) 
 				if e := goldenAlert(ctx, tx, user, aRun.ID, baselineA, "evaluator_disagreement_shift", "warning", "d1_jev_disagreement:"+baselineB, direction, evidence); e != nil {
 					return e
 				}
+				alertTriggered = true
 			}
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE eval_runs SET aggregate_metrics=aggregate_metrics||jsonb_build_object('evaluator_pair_daily',$2::jsonb) WHERE id=ANY($1::uuid[])`, []string{aRun.ID, bRun.ID}, daySummary); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE eval_runs SET aggregate_metrics=aggregate_metrics||jsonb_build_object('evaluator_pair_daily',$2::jsonb,
+		'detector_checks',coalesce(aggregate_metrics->'detector_checks','{}'::jsonb)||jsonb_build_object(
+		'golden_pair',CASE WHEN $2::jsonb->>'status'='comparable' THEN jsonb_build_object('status','success','series_key',$2::jsonb->>'series_key','alert_triggered',$3::boolean)
+		ELSE jsonb_build_object('status','skipped','reason',$2::jsonb->>'status') END,
+		'golden_pair_safety',jsonb_build_object('status','success','alert_triggered',$4::boolean),
+		'pair_completed_at',clock_timestamp())) WHERE id=ANY($1::uuid[])`, []string{aRun.ID, bRun.ID}, daySummary, alertTriggered, len(sharedUnsafe)+len(individualUnsafe) > 0); err != nil {
 		return err
 	}
 	return nil

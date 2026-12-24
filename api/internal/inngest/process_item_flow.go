@@ -100,7 +100,7 @@ func processItemStatusIsTerminal(status string) bool {
 }
 
 func productionRoutingFingerprint(deps processItemDeps, kind string) string {
-	if kind != "faithfulness" {
+	if kind != "facts" && kind != "faithfulness" {
 		return ""
 	}
 	// Hash the configured gate as a whole. Hashing only the evaluator that
@@ -129,13 +129,22 @@ func productionRoutingFingerprint(deps processItemDeps, kind string) string {
 		if gate.provider == "d1" {
 			gate.catalog.GatePolicy.Version = d1GatePolicyVersion
 		}
-		input := service.EvalLabFaithfulnessCase{CaseKey: "routing-configuration", Facts: []string{"Configuration snapshot."}, Summary: "Configuration snapshot."}
-		target := service.EvalLabTarget{Provider: gate.provider, RequestedModel: gate.catalog.DefaultModel, UnknownCostCapUSD: 1}
-		plan, err := service.PlanEvalLabFaithfulness(gate.catalog, target, []service.EvalLabFaithfulnessCase{input})
-		if err != nil || len(plan.Cases) == 0 {
-			return ""
+		var m service.EvalLabManifest
+		if kind == "faithfulness" {
+			input := service.EvalLabFaithfulnessCase{CaseKey: "routing-configuration", Facts: []string{"Configuration snapshot."}, Summary: "Configuration snapshot."}
+			target := service.EvalLabTarget{Provider: gate.provider, RequestedModel: gate.catalog.DefaultModel, UnknownCostCapUSD: 1}
+			plan, err := service.PlanEvalLabFaithfulness(gate.catalog, target, []service.EvalLabFaithfulnessCase{input})
+			if err != nil || len(plan.Cases) == 0 {
+				return ""
+			}
+			m = plan.Cases[0]
+		} else {
+			manifest, err := service.ProductionFactsManifest(gate.catalog, gate.provider, gate.catalog.DefaultModel, "Configuration snapshot.", "Configuration snapshot.", []string{"Configuration snapshot."})
+			if err != nil {
+				return ""
+			}
+			m = manifest
 		}
-		m := plan.Cases[0]
 		gates = append(gates, gateConfiguration{Provider: gate.provider, Model: m.RequestedModel, RubricHash: m.RubricHash,
 			PromptHash: m.PromptHash, FormatHash: m.FormatHash, PolicyHash: m.DecisionRulesHash, ExecutionHash: m.ExecutionConfigHash})
 	}

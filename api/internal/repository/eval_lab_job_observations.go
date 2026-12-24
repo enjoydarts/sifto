@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"os"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -67,10 +69,23 @@ func (r *EvalLabJobObservationRepo) Enabled() bool {
 	return !r.disabled && time.Now().UnixNano() >= r.resumeAt.Load()
 }
 
-func (r *EvalLabJobObservationRepo) backoff(ctx context.Context, job, operation string) {
+func (r *EvalLabJobObservationRepo) backoff(ctx context.Context, inv EvalLabJobInvocation, runKey, operation string, err error) {
 	if ctx.Err() == nil {
 		r.resumeAt.Store(time.Now().Add(evalLabJobWriteBackoff).UnixNano())
-		slog.Warn("Evaluation Lab job observation write unavailable", "job", job, "operation", operation)
+		attrs := []any{"job", inv.JobName, "operation", operation, "run_key", runKey, "segment", inv.Segment, "attempt", inv.Attempt, "revision", r.revision}
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.As(err, &pgErr):
+			attrs = append(attrs, "sqlstate", pgErr.Code, "constraint", pgErr.ConstraintName)
+		case errors.Is(err, context.DeadlineExceeded):
+			attrs = append(attrs, "error_kind", "timeout")
+		case errors.Is(err, context.Canceled):
+			attrs = append(attrs, "error_kind", "canceled")
+		default:
+			attrs = append(attrs, "error_kind", "database_write_failed")
+		}
+		// Never log database error messages: constraint details can contain row data.
+		slog.Warn("Evaluation Lab job observation write unavailable", attrs...)
 	}
 }
 
@@ -98,6 +113,11 @@ func validEvalLabJobInvocation(inv EvalLabJobInvocation) bool {
 		inv.Attempt >= 0
 }
 
+func evalLabObservationRunKey(user string, inv EvalLabJobInvocation) string {
+	key := sha256.Sum256([]byte(strings.Join([]string{user, inv.RunID, inv.Segment}, "\x00")))
+	return hex.EncodeToString(key[:])
+}
+
 func (r *EvalLabJobObservationRepo) start(ctx context.Context, user, item string, inv EvalLabJobInvocation, planned int) func(string, int, int, int, ...string) {
 	if !r.Enabled() || !validEvalLabJobInvocation(inv) || planned < 0 || ctx.Err() != nil {
 		return discardEvalLabJobObservation
@@ -105,8 +125,7 @@ func (r *EvalLabJobObservationRepo) start(ctx context.Context, user, item string
 	if _, err := uuid.Parse(user); err != nil {
 		return discardEvalLabJobObservation
 	}
-	key := sha256.Sum256([]byte(strings.Join([]string{user, inv.RunID, inv.Segment}, "\x00")))
-	runKey := hex.EncodeToString(key[:])
+	runKey := evalLabObservationRunKey(user, inv)
 	var startedAt *time.Time
 	if !inv.StartedAt.IsZero() {
 		startedAt = &inv.StartedAt
@@ -122,50 +141,73 @@ func (r *EvalLabJobObservationRepo) start(ctx context.Context, user, item string
 		inv.Attempt, planned, r.revision, item, startedAt)
 	cancel()
 	if err != nil {
-		r.backoff(ctx, inv.JobName, "start")
+		r.backoff(ctx, inv, runKey, "start", err)
 		return discardEvalLabJobObservation
 	}
 	if inserted.RowsAffected() == 0 {
 		return discardEvalLabJobObservation
 	}
 	return func(status string, processed, succeeded, failed int, codes ...string) {
-		if !slices.Contains([]string{"succeeded", "noop", "partial", "failed"}, status) ||
-			processed < 0 || processed > planned || succeeded < 0 || failed < 0 || succeeded+failed > processed {
-			slog.Warn("Evaluation Lab invalid job observation outcome", "job", inv.JobName)
-			return
-		}
-		known := make([]string, 0, len(evalLabJobErrorCodes))
-		for _, code := range evalLabJobErrorCodes {
-			if inv.JobName == "deliver-evaluation-lab-alerts" {
-				// Each failed delivery attempt contributes one cause, even when several
-				// attempts in this job invocation have the same failure code.
-				for _, observed := range codes {
-					if observed == code {
-						known = append(known, code)
-					}
+		r.finish(ctx, user, item, inv, planned, "direct", status, processed, succeeded, failed, codes...)
+	}
+}
+
+// ConfirmShadowRequest finishes an existing request receipt from an immutable
+// completed durable step result. It neither starts a new receipt nor calls the
+// provider. The original transport/application attempt is carried by that step.
+func (r *EvalLabJobObservationRepo) ConfirmShadowRequest(ctx context.Context, user, item string, inv EvalLabJobInvocation, status string, processed, succeeded, failed int, codes ...string) {
+	if r.disabled || inv.JobName != auditD1ShadowJob || inv.Segment != "request" || !validEvalLabJobInvocation(inv) {
+		return
+	}
+	if _, err := uuid.Parse(user); err != nil {
+		return
+	}
+	if _, err := uuid.Parse(item); err != nil {
+		return
+	}
+	r.finish(ctx, user, item, inv, 1, "durable_step_result", status, processed, succeeded, failed, codes...)
+}
+
+func (r *EvalLabJobObservationRepo) finish(ctx context.Context, user, item string, inv EvalLabJobInvocation, planned int, source, status string, processed, succeeded, failed int, codes ...string) {
+	runKey := evalLabObservationRunKey(user, inv)
+	if !slices.Contains([]string{"succeeded", "noop", "partial", "failed"}, status) ||
+		processed < 0 || processed > planned || succeeded < 0 || failed < 0 || succeeded+failed > processed {
+		slog.Warn("Evaluation Lab invalid job observation outcome", "job", inv.JobName)
+		return
+	}
+	known := make([]string, 0, len(evalLabJobErrorCodes))
+	for _, code := range evalLabJobErrorCodes {
+		if inv.JobName == "deliver-evaluation-lab-alerts" {
+			// Each failed delivery attempt contributes one cause, even when several
+			// attempts in this job invocation have the same failure code.
+			for _, observed := range codes {
+				if observed == code {
+					known = append(known, code)
 				}
-			} else if slices.Contains(codes, code) {
-				known = append(known, code)
 			}
+		} else if slices.Contains(codes, code) {
+			known = append(known, code)
 		}
-		finishCtx := context.WithoutCancel(ctx)
-		err := retryEvalLabObservationFinish(finishCtx, evalLabFinishWriteAttempts, func(attemptCtx context.Context) error {
-			fctx, finish := context.WithTimeout(attemptCtx, evalLabJobWriteTimeout)
-			defer finish()
-			_, err := r.db.Exec(fctx, `
+	}
+	finishCtx := context.WithoutCancel(ctx)
+	err := retryEvalLabObservationFinish(finishCtx, evalLabFinishWriteAttempts, func(attemptCtx context.Context) error {
+		fctx, finish := context.WithTimeout(attemptCtx, evalLabJobWriteTimeout)
+		defer finish()
+		_, err := r.db.Exec(fctx, `
 			UPDATE eval_lab_job_observations
 			SET status=$5,finished_at=clock_timestamp(),processed_targets=$6,
-			    succeeded_targets=$7,failed_targets=$8,error_codes=$9
-			WHERE user_id=$1 AND job_name=$2 AND run_key=$3 AND attempt=$4 AND status='running'`,
-				user, inv.JobName, runKey, inv.Attempt, status, processed, succeeded, failed, known)
-			if err != nil {
-				return err
-			}
-			return nil
-		})
+			    succeeded_targets=$7,failed_targets=$8,error_codes=$9,finish_source=$11
+			WHERE user_id=$1 AND job_name=$2 AND run_key=$3 AND attempt=$4 AND status='running'
+			  AND (NULLIF($10::text,'') IS NULL OR EXISTS (
+			    SELECT 1 FROM items i JOIN sources s ON s.id=i.source_id WHERE i.id=NULLIF($10,'')::uuid AND s.user_id=$1
+			  ))`, user, inv.JobName, runKey, inv.Attempt, status, processed, succeeded, failed, known, item, source)
 		if err != nil {
-			r.backoff(finishCtx, inv.JobName, "finish")
+			return err
 		}
+		return nil
+	})
+	if err != nil {
+		r.backoff(finishCtx, inv, runKey, "finish", err)
 	}
 }
 
@@ -179,6 +221,11 @@ func retryEvalLabObservationFinish(ctx context.Context, maxAttempts int, update 
 		}
 		if err = update(ctx); err == nil {
 			return nil
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "23") {
+			// Retrying an integrity constraint failure cannot repair the input.
+			return err
 		}
 	}
 	return err
@@ -222,7 +269,7 @@ func (r *EvalLabJobObservationRepo) ObserveIdle(ctx context.Context, inv EvalLab
 		)
 		ON CONFLICT DO NOTHING`,
 		inv.JobName, inv.ScheduledSlot, hour, inv.Attempt, r.revision, inv.RunID, startedAt); err != nil {
-		r.backoff(ctx, inv.JobName, "idle")
+		r.backoff(ctx, inv, "", "idle", err)
 	}
 }
 
@@ -235,6 +282,12 @@ func (r *EvalLabJobObservationRepo) Prune(ctx context.Context) {
 	qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cutoff := time.Now().Add(-evalLabJobRetention)
+	// Individual detector receipts share the existing 90-day observation
+	// policy. Bound the cleanup independently of the larger job receipt table.
+	if _, err := r.db.Exec(qctx, `DELETE FROM eval_detector_check_receipts
+		WHERE id IN (SELECT id FROM eval_detector_check_receipts WHERE completed_at<$1 ORDER BY completed_at LIMIT 10000)`, cutoff); err != nil {
+		slog.Warn("Evaluation Lab detector check retention unavailable")
+	}
 	for range 8 {
 		result, err := r.db.Exec(qctx, `
 			DELETE FROM eval_lab_job_observations

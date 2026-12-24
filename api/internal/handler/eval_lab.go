@@ -34,7 +34,7 @@ func serveEval(fn evalEndpoint) http.HandlerFunc {
 		switch {
 		case errors.Is(err, evaluationlab.ErrInvalid), errors.Is(err, repository.ErrReviewWorkloadBaselineInvalid):
 			http.Error(w, err.Error(), http.StatusBadRequest)
-		case errors.Is(err, evaluationlab.ErrConflict), errors.Is(err, repository.ErrJevShadowConflict):
+		case errors.Is(err, evaluationlab.ErrConflict), errors.Is(err, repository.ErrJevShadowConflict), errors.Is(err, repository.ErrProductionPairBaselineConflict):
 			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, pgx.ErrNoRows):
 			http.Error(w, "not found", http.StatusNotFound)
@@ -649,6 +649,26 @@ func registerEvalProductionRoutes(r chi.Router, store evaluationlab.Store, produ
 		}
 		return production.ListProductionPairsAsOf(r.Context(), user, since, until, version, cutoff)
 	}))
+	r.Get("/production-pair-baselines", evalRead(production.ListProductionPairBaselines))
+	for _, decision := range []struct {
+		action  string
+		approve bool
+	}{{"approve", true}, {"reject", false}} {
+		decision := decision
+		r.Post("/production-pair-baselines/{id}/"+decision.action, serveEval(func(user string, r *http.Request) (any, error) {
+			in, err := evalBody[struct {
+				Reason string `json:"reason"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 2000 {
+				return nil, evaluationlab.ErrInvalid
+			}
+			err = production.ReviewProductionPairBaseline(r.Context(), user, chi.URLParam(r, "id"), &user, decision.approve, in.Reason)
+			return evaluationlab.Document{"ok": err == nil}, err
+		}))
+	}
 	r.Get("/input-composition", serveEval(func(user string, r *http.Request) (any, error) {
 		beforeSince, beforeUntil, err := evalAnalyticsPeriod(r, "before_since", "before_until")
 		if err != nil {

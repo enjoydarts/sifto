@@ -117,13 +117,14 @@ func productionHistogramDistance(a, b productionCriterion) (float64, bool) {
 	return distance / 2, true
 }
 
-func (r *EvaluationLabProductionRepo) detectCriterionChanges(ctx context.Context, tx pgx.Tx, user, signalID, seriesKey, baselineID string, baselineUnknown bool, baselineJSON, currentJSON []byte, day time.Time) error {
+func (r *EvaluationLabProductionRepo) detectCriterionChanges(ctx context.Context, tx pgx.Tx, user, signalID, seriesKey, baselineID string, baselineUnknown bool, baselineJSON, currentJSON []byte, day time.Time) (bool, error) {
+	fired := false
 	baseline, current, previous := map[string]productionCriterion{}, map[string]productionCriterion{}, map[string]productionCriterion{}
 	if err := json.Unmarshal(baselineJSON, &baseline); err != nil {
-		return err
+		return false, err
 	}
 	if err := json.Unmarshal(currentJSON, &current); err != nil {
-		return err
+		return false, err
 	}
 	previousErr := tx.QueryRow(ctx, `SELECT `+productionCriterionJSON+` FROM eval_daily_signals d
 		WHERE d.id IN (SELECT p.id FROM eval_daily_signals now JOIN eval_daily_signals p
@@ -132,7 +133,7 @@ func (r *EvaluationLabProductionRepo) detectCriterionChanges(ctx context.Context
 		  AND p.local_date=now.local_date-1 AND p.aggregation_complete
 		  WHERE now.id=$1 AND now.user_id=$2)`, signalID, user).Scan(&previous)
 	if previousErr != nil && !errors.Is(previousErr, pgx.ErrNoRows) {
-		return previousErr
+		return false, previousErr
 	}
 	for key, observed := range current {
 		prior, ok := baseline[key]
@@ -160,8 +161,9 @@ func (r *EvaluationLabProductionRepo) detectCriterionChanges(ctx context.Context
 				}
 				if err := writeProductionCriterionAlert(ctx, tx, user, signalID, seriesKey, baselineID, key, metric, direction, "below_threshold",
 					*prior.LowRate, *observed.LowRate, observed.ThresholdCount, baselineUnknown, day); err != nil {
-					return err
+					return false, err
 				}
+				fired = true
 			}
 		}
 		if baselineUnknown {
@@ -172,8 +174,9 @@ func (r *EvaluationLabProductionRepo) detectCriterionChanges(ctx context.Context
 		if comparable && priorComparable && distance >= .20-1e-10 && priorDistance >= .20-1e-10 {
 			if err := writeProductionCriterionAlert(ctx, tx, user, signalID, seriesKey, baselineID, key,
 				"criterion_distribution_shift", "up", "tvd", 0, distance, observed.Count, false, day); err != nil {
-				return err
+				return false, err
 			}
+			fired = true
 		}
 		if comparable && priorComparable {
 			for _, tail := range []struct {
@@ -193,8 +196,9 @@ func (r *EvaluationLabProductionRepo) detectCriterionChanges(ctx context.Context
 				}
 				if err := writeProductionCriterionAlert(ctx, tx, user, signalID, seriesKey, baselineID, key,
 					"criterion_distribution_shift", tail.direction, tail.name, *tail.baseline, *tail.current, observed.Count, false, day); err != nil {
-					return err
+					return false, err
 				}
+				fired = true
 			}
 		}
 		if prior.Mean != nil && observed.Mean != nil && before.Mean != nil &&
@@ -207,12 +211,13 @@ func (r *EvaluationLabProductionRepo) detectCriterionChanges(ctx context.Context
 				}
 				if err := writeProductionCriterionAlert(ctx, tx, user, signalID, seriesKey, baselineID, key,
 					"score_shift", direction, "mean", *prior.Mean, *observed.Mean, observed.Count, false, day); err != nil {
-					return err
+					return false, err
 				}
+				fired = true
 			}
 		}
 	}
-	return nil
+	return fired, nil
 }
 
 func sameProductionDirection(delta, previous, limit float64) bool {

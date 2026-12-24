@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import Mock, patch
 
-from app.services.gemini_transport import generate_content, generate_content_async
+from app.services.gemini_transport import build_generation_config, generate_content, generate_content_async
 
 
 class _FakeResponse:
@@ -11,7 +11,7 @@ class _FakeResponse:
 
     def json(self):
         return {
-            "candidates": [{"content": {"parts": [{"text": "ok"}]}}],
+            "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "ok"}]}}],
             "usageMetadata": {
                 "promptTokenCount": 1,
                 "candidatesTokenCount": 1,
@@ -58,9 +58,34 @@ def _normalize(model):
 
 
 class GeminiTransportSamplingTests(unittest.TestCase):
+    def test_latest_gemini_models_use_supported_generation_config(self):
+        for model, expected_max_tokens in (
+            ("gemini-helium", 65536),
+            ("models/gemini-helium-high", 65536),
+            ("gemini-4-neon", 65536),
+            ("models/gemini-4-neon-xhigh", 65536),
+            ("gemini-4-carbon", 32768),
+        ):
+            with self.subTest(model=model):
+                config = build_generation_config(
+                    model,
+                    max_output_tokens=1200,
+                    response_mime_type="application/json",
+                    temperature=0.2,
+                    top_p=0.8,
+                )
+                self.assertEqual(config["maxOutputTokens"], expected_max_tokens)
+                self.assertEqual(config["responseMimeType"], "application/json")
+                self.assertNotIn("temperature", config)
+                self.assertNotIn("topP", config)
+
     @patch("app.services.gemini_transport.httpx.Client", _FakeClient)
     def test_new_models_omit_sampling_parameters_sync(self):
         for model in (
+            "gemini-helium",
+            "gemini-4-neon",
+            "models/gemini-4-neon-high",
+            "gemini-4-carbon",
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "models/gemini-3.7-flash",
@@ -82,9 +107,29 @@ class GeminiTransportSamplingTests(unittest.TestCase):
                 config = _FakeClient.last_json["generationConfig"]
                 self.assertNotIn("temperature", config)
                 self.assertNotIn("topP", config)
-                self.assertEqual(config["maxOutputTokens"], 1024)
+                expected_max_tokens = 32768 if "carbon" in model else 65536 if "helium" in model or "neon" in model else 1024
+                self.assertEqual(config["maxOutputTokens"], expected_max_tokens)
                 self.assertEqual(config["responseMimeType"], "application/json")
                 self.assertEqual(config["responseSchema"]["properties"]["summary"]["type"], "STRING")
+
+    @patch("app.services.gemini_transport.httpx.Client", _FakeClient)
+    @patch("app.services.gemini_transport.get_or_create_cached_content")
+    def test_latest_models_bypass_explicit_context_cache_sync(self, cache):
+        for model in ("gemini-helium", "gemini-4-neon"):
+            with self.subTest(model=model):
+                generate_content(
+                    "prompt",
+                    model,
+                    "key",
+                    normalize_model_name=_normalize,
+                    logger=Mock(),
+                    system_instruction="system",
+                    context_cache_key="cache-key",
+                )
+                body = _FakeClient.last_json
+                self.assertIn("systemInstruction", body)
+                self.assertNotIn("cachedContent", body)
+        cache.assert_not_called()
 
     @patch("app.services.gemini_transport.httpx.Client", _FakeClient)
     def test_legacy_model_keeps_sampling_parameters_sync(self):
@@ -104,6 +149,10 @@ class GeminiTransportSamplingTests(unittest.TestCase):
     @patch("app.services.gemini_transport.httpx.AsyncClient", _FakeAsyncClient)
     def test_new_models_omit_sampling_parameters_async(self):
         for model in (
+            "gemini-helium",
+            "gemini-4-neon",
+            "models/gemini-4-neon-medium",
+            "gemini-4-carbon",
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "models/gemini-3.7-flash",
@@ -127,9 +176,31 @@ class GeminiTransportSamplingTests(unittest.TestCase):
                 config = _FakeAsyncClient.last_json["generationConfig"]
                 self.assertNotIn("temperature", config)
                 self.assertNotIn("topP", config)
-                self.assertEqual(config["maxOutputTokens"], 1024)
+                expected_max_tokens = 32768 if "carbon" in model else 65536 if "helium" in model or "neon" in model else 1024
+                self.assertEqual(config["maxOutputTokens"], expected_max_tokens)
                 self.assertEqual(config["responseMimeType"], "application/json")
                 self.assertEqual(config["responseSchema"]["properties"]["summary"]["type"], "STRING")
+
+    @patch("app.services.gemini_transport.httpx.AsyncClient", _FakeAsyncClient)
+    @patch("app.services.gemini_transport.get_or_create_cached_content_async")
+    def test_latest_models_bypass_explicit_context_cache_async(self, cache):
+        for model in ("gemini-helium", "gemini-4-neon"):
+            with self.subTest(model=model):
+                asyncio.run(
+                    generate_content_async(
+                        "prompt",
+                        model,
+                        "key",
+                        normalize_model_name=_normalize,
+                        logger=Mock(),
+                        system_instruction="system",
+                        context_cache_key="cache-key",
+                    )
+                )
+                body = _FakeAsyncClient.last_json
+                self.assertIn("systemInstruction", body)
+                self.assertNotIn("cachedContent", body)
+        cache.assert_not_called()
 
 
 if __name__ == "__main__":

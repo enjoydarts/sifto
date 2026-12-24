@@ -923,6 +923,8 @@ export const enDict: Dict = {
   "settings.modelGuide.comments.gemini-4-carbon": "Gemini 4 Carbon for complex summaries, research, and demanding digests. Shared 1M-token context window; explicit caching is unavailable.",
   "settings.modelGuide.comments.gemini-4-argon": "Gemini 4 Argon balances speed and reasoning for summaries, Ask, and digests. Shared 1M-token context window; explicit caching is unavailable.",
   "settings.modelGuide.comments.gemini-4-hydrogen": "Gemini 4 Hydrogen is a fast option for everyday fact extraction, summaries, and Ask. Shared 1M-token context window; explicit caching is unavailable.",
+  "settings.modelGuide.comments.gemini-4-neon": "Gemini 4 Neon is a fast option for complex knowledge work, summaries, and long-form digests. Shared 1M-token context window; implicit caching only.",
+  "settings.modelGuide.comments.gemini-helium": "Gemini Helium is a cost-efficient option for high-volume facts, summaries, digests, and everyday complex tasks. Shared 1M-token context window; implicit caching only.",
   "settings.modelGuide.longContextThreshold": "Above {threshold} input tokens:",
   "settings.modelGuide.longContextPrice": "Above {threshold} input tokens: in {input} / out {output} / cached in {cacheRead} (per 1M tokens)",
   "settings.modelGuide.comments.gpt-6.1-sol": "OpenAI GPT-6.1 Sol, an option for balancing quality and cost on complex summaries, Ask, and digests.",

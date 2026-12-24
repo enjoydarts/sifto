@@ -103,21 +103,30 @@ func (h *FeatherlessModelsHandler) Sync(w http.ResponseWriter, r *http.Request) 
 		writeRepoError(w, err)
 		return
 	}
-	models, fetchErr := h.service.FetchModels(r.Context(), *apiKey)
+	previous, err := h.repo.ListPreviousSuccessfulSnapshots(r.Context(), syncRunID)
+	if err != nil {
+		msg := err.Error()
+		_ = h.repo.FinishSyncRun(r.Context(), syncRunID, 0, 0, &msg)
+		writeRepoError(w, err)
+		return
+	}
+	refreshed, fetchErr := h.service.FetchModels(r.Context(), *apiKey)
 	if fetchErr != nil {
 		msg := fetchErr.Error()
 		_ = h.repo.FinishSyncRun(r.Context(), syncRunID, 0, 0, &msg)
 		http.Error(w, fetchErr.Error(), http.StatusBadGateway)
 		return
 	}
+	fetchedCount := len(refreshed)
+	models := service.MergeFeatherlessSnapshots(previous, refreshed)
 	fetchedAt := time.Now().UTC()
 	if err := h.repo.InsertSnapshots(r.Context(), syncRunID, fetchedAt, models); err != nil {
 		msg := err.Error()
-		_ = h.repo.FinishSyncRun(r.Context(), syncRunID, len(models), 0, &msg)
+		_ = h.repo.FinishSyncRun(r.Context(), syncRunID, fetchedCount, 0, &msg)
 		writeRepoError(w, err)
 		return
 	}
-	if err := h.repo.FinishSyncRun(r.Context(), syncRunID, len(models), len(models), nil); err != nil {
+	if err := h.repo.FinishSyncRun(r.Context(), syncRunID, fetchedCount, len(models), nil); err != nil {
 		writeRepoError(w, err)
 		return
 	}

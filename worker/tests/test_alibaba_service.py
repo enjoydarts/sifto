@@ -73,13 +73,24 @@ class AlibabaCatalogTests(unittest.TestCase):
     def test_tokyo_selection_uses_models_with_confirmed_regional_prices(self):
         catalog = load_llm_catalog()
         selectable = {entry["id"] for entry in catalog["chat_models"] if entry["provider"] == "alibaba" and entry["available_purposes"]}
-        self.assertEqual(selectable, {"qwen3.8-max", "qwen3.8-flash", "qwen-plus-character", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-plus", "qwen3.6-flash"})
+        self.assertEqual(selectable, {
+            "qwen4-max", "qwen4-35b-a3b", "qwen3.8-max", "qwen3.8-flash",
+            "qwen-plus-character", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-plus", "qwen3.6-flash",
+        })
         provider = next(entry for entry in catalog["providers"] if entry["id"] == "alibaba")
         self.assertEqual(provider["default_models"]["summary"], "qwen3.7-plus")
         self.assertEqual(provider["default_models"]["ask"], "qwen3.7-plus")
+        new_sources = {
+            "qwen4-max": "alibaba_modelstudio_tokyo_global_2026_12_standard_input_cap",
+            "qwen4-35b-a3b": "alibaba_modelstudio_tokyo_global_2026_12",
+        }
         for entry in catalog["chat_models"]:
             if entry["id"] in selectable:
-                self.assertEqual(entry["pricing"]["pricing_source"], "alibaba_modelstudio_tokyo_global_2026_10_10")
+                with self.subTest(model=entry["id"]):
+                    self.assertEqual(
+                        entry["pricing"]["pricing_source"],
+                        new_sources.get(entry["id"], "alibaba_modelstudio_tokyo_global_2026_10_10"),
+                    )
 
     def test_tokyo_plus_and_flash_include_long_context_rates(self):
         for model, rates in (("qwen3.7-plus", (0.826, 3.301)), ("qwen3.6-plus", (1.101, 6.602)), ("qwen3.6-flash", (0.66, 3.961))):

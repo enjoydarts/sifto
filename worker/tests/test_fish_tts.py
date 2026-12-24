@@ -7,6 +7,25 @@ from app.services.fish_tts import build_fish_duo_text, synthesize_fish_multi_spe
 
 
 class FishTTSServiceTests(unittest.TestCase):
+    def test_synthesize_fish_tts_accepts_s3_pro(self):
+        captured: dict[str, object] = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            captured["headers"] = headers
+            request = httpx.Request("POST", url)
+            return httpx.Response(200, content=b"audio", request=request)
+
+        with mock.patch("app.services.fish_tts.httpx.post", side_effect=fake_post):
+            synthesize_fish_tts(
+                model="s3-pro",
+                voice_name="fish-voice-1",
+                text="summary text",
+                speech_rate=1.0,
+                api_key="fish-key",
+            )
+
+        self.assertEqual(captured["headers"]["model"], "s3-pro")
+
     def test_synthesize_fish_tts_uses_expected_payload_and_headers(self):
         captured: dict[str, object] = {}
 
@@ -142,3 +161,24 @@ class FishTTSServiceTests(unittest.TestCase):
             captured["json"]["text"],
             "<|speaker:0|>[自然に]最初の話題です。<|speaker:1|>[落ち着いて]補足します。",
         )
+
+    def test_synthesize_fish_multi_speaker_tts_accepts_s3_pro(self):
+        captured: dict[str, object] = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            captured["headers"] = headers
+            captured["json"] = json
+            request = httpx.Request("POST", url)
+            return httpx.Response(200, content=b"audio", request=request)
+
+        with mock.patch("app.services.fish_tts.httpx.post", side_effect=fake_post):
+            synthesize_fish_multi_speaker_tts(
+                model="s3-pro",
+                host_voice_name="host-voice",
+                partner_voice_name="partner-voice",
+                turns=[{"speaker": "host", "text": "Hello"}, {"speaker": "partner", "text": "Hi"}],
+                api_key="fish-key",
+            )
+
+        self.assertEqual(captured["headers"]["model"], "s3-pro")
+        self.assertEqual(captured["json"]["reference_id"], ["host-voice", "partner-voice"])

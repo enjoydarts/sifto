@@ -711,6 +711,40 @@ func TestLLMCatalogCerebrasGemma431BPricing(t *testing.T) {
 	}
 }
 
+func TestLLMCatalogCurrentCuratedModelPrices(t *testing.T) {
+	for _, test := range []struct {
+		id, provider        string
+		input, output, read float64
+	}{
+		{"qwen4-max", "alibaba", 1.413, 4.24, 1.413},
+		{"qwen4-35b-a3b", "alibaba", .057, .339, .00285},
+		{"mistral-5-flash", "mistral", .21, .60, .025},
+		{"mistral-5-nano", "mistral", .105, .30, .0125},
+		{"inkling-2-small", "cerebras", .19, 1.50, 0},
+		{"MiniMax-M4", "minimax", .80, 3.10, .05},
+		{"MiniMax-M4-Highspeed", "minimax", 1.60, 6.20, .10},
+		{"plamo-3.1-prime", "plamo", .4, 1.6667, 0},
+		{"glm-5.4", "zai", 1.4, 4.4, .26},
+		{"accounts/fireworks/models/deepseek-v4p1-flash-1214", "fireworks", .15, .60, .003},
+		{"together::deepseek-ai/DeepSeek-V4.1-Flash-1214-fast", "together", .48, 1.92, .0096},
+		{"siliconflow::deepseek-ai/DeepSeek-V4.1-Flash-1214", "siliconflow", .075, .30, .0015},
+	} {
+		t.Run(test.id, func(t *testing.T) {
+			model := findModelCatalog(test.id)
+			if model == nil || model.Pricing == nil || CatalogProviderForModel(test.id) != test.provider {
+				t.Fatalf("model missing or misrouted: %+v", model)
+			}
+			if !CatalogModelSupportsPurpose(test.id, "facts") || !CatalogModelSupportsPurpose(test.id, "summary") {
+				t.Fatal("model must be selectable for facts and summary")
+			}
+			price := model.Pricing
+			if price.InputPerMTokUSD != test.input || price.OutputPerMTokUSD != test.output || price.CacheReadPerMTokUSD != test.read {
+				t.Fatalf("unexpected pricing: %+v", price)
+			}
+		})
+	}
+}
+
 func TestLLMCatalogProvidersAndCapabilitiesAreFilled(t *testing.T) {
 	catalog := LLMCatalogData()
 	for _, provider := range catalog.Providers {

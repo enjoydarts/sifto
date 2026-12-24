@@ -369,8 +369,8 @@ class RunChatJsonTests(unittest.TestCase):
         self.assertEqual(_FakeClient.last_json.get("thinking"), {"type": "disabled"})
 
     @patch("app.services.openai_compat_transport.httpx.Client", _FakeClient)
-    def test_zai_glm_5_3_family_requests_use_required_thinking_with_low_effort(self):
-        for model in ("glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"):
+    def test_zai_requests_use_low_effort_when_thinking_is_required(self):
+        for model in ("glm-5.3", "glm-5.3-flash", "glm-5.3-flashx", "glm-5.4"):
             with self.subTest(model=model):
                 run_chat_json(
                     "Return JSON",
@@ -390,6 +390,32 @@ class RunChatJsonTests(unittest.TestCase):
                 self.assertIsNotNone(_FakeClient.last_json)
                 self.assertEqual(_FakeClient.last_json.get("thinking"), {"type": "enabled"})
                 self.assertEqual(_FakeClient.last_json.get("reasoning_effort"), "low")
+
+    @patch("app.services.openai_compat_transport.httpx.Client", _FakeClient)
+    def test_minimax_m4_requests_reserve_completion_tokens_for_json(self):
+        for model in ("MiniMax-M4", "MiniMax-M4-Highspeed"):
+            with self.subTest(model=model):
+                run_chat_json(
+                    "Return JSON",
+                    model,
+                    "test-key",
+                    url="https://example.com/chat/completions",
+                    normalize_model_name=lambda value: value,
+                    supports_strict_schema=lambda value: False,
+                    timeout_sec=5,
+                    attempts=1,
+                    base_sleep_sec=0,
+                    provider_name="minimax",
+                    logger=None,
+                    response_schema={"type": "object"},
+                    max_output_tokens=1000,
+                )
+
+                body = _FakeClient.last_json
+                self.assertEqual(body["reasoning_effort"], "low")
+                self.assertEqual(body["max_completion_tokens"], 4096)
+                self.assertNotIn("max_tokens", body)
+                self.assertNotIn("temperature", body)
 
     @patch("app.services.openai_compat_transport.httpx.Client", _FakeClient)
     def test_moonshot_requests_disable_thinking(self):

@@ -238,7 +238,8 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 	 SELECT e.detector_kind,r.status FROM expected e LEFT JOIN eval_detector_check_receipts r ON r.user_id=$1::uuid
 	  AND r.detector_kind=e.detector_kind AND r.signal_day_id=e.id AND r.signal_revision=e.revision AND r.baseline_id=e.baseline_id
 	  AND r.rule_version=e.rule_version
-	  AND r.target_day >= $2::date AND r.target_day < $3::date AND r.completed_at<=$4
+	  AND r.target_day >= $2::date AND r.target_day < $3::date
+	  AND coalesce(r.first_success_at,r.completed_at)<=$4
 	)
 	SELECT count(*),count(*) FILTER(WHERE status='success'),count(*) FILTER(WHERE status='skipped'),count(*) FILTER(WHERE status='failed'),count(*) FILTER(WHERE status IS NULL)
 	FROM matched`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf, fixedRuleVersion, criterionRuleVersion).
@@ -255,7 +256,8 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 	 SELECT k.detector_kind,r.status FROM expected e CROSS JOIN kinds k LEFT JOIN eval_detector_check_receipts r
 	  ON r.user_id=$1::uuid AND r.detector_kind=k.detector_kind AND r.signal_day_id=e.id AND r.signal_revision=e.revision
 	  AND r.baseline_id IS NOT DISTINCT FROM e.baseline_id AND r.rule_version='median-mad-v1'
-	  AND r.target_day >= $2::date AND r.target_day < $3::date AND r.completed_at<=$4
+	  AND r.target_day >= $2::date AND r.target_day < $3::date
+	  AND coalesce(r.first_success_at,r.completed_at)<=$4
 	)
 	SELECT count(*) FILTER(WHERE detector_kind='production_rolling'),count(*) FILTER(WHERE detector_kind='production_rolling' AND status='success'),
 	 count(*) FILTER(WHERE detector_kind='production_rolling' AND status='skipped'),count(*) FILTER(WHERE detector_kind='production_rolling' AND status='failed'),count(*) FILTER(WHERE detector_kind='production_rolling' AND status IS NULL),
@@ -428,7 +430,7 @@ func evalLabAuditDetector(ctx context.Context, tx pgx.Tx, user string, w EvalLab
 		}
 	case e.PairReadySeries == 0:
 		e.PairMonitoringState = "collecting"
-	case e.PairReadySeries < e.PairCurrentSeries || e.PairCandidateActive < e.PairReadySeries:
+	case e.PairReadySeries < e.PairCurrentSeries:
 		e.PairMonitoringState = "degraded"
 	default:
 		e.PairMonitoringState = "ready"

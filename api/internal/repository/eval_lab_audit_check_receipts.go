@@ -53,10 +53,13 @@ func evalLabAuditProductionReceiptDetails(ctx context.Context, tx pgx.Tx, user s
 	 SELECT e.* FROM eligible e JOIN latest l ON l.day=e.local_date
 	), details AS (
 	 SELECT e.detector_kind,e.local_date::text target_day,r.series_key,e.id::text signal_id,e.revision,e.baseline_id::text,
-	  e.rule_version,coalesce(r.status,'missing') status,coalesce(r.reason,'receipt_not_found') reason,r.attempt,r.started_at,r.completed_at,coalesce(r.alert_emitted,false) alert_emitted
+	  e.rule_version,coalesce(r.status,'missing') status,coalesce(r.reason,'receipt_not_found') reason,
+	  CASE WHEN r.completed_at<=$4 THEN r.attempt END attempt,CASE WHEN r.completed_at<=$4 THEN r.started_at END started_at,
+	  coalesce(r.first_success_at,r.completed_at) completed_at,
+	  (r.first_alert_at IS NOT NULL AND r.first_alert_at<=$4) alert_emitted
 	 FROM expected e LEFT JOIN eval_detector_check_receipts r ON r.user_id=$1::uuid AND r.detector_kind=e.detector_kind
 	  AND r.signal_day_id=e.id AND r.signal_revision=e.revision AND r.baseline_id=e.baseline_id AND r.rule_version=e.rule_version
-	  AND r.target_day=e.local_date AND r.completed_at<=$4
+		  AND r.target_day=e.local_date AND coalesce(r.first_success_at,r.completed_at)<=$4
 	)
 	SELECT detector_kind,target_day,series_key,signal_id,revision,baseline_id,rule_version,status,reason,attempt,started_at,completed_at,alert_emitted
 	FROM details ORDER BY detector_kind,series_key,signal_id LIMIT 101`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf,
@@ -188,7 +191,8 @@ func evalLabAuditProductionPairChecks(ctx context.Context, tx pgx.Tx, user strin
 	), matched AS (
 	 SELECT e.*,r.status FROM eligible e LEFT JOIN eval_detector_check_receipts r ON r.user_id=$1::uuid AND r.detector_kind='production_pair'
 	  AND r.series_key=e.receipt_series AND r.baseline_id IS NOT DISTINCT FROM e.pair_baseline_id::uuid AND r.signal_day_id IS NULL
-	  AND r.rule_version='paired-v3.1' AND r.target_day=(SELECT day FROM day) AND r.completed_at<=$4
+	  AND r.rule_version='paired-v3.1' AND r.target_day=(SELECT day FROM day)
+	  AND coalesce(r.first_success_at,r.completed_at)<=$4
 	)
 	SELECT count(*),count(*) FILTER(WHERE status='success'),count(*) FILTER(WHERE status='skipped'),count(*) FILTER(WHERE status='failed'),count(*) FILTER(WHERE status IS NULL),
 	 (SELECT day::text FROM day) FROM matched`, user, w.From.Format(time.DateOnly), w.Until.Format(time.DateOnly), w.AsOf).

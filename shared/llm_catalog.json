@@ -86,6 +86,8 @@
       "id": "alibaba",
       "api_key_header": "x-alibaba-api-key",
       "match_exact": [
+        "qwen4-max",
+        "qwen4-35b-a3b",
         "qwen3.8-flash",
         "qwen3.8-max",
         "qwen-plus-character",
@@ -117,6 +119,8 @@
       "id": "mistral",
       "api_key_header": "x-mistral-api-key",
       "match_exact": [
+        "mistral-5-flash",
+        "mistral-5-nano",
         "mistral-small-2603",
         "mistral-large-4",
         "mistral-large-4-0",
@@ -147,6 +151,7 @@
       "api_key_header": "x-cerebras-api-key",
       "alias_prefix": "cerebras::",
       "match_exact": [
+        "inkling-2-small",
         "gpt-oss-120b",
         "gemma-4-31b",
         "llama3.1-8b",
@@ -169,6 +174,8 @@
       "id": "minimax",
       "api_key_header": "x-minimax-api-key",
       "match_exact": [
+        "MiniMax-M4",
+        "MiniMax-M4-Highspeed",
         "MiniMax-M3.1-Flash",
         "MiniMax-M3",
         "MiniMax-M2.7",
@@ -192,6 +199,7 @@
       "label": "PLaMo",
       "api_key_header": "x-plamo-api-key",
       "match_exact": [
+        "plamo-3.1-prime",
         "plamo-3.0-prime"
       ],
       "match_prefixes": [
@@ -286,6 +294,7 @@
       "id": "zai",
       "api_key_header": "x-zai-api-key",
       "match_exact": [
+        "glm-5.4",
         "glm-5.3-flash",
         "glm-5.3",
         "glm-5.2",
@@ -312,6 +321,10 @@
       "id": "fireworks",
       "api_key_header": "x-fireworks-api-key",
       "match_exact": [
+        "accounts/fireworks/models/minimax-m4",
+        "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+        "accounts/fireworks/models/ember-1",
+        "accounts/fireworks/models/glm-5p3",
         "glm-5p2",
         "glm-5p3-flash",
         "qwen3p7-plus"
@@ -467,6 +480,40 @@
     }
   ],
   "chat_models": [
+    {
+      "id": "inkling-2-small",
+      "provider": "cerebras",
+      "source_provider": "OpenAI",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "experimental",
+      "best_for": "summary",
+      "highlights": [
+        "latest",
+        "long-context",
+        "experimental"
+      ],
+      "comment": "Cerebrasの評価用プレビュー。料金プランに応じて64Kまたは262Kのコンテキストに対応。評価提供は2027年1月13日まで。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": false,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "cerebras_inkling_2_preview_2026_12",
+        "input_per_mtok_usd": 0.19,
+        "output_per_mtok_usd": 1.5
+      }
+    },
     {
       "id": "gpt-oss-120b",
       "provider": "cerebras",
@@ -829,6 +876,40 @@
         "pricing_source": "siliconflow_model_pages_2026_03",
         "input_per_mtok_usd": 0.27,
         "output_per_mtok_usd": 0.41
+      }
+    },
+    {
+      "id": "siliconflow::deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "provider": "siliconflow",
+      "source_provider": "deepseek-ai",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "facts",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "SiliconFlow GlobalのDeepSeek V4.1 Flash 1214。長文入力に対応する低価格モデル。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "siliconflow_global_2026_12",
+        "input_per_mtok_usd": 0.075,
+        "output_per_mtok_usd": 0.3,
+        "cache_read_per_mtok_usd": 0.0015
       }
     },
     {
@@ -2599,6 +2680,72 @@
       }
     },
     {
+      "id": "qwen4-max",
+      "provider": "alibaba",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "digest",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Qwen4-Max。Alibaba Model Studio Global / Tokyo の100万トークン対応モデル。キャッシュ読み取り費用の見積もりには標準入力単価を使用。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "alibaba_modelstudio_tokyo_global_2026_12_standard_input_cap",
+        "input_per_mtok_usd": 1.413,
+        "output_per_mtok_usd": 4.24,
+        "cache_read_per_mtok_usd": 1.413
+      }
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "provider": "alibaba",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "facts",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Qwen4 35B A3B。Alibaba Model Studio Global / Tokyo の軽量モデル。長文の事実抽出や要約向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "alibaba_modelstudio_tokyo_global_2026_12",
+        "input_per_mtok_usd": 0.057,
+        "output_per_mtok_usd": 0.339,
+        "cache_read_per_mtok_usd": 0.00285
+      }
+    },
+    {
       "id": "qwen3.8-max",
       "provider": "alibaba",
       "available_purposes": [
@@ -3063,6 +3210,74 @@
       }
     },
     {
+      "id": "mistral-5-flash",
+      "provider": "mistral",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "experimental",
+      "best_for": "summary",
+      "highlights": [
+        "latest",
+        "long-context",
+        "experimental"
+      ],
+      "comment": "Mistral 5 Flashの公開プレビュー。100万トークンのコンテキストを備え、長文要約やダイジェストに対応。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "mistral_docs_2026_12_17",
+        "input_per_mtok_usd": 0.21,
+        "output_per_mtok_usd": 0.6,
+        "cache_read_per_mtok_usd": 0.025
+      }
+    },
+    {
+      "id": "mistral-5-nano",
+      "provider": "mistral",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "experimental",
+      "best_for": "facts",
+      "highlights": [
+        "latest",
+        "long-context",
+        "experimental"
+      ],
+      "comment": "Mistral 5 Nanoの公開プレビュー。大量の事実抽出や軽量な要約向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "mistral_docs_2026_12_17",
+        "input_per_mtok_usd": 0.105,
+        "output_per_mtok_usd": 0.3,
+        "cache_read_per_mtok_usd": 0.0125
+      }
+    },
+    {
       "id": "mistral-large-4",
       "provider": "mistral",
       "available_purposes": [
@@ -3373,6 +3588,72 @@
       }
     },
     {
+      "id": "MiniMax-M4",
+      "provider": "minimax",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "recommended",
+      "best_for": "digest",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "MiniMax M4。100万トークンのコンテキストと常時推論に対応する上位モデル。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "minimax_docs_2026_12",
+        "input_per_mtok_usd": 0.8,
+        "output_per_mtok_usd": 3.1,
+        "cache_read_per_mtok_usd": 0.05
+      }
+    },
+    {
+      "id": "MiniMax-M4-Highspeed",
+      "provider": "minimax",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "recommended",
+      "best_for": "summary",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "MiniMax M4の高速版。従量課金API向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "minimax_docs_2026_12",
+        "input_per_mtok_usd": 1.6,
+        "output_per_mtok_usd": 6.2,
+        "cache_read_per_mtok_usd": 0.1
+      }
+    },
+    {
       "id": "MiniMax-M3.1-Flash",
       "provider": "minimax",
       "available_purposes": [
@@ -3572,6 +3853,38 @@
         "output_per_mtok_usd": 2.4,
         "cache_write_per_mtok_usd": 0.375,
         "cache_read_per_mtok_usd": 0.03
+      }
+    },
+    {
+      "id": "plamo-3.1-prime",
+      "provider": "plamo",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "balanced",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "PLaMo 3.1 Prime。長文入力と構造化出力に対応するPLaMo 3.0 Primeの後継。料金は公式円建て単価を150円／ドルで換算。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": true,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": false,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "plamo_official_jpy_2026_12_usd150",
+        "input_per_mtok_usd": 0.4,
+        "output_per_mtok_usd": 1.6667
       }
     },
     {
@@ -4439,6 +4752,39 @@
       }
     },
     {
+      "id": "glm-5.4",
+      "provider": "zai",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "digest",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Z.aiのGLM-5.4。100万トークンのコンテキストを備え、長文の統合や複雑な質問向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "zai_docs_2026_12",
+        "input_per_mtok_usd": 1.4,
+        "output_per_mtok_usd": 4.4,
+        "cache_read_per_mtok_usd": 0.26
+      }
+    },
+    {
       "id": "glm-5.3",
       "provider": "zai",
       "available_purposes": [
@@ -4755,6 +5101,138 @@
         "input_per_mtok_usd": 0.56,
         "output_per_mtok_usd": 1.68,
         "cache_read_per_mtok_usd": 0.28
+      }
+    },
+    {
+      "id": "accounts/fireworks/models/minimax-m4",
+      "provider": "fireworks",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "digest",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Fireworks ServerlessのMiniMax M4。長文の推論・要約向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "fireworks_serverless_2026_12",
+        "input_per_mtok_usd": 0.8,
+        "output_per_mtok_usd": 3.1,
+        "cache_read_per_mtok_usd": 0.05
+      }
+    },
+    {
+      "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+      "provider": "fireworks",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "facts",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Fireworks ServerlessのDeepSeek V4.1 Flash 1214。長文抽出や通常要約向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "fireworks_serverless_2026_12",
+        "input_per_mtok_usd": 0.15,
+        "output_per_mtok_usd": 0.6,
+        "cache_read_per_mtok_usd": 0.003
+      }
+    },
+    {
+      "id": "accounts/fireworks/models/ember-1",
+      "provider": "fireworks",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "digest",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "FireworksのEmber-1。Kimi K3をベースにした長文推論モデル。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "fireworks_serverless_2026_12",
+        "input_per_mtok_usd": 3,
+        "output_per_mtok_usd": 15,
+        "cache_read_per_mtok_usd": 0.3
+      }
+    },
+    {
+      "id": "accounts/fireworks/models/glm-5p3",
+      "provider": "fireworks",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "digest",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Fireworks ServerlessのGLM-5.3。長文の整理や分析向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "fireworks_serverless_2026_12",
+        "input_per_mtok_usd": 1.4,
+        "output_per_mtok_usd": 4.4,
+        "cache_read_per_mtok_usd": 0.26
       }
     },
     {
@@ -6674,6 +7152,142 @@
         "pricing_source": "together_serverless_models_2026_04",
         "input_per_mtok_usd": 0.6,
         "output_per_mtok_usd": 1.7
+      }
+    },
+    {
+      "id": "together::deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "provider": "together",
+      "source_provider": "deepseek-ai",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "experimental",
+      "best_for": "facts",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Together ServerlessのDeepSeek V4.1 Flash 1214。長文抽出と要約向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "together_serverless_2026_12",
+        "input_per_mtok_usd": 0.24,
+        "output_per_mtok_usd": 0.96,
+        "cache_read_per_mtok_usd": 0.0048
+      }
+    },
+    {
+      "id": "together::deepseek-ai/DeepSeek-V4.1-Flash-1214-fast",
+      "provider": "together",
+      "source_provider": "deepseek-ai",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "experimental",
+      "best_for": "summary",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Together ServerlessのDeepSeek V4.1 Flash 1214高速版。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "together_serverless_2026_12",
+        "input_per_mtok_usd": 0.48,
+        "output_per_mtok_usd": 1.92,
+        "cache_read_per_mtok_usd": 0.0096
+      }
+    },
+    {
+      "id": "together::moonshotai/Kimi-K3.1-Pro",
+      "provider": "together",
+      "source_provider": "moonshotai",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "experimental",
+      "best_for": "digest",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Together ServerlessのKimi K3.1 Pro。長文統合と複雑な質問向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "together_serverless_2026_12",
+        "input_per_mtok_usd": 2,
+        "output_per_mtok_usd": 10,
+        "cache_read_per_mtok_usd": 0.2
+      }
+    },
+    {
+      "id": "together::MiniMaxAI/MiniMax-M3.1-Flash",
+      "provider": "together",
+      "source_provider": "MiniMaxAI",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "experimental",
+      "best_for": "facts",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Together ServerlessのMiniMax M3.1 Flash。低コストの抽出と要約向け。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "together_serverless_2026_12",
+        "input_per_mtok_usd": 0.15,
+        "output_per_mtok_usd": 0.6,
+        "cache_read_per_mtok_usd": 0.015
       }
     },
     {

@@ -21,6 +21,7 @@ type InputCompositionComparison struct {
 }
 type InputCompositionDimension struct {
 	Name                      string                    `json:"name"`
+	MeasurementStatus         string                    `json:"measurement_status"`
 	BeforeCount               int64                     `json:"before_count"`
 	AfterCount                int64                     `json:"after_count"`
 	BeforeCoverage            *float64                  `json:"before_coverage"`
@@ -136,7 +137,7 @@ func (r *EvaluationLabProductionRepo) compareInputCompositionAsOf(ctx context.Co
 	for kind, dimensions := range groups {
 		for dim, cells := range dimensions {
 			beforeN, afterN := sumPeriod(cells, "before"), sumPeriod(cells, "after")
-			d := InputCompositionDimension{Name: kind + ":" + dim, BeforeCount: beforeN, AfterCount: afterN, Strata: []InputCompositionStratum{}}
+			d := InputCompositionDimension{Name: kind + ":" + dim, BeforeCount: beforeN, AfterCount: afterN, Strata: []InputCompositionStratum{}, MeasurementStatus: "observed"}
 			if beforeN > 0 {
 				d.BeforeCoverage = ptrFloat(float64(sumEvaluated(cells, "before")) / float64(beforeN))
 			}
@@ -152,8 +153,7 @@ func (r *EvaluationLabProductionRepo) compareInputCompositionAsOf(ctx context.Co
 				}
 			}
 			sort.Strings(keys)
-			commonB, commonA, weightDenomB, weightDenomA := float64(0), float64(0), int64(0), int64(0)
-			weightB, weightA := float64(0), float64(0)
+			weightDenomB, weightDenomA := int64(0), int64(0)
 			tv := float64(0)
 			for _, v := range keys {
 				b, a := cells["before\x00"+v], cells["after\x00"+v]
@@ -166,12 +166,6 @@ func (r *EvaluationLabProductionRepo) compareInputCompositionAsOf(ctx context.Co
 					weightDenomA += a.count
 				}
 				tv += absf(float64(b.count)/float64(max64(beforeN, 1)) - float64(a.count)/float64(max64(afterN, 1)))
-				if b.count >= 10 && a.count >= 10 && b.evaluated >= 10 && a.evaluated >= 10 && br != nil && ar != nil {
-					commonB += float64(b.count)
-					commonA += float64(a.count)
-					weightB += float64(b.count) * (*br)
-					weightA += float64(b.count) * (*ar)
-				}
 			}
 			if beforeN > 0 && afterN > 0 {
 				d.TVD = ptrFloat(.5 * tv)
@@ -183,14 +177,16 @@ func (r *EvaluationLabProductionRepo) compareInputCompositionAsOf(ctx context.Co
 			if weightDenomA > 0 {
 				d.RawAfterPassRate = rawRate(cells, "after")
 			}
-			if commonB > 0 && commonA > 0 {
-				d.CommonLayerBeforePassRate = ptrFloat(weightB / commonB)
-				d.CommonLayerAfterPassRate = ptrFloat(weightA / commonA)
-				d.CommonLayerCoverageBefore = ptrFloat(commonB / float64(max64(beforeN, 1)))
-				d.CommonLayerCoverageAfter = ptrFloat(commonA / float64(max64(afterN, 1)))
-				if *d.CommonLayerCoverageBefore < .9 || *d.CommonLayerCoverageAfter < .9 {
-					d.Comparable = false
-				}
+			applyCompositionCommonLayer(&d, kind, beforeN, afterN)
+			// No language or truncation metadata is recorded by this data source.
+			// A distribution made entirely of placeholders cannot establish that
+			// the real input mix was unchanged.
+			if dim == "language" || dim == "truncation_state" {
+				d.MeasurementStatus = "not_measured"
+				d.TVD = nil
+				d.Comparable = false
+				d.CommonLayerBeforePassRate, d.CommonLayerAfterPassRate = nil, nil
+				d.CommonLayerCoverageBefore, d.CommonLayerCoverageAfter = nil, nil
 			}
 			out.Dimensions = append(out.Dimensions, d)
 		}
@@ -199,10 +195,29 @@ func (r *EvaluationLabProductionRepo) compareInputCompositionAsOf(ctx context.Co
 	return out, nil
 }
 
+func applyCompositionCommonLayer(d *InputCompositionDimension, kind string, beforeN, afterN int64) {
+	before, after, beforeCoverage, afterCoverage, ok := weightedCommonLayerRates(d.Strata)
+	if !ok {
+		// Input-only distribution dimensions remain comparable without evaluator
+		// samples. Evaluator series require enough common scored strata to compare.
+		if kind != "all" {
+			d.Comparable = false
+		}
+		return
+	}
+	d.CommonLayerBeforePassRate = ptrFloat(before)
+	d.CommonLayerAfterPassRate = ptrFloat(after)
+	d.CommonLayerCoverageBefore = ptrFloat(beforeCoverage)
+	d.CommonLayerCoverageAfter = ptrFloat(afterCoverage)
+	if beforeN <= 0 || afterN <= 0 || beforeCoverage < .9 || afterCoverage < .9 {
+		d.Comparable = false
+	}
+}
+
 func sumPeriod(c map[string]compositionPeriod, p string) int64 {
 	var n int64
 	for k, x := range c {
-		if len(k) > 7 && k[:len(p)] == p {
+		if strings.HasPrefix(k, p+"\x00") {
 			n += x.count
 		}
 	}
@@ -211,7 +226,7 @@ func sumPeriod(c map[string]compositionPeriod, p string) int64 {
 func sumEvaluated(c map[string]compositionPeriod, p string) int64 {
 	var n int64
 	for k, x := range c {
-		if len(k) > 7 && k[:len(p)] == p {
+		if strings.HasPrefix(k, p+"\x00") {
 			n += x.evaluated
 		}
 	}
@@ -226,7 +241,7 @@ func safeRatio(n, d int64) *float64 {
 func rawRate(c map[string]compositionPeriod, p string) *float64 {
 	var n, d int64
 	for k, x := range c {
-		if len(k) > 7 && k[:len(p)] == p {
+		if strings.HasPrefix(k, p+"\x00") {
 			n += x.passed
 			d += x.evaluated
 		}

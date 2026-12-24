@@ -568,20 +568,30 @@ var replaySources = []string{"mixed_revision_and_reconstruction", "recorded_dail
 var replayStatuses = []string{"baseline_missing", "comparable", "historical_configuration_unknown", "zero_baseline"}
 
 func (r *EvaluationLabProductionRepo) ListBacktests(ctx context.Context, user string, since, until time.Time) ([]EvaluationBacktestSummary, error) {
+	reports, _, err := r.ListBacktestsWithTruncation(ctx, user, since, until)
+	return reports, err
+}
+
+func (r *EvaluationLabProductionRepo) ListBacktestsWithTruncation(ctx context.Context, user string, since, until time.Time) ([]EvaluationBacktestSummary, bool, error) {
 	if err := validateProductionSignalRange(since, until); err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	const limit = 30
 	rows, err := r.db.Query(ctx, `SELECT summary FROM eval_backtest_reports WHERE user_id=$1
-		AND period_start<=$3::date AND period_end>=$2::date ORDER BY created_at DESC LIMIT 30`,
-		user, since.Format(time.DateOnly), until.Format(time.DateOnly))
+		AND period_start<=$3::date AND period_end>=$2::date ORDER BY created_at DESC,id DESC LIMIT $4`,
+		user, since.Format(time.DateOnly), until.Format(time.DateOnly), limit+1)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (EvaluationBacktestSummary, error) {
+	reports, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (EvaluationBacktestSummary, error) {
 		var report EvaluationBacktestSummary
 		err := row.Scan(&report)
 		return report, err
 	})
+	if err != nil {
+		return nil, false, err
+	}
+	return reports[:min(len(reports), limit)], len(reports) > limit, nil
 }
 
 func (r *EvaluationLabProductionRepo) SaveBacktestSummary(ctx context.Context, user string, report EvaluationBacktestSummary) (EvaluationBacktestSummary, error) {

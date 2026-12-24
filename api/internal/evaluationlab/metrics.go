@@ -248,9 +248,42 @@ func finishRun(ctx context.Context, tx pgx.Tx, run string) error {
 	}
 	if err := recordGoldenRollingShadow(ctx, shadowTx, run); err != nil {
 		log.Printf("evaluation lab Golden rolling shadow unavailable: %T", err)
-		return shadowTx.Rollback(ctx)
+		if err := shadowTx.Rollback(ctx); err != nil {
+			return err
+		}
+		return recordGoldenDetectorCompletion(ctx, tx, run, true)
 	}
-	return shadowTx.Commit(ctx)
+	if err := shadowTx.Commit(ctx); err != nil {
+		return err
+	}
+	return recordGoldenDetectorCompletion(ctx, tx, run, false)
+}
+
+// Record completion only inside the transaction that finalizes the pinned run.
+// Existing historical metrics are not promoted to detector receipts.
+func recordGoldenDetectorCompletion(ctx context.Context, tx pgx.Tx, run string, rollingFailed bool) error {
+	_, err := tx.Exec(ctx, `UPDATE eval_runs SET aggregate_metrics=aggregate_metrics||jsonb_build_object(
+		'detector_checks',coalesce(aggregate_metrics->'detector_checks','{}'::jsonb)||jsonb_build_object(
+		'golden_coverage',jsonb_build_object('status','success','alert_triggered',EXISTS (
+			SELECT 1 FROM eval_drift_alerts a WHERE a.run_id=eval_runs.id AND a.user_id=eval_runs.user_id AND a.reason_code IN ('api_failure','coverage_low'))),
+		'golden_fixed',CASE WHEN aggregate_metrics->'baseline_comparison'->>'status'='comparable'
+			THEN jsonb_build_object('status','success','rule_version','cusum-v1','baseline_id',baseline_id,'alert_triggered',EXISTS (
+				SELECT 1 FROM eval_drift_alerts a WHERE a.run_id=eval_runs.id AND a.user_id=eval_runs.user_id AND a.reason_code IN ('pass_rate_large_shift','pass_rate_shift','pass_rate_change_point','evaluation_config_changed','unsafe_pass') AND a.metric_key NOT LIKE 'pair_unsupported%'))
+			ELSE jsonb_build_object('status','skipped','reason',CASE WHEN baseline_id IS NULL THEN 'baseline_missing' ELSE 'insufficient_data' END) END,
+		'golden_criterion',CASE WHEN aggregate_metrics->'baseline_comparison'->>'status'='comparable'
+			THEN jsonb_build_object('status','success','evaluated_metrics',coalesce(aggregate_metrics->'baseline_comparison'->'rule_candidates','{}'::jsonb),'baseline_id',baseline_id,'alert_triggered',EXISTS (
+				SELECT 1 FROM eval_drift_alerts a WHERE a.run_id=eval_runs.id AND a.user_id=eval_runs.user_id AND (a.reason_code='confidence_shift' OR a.reason_code LIKE 'criterion_%')))
+			ELSE jsonb_build_object('status','skipped','reason',CASE WHEN baseline_id IS NULL THEN 'baseline_missing' ELSE 'insufficient_data' END) END,
+		'golden_rolling',CASE WHEN $2 THEN jsonb_build_object('status','failed','reason','rolling_shadow_failed')
+			WHEN aggregate_metrics->'rolling_baseline'->>'status' IN ('in_band','candidate') THEN jsonb_build_object('status','success')
+			WHEN aggregate_metrics->'rolling_baseline'->>'status' IN ('insufficient_history','ineligible','configuration_unknown') THEN jsonb_build_object('status','skipped','reason',aggregate_metrics->'rolling_baseline'->>'status')
+			ELSE jsonb_build_object('status','failed','reason','rolling_artifact_missing') END,
+		'golden_hybrid',CASE WHEN $2 THEN jsonb_build_object('status','failed','reason','rolling_shadow_failed')
+			WHEN aggregate_metrics->>'hybrid_status'='ready' THEN jsonb_build_object('status','success')
+			ELSE jsonb_build_object('status','skipped','reason','fixed_or_rolling_not_ready') END,
+		'completed_at',clock_timestamp()))
+		WHERE id=$1 AND run_mode='pinned_daily' AND rolling_version_id IS NULL AND coalesce((plan->>'full')::boolean,false)`, run, rollingFailed)
+	return err
 }
 
 func updateGoldenSeriesState(ctx context.Context, tx pgx.Tx, user, fingerprint, day, runStatus string, coverage float64) error {

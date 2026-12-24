@@ -112,6 +112,107 @@ func TestPairDefinitionThresholds(t *testing.T) {
 	}
 }
 
+func TestPairBaselineCandidateUsesIndependentSevenDayWindowAndApproval(t *testing.T) {
+	ctx, repo, user, _ := evaluationV3TestRepo(t)
+	start := time.Date(2026, 11, 21, 0, 0, 0, 0, evaluationReportingZone)
+	end := start.AddDate(0, 0, 6)
+	fixedStart, fixedEnd := start.AddDate(0, 0, -1), end.AddDate(0, 0, -1)
+	var aID, bID string
+	if err := repo.db.QueryRow(ctx, `INSERT INTO eval_production_baselines(user_id,evaluation_type,provider,model_id,comparison_fingerprint,
+		config_unknown,baseline_kind,period_start,period_end,day_count,sample_count,pass_count,pass_rate,status,approved_by,activated_at)
+		VALUES($1,'facts','d1','a','fa',false,'fixed_condition',$2::date,$3::date,7,700,500,.71,'active',$1,$4),
+		($1,'facts','jev','b','fb',false,'fixed_condition',$2::date,$3::date,7,700,500,.71,'active',$1,$4) RETURNING id::text`, user, fixedStart.Format(time.DateOnly), fixedEnd.Format(time.DateOnly), start.Add(-24*time.Hour)).Scan(&aID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.db.QueryRow(ctx, `SELECT id::text FROM eval_production_baselines WHERE user_id=$1 AND provider='jev' AND model_id='b'`, user).Scan(&bID); err != nil {
+		t.Fatal(err)
+	}
+	series := ""
+	if err := repo.db.QueryRow(ctx, `SELECT md5(jsonb_build_array('a','b','fa','fb')::text)`).Scan(&series); err != nil {
+		t.Fatal(err)
+	}
+	insertPairDay := func(day time.Time) {
+		t.Helper()
+		asOf := day.Add(20 * time.Hour)
+		if _, err := repo.db.Exec(ctx, `INSERT INTO eval_pair_day_snapshots(user_id,local_date,as_of) VALUES($1,$2::date,$3)`, user, day.Format(time.DateOnly), asOf); err != nil {
+			t.Fatal(err)
+		}
+		metrics := `{"comparison_status":"comparable","valid_pairs":100,"a_only_pass":3,"b_only_pass":2}`
+		if _, err := repo.db.Exec(ctx, `INSERT INTO eval_evaluator_pair_days_v31(user_id,local_date,evaluation_type,series_key,as_of,metrics)
+			VALUES($1,$2::date,'facts',$3,$4,$5::jsonb)`, user, day.Format(time.DateOnly), series, asOf, metrics); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 7; i++ {
+		insertPairDay(start.AddDate(0, 0, i))
+	}
+	cutoff := end.AddDate(0, 0, 1).Add(23 * time.Hour)
+	tx, err := repo.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := createPairBaselineCandidates(ctx, tx, user, cutoff.Format(time.DateOnly), cutoff); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := repo.ListProductionPairBaselines(ctx, user)
+	if err != nil || len(candidates) != 1 {
+		t.Fatalf("candidate not created from seven pair days: rows=%v err=%v", candidates, err)
+	}
+	candidate := candidates[0]
+	if candidate.Status != "pending_review" || candidate.DayCount != 7 || candidate.SampleCount != 700 || candidate.DisagreementRate != .05 || candidate.ABaselineID != aID || candidate.BBaselineID != bID {
+		t.Fatalf("unexpected pending pair candidate: %#v", candidate)
+	}
+	if err := repo.ReviewProductionPairBaseline(ctx, user, candidate.ID, &user, false, "Rejected identical pair learning window"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = repo.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := createPairBaselineCandidates(ctx, tx, user, cutoff.Format(time.DateOnly), cutoff); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err = repo.ListProductionPairBaselines(ctx, user)
+	if err != nil || len(candidates) != 1 || candidates[0].Status != "rejected" {
+		t.Fatalf("rejected identical window was recreated: rows=%v err=%v", candidates, err)
+	}
+	insertPairDay(end.AddDate(0, 0, 1))
+	newCutoff := end.AddDate(0, 0, 2).Add(23 * time.Hour)
+	tx, err = repo.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := createPairBaselineCandidates(ctx, tx, user, newCutoff.Format(time.DateOnly), newCutoff); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err = repo.ListProductionPairBaselines(ctx, user)
+	var nextCandidate *ProductionPairBaseline
+	for i := range candidates {
+		if candidates[i].Status == "pending_review" {
+			nextCandidate = &candidates[i]
+		}
+	}
+	if err != nil || len(candidates) != 2 || nextCandidate == nil || nextCandidate.PeriodEnd.Format(time.DateOnly) != end.AddDate(0, 0, 1).Format(time.DateOnly) {
+		t.Fatalf("newly matured window did not create a new candidate: rows=%v err=%v", candidates, err)
+	}
+	if err := repo.ReviewProductionPairBaseline(ctx, user, nextCandidate.ID, &user, true, "Reviewed next pair learning window"); err != nil {
+		t.Fatal(err)
+	}
+	var activeFixed int
+	if err := repo.db.QueryRow(ctx, `SELECT count(*) FROM eval_production_baselines WHERE id IN ($1::uuid,$2::uuid) AND status='active'`, aID, bID).Scan(&activeFixed); err != nil || activeFixed != 2 {
+		t.Fatalf("pair approval changed fixed baselines: active=%d err=%v", activeFixed, err)
+	}
+}
+
 func TestPairDefinitionMissingPlannedBranch(t *testing.T) {
 	ctx, r, user, source := evaluationV3TestRepo(t)
 	day := time.Date(2026, 11, 21, 0, 0, 0, 0, evaluationReportingZone)

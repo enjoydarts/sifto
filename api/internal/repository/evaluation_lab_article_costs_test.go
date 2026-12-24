@@ -27,6 +27,50 @@ func TestWeightedCommonLayerRatesRemovesMixEffect(t *testing.T) {
 	}
 }
 
+func TestCompositionCommonLayerUsesBeforeMixForBothRates(t *testing.T) {
+	strata := []InputCompositionStratum{
+		{Value: "a", BeforeCount: 80, AfterCount: 20, BeforeEvaluated: 80, AfterEvaluated: 20, BeforePassRate: float64ptr(.9), AfterPassRate: float64ptr(.5)},
+		{Value: "b", BeforeCount: 20, AfterCount: 80, BeforeEvaluated: 20, AfterEvaluated: 80, BeforePassRate: float64ptr(.1), AfterPassRate: float64ptr(.5)},
+	}
+	d := InputCompositionDimension{Comparable: true, Strata: strata}
+	applyCompositionCommonLayer(&d, "facts/jev/model/fp", 100, 100)
+	if d.CommonLayerBeforePassRate == nil || *d.CommonLayerBeforePassRate != .74 {
+		t.Fatalf("common before rate=%v, want .74", d.CommonLayerBeforePassRate)
+	}
+	if d.CommonLayerAfterPassRate == nil || *d.CommonLayerAfterPassRate != .5 {
+		t.Fatalf("common after rate=%v, want .5 (must use before-period denominator)", d.CommonLayerAfterPassRate)
+	}
+	if !d.Comparable || *d.CommonLayerCoverageBefore != 1 || *d.CommonLayerCoverageAfter != 1 {
+		t.Fatalf("common comparison unexpectedly non-comparable: %+v", d)
+	}
+}
+
+func TestCompositionEvaluatorWithoutCommonScoredStrataIsNotComparable(t *testing.T) {
+	d := InputCompositionDimension{Comparable: true, Strata: []InputCompositionStratum{{Value: "a", BeforeCount: 9, AfterCount: 9}}}
+	applyCompositionCommonLayer(&d, "facts/jev/model/fp", 9, 9)
+	if d.Comparable {
+		t.Fatal("evaluator series without qualifying common scored strata must be explicitly non-comparable")
+	}
+	inputOnly := InputCompositionDimension{Comparable: true}
+	applyCompositionCommonLayer(&inputOnly, "all", 9, 9)
+	if !inputOnly.Comparable {
+		t.Fatal("input-only distribution should remain comparable without evaluator scores")
+	}
+}
+
+func TestCompositionPeriodAggregationIncludesSingleCharacterPeriod(t *testing.T) {
+	cells := map[string]compositionPeriod{"b\x00x": {count: 3, passed: 2, evaluated: 3}, "a\x00x": {count: 4, passed: 1, evaluated: 2}}
+	if got := sumPeriod(cells, "a"); got != 4 {
+		t.Fatalf("single-character period count=%d, want 4", got)
+	}
+	if got := sumEvaluated(cells, "a"); got != 2 {
+		t.Fatalf("single-character period evaluated=%d, want 2", got)
+	}
+	if got := rawRate(cells, "a"); got == nil || *got != .5 {
+		t.Fatalf("single-character period pass rate=%v, want .5", got)
+	}
+}
+
 func TestArticleTaskUnitValuesKeepUnknownCostMissing(t *testing.T) {
 	// An unpriced call is unknown, not a free call.
 	var knownCost *float64

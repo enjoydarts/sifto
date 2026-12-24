@@ -78,6 +78,9 @@ func TestProductionBaselineDetectsPassRateCriterionAndRouteSteps(t *testing.T) {
 	if err := repo.DetectChanges(ctx, userID, observedDay); err != nil {
 		t.Fatalf("detect production changes: %v", err)
 	}
+	if err := repo.DetectChanges(ctx, userID, observedDay); err != nil {
+		t.Fatalf("repeat production detection: %v", err)
+	}
 	points, err := repo.ListChangePoints(ctx, userID, observedDay, observedDay)
 	if err != nil {
 		t.Fatalf("list production changes: %v", err)
@@ -95,5 +98,15 @@ func TestProductionBaselineDetectsPassRateCriterionAndRouteSteps(t *testing.T) {
 		if !found {
 			t.Errorf("missing change point %q in %#v", metric, points)
 		}
+	}
+	var fixedChecks, criterionChecks, alertingChecks, retriedChecks int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE detector_kind='production_fixed'),
+	 count(*) FILTER (WHERE detector_kind='production_criterion'),count(*) FILTER (WHERE first_alert_at IS NOT NULL),
+	 count(*) FILTER (WHERE detector_kind='production_fixed' AND attempt=2)
+	 FROM eval_detector_check_receipts WHERE user_id=$1::uuid AND target_day=$2::date AND status='success'`, userID, observedDay).Scan(&fixedChecks, &criterionChecks, &alertingChecks, &retriedChecks); err != nil {
+		t.Fatalf("read detector check receipts: %v", err)
+	}
+	if fixedChecks != 2 || criterionChecks != 1 || alertingChecks < 1 || retriedChecks != 2 {
+		t.Errorf("detector receipts fixed=%d criterion=%d first-alert=%d retried=%d, want 2/1/at-least-1/2", fixedChecks, criterionChecks, alertingChecks, retriedChecks)
 	}
 }

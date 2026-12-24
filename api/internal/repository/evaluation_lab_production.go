@@ -328,6 +328,7 @@ func (r *EvaluationLabProductionRepo) DetectChanges(ctx context.Context, userID 
 
 func (r *EvaluationLabProductionRepo) DetectChangesAsOf(ctx context.Context, userID string, day, cutoff time.Time) error {
 	localDay := day.In(evaluationReportingZone).Format(time.DateOnly)
+	checkStarted := time.Now().UTC()
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -444,7 +445,11 @@ func (r *EvaluationLabProductionRepo) DetectChangesAsOf(ctx context.Context, use
 			}
 		}
 		if p.provider != "routing" {
-			if err := r.detectCriterionChanges(ctx, tx, userID, p.id, seriesKey, baselineID, baselineUnknown, baselineCriteria, p.criteria, day); err != nil {
+			criterionAlert, err := r.detectCriterionChanges(ctx, tx, userID, p.id, seriesKey, baselineID, baselineUnknown, baselineCriteria, p.criteria, day)
+			if err != nil {
+				return err
+			}
+			if err := upsertEvalDetectorCheckReceipt(ctx, tx, userID, localDay, "production_criterion", seriesKey, &p.id, p.revision, &baselineID, evalDetectorRuleVersion("criterion-v1", rules.Allowance, rules.Threshold), "success", "", criterionAlert, checkStarted); err != nil {
 				return err
 			}
 		}
@@ -453,6 +458,9 @@ func (r *EvaluationLabProductionRepo) DetectChangesAsOf(ctx context.Context, use
 			return err
 		}
 		if metric == "" {
+			if err := upsertEvalDetectorCheckReceipt(ctx, tx, userID, localDay, "production_fixed", seriesKey, &p.id, p.revision, &baselineID, evalDetectorRuleVersion("cusum-v1", rules.Allowance, rules.Threshold), "success", "", false, checkStarted); err != nil {
+				return err
+			}
 			continue
 		}
 		existing, err := tx.Exec(ctx, `UPDATE eval_change_points SET
@@ -467,6 +475,9 @@ func (r *EvaluationLabProductionRepo) DetectChangesAsOf(ctx context.Context, use
 			return err
 		}
 		if existing.RowsAffected() > 0 {
+			if err := upsertEvalDetectorCheckReceipt(ctx, tx, userID, localDay, "production_fixed", seriesKey, &p.id, p.revision, &baselineID, evalDetectorRuleVersion("cusum-v1", rules.Allowance, rules.Threshold), "success", "", true, checkStarted); err != nil {
+				return err
+			}
 			continue
 		}
 		startDay := day.In(time.FixedZone("JST", 9*60*60))
@@ -493,6 +504,9 @@ func (r *EvaluationLabProductionRepo) DetectChangesAsOf(ctx context.Context, use
 		if _, err := tx.Exec(ctx, `INSERT INTO eval_change_points(user_id,signal_source,series_key,metric_key,baseline_id,detector_version,algorithm,direction,suspected_start_day,last_normal_day,signal_day_id,pre_rate,post_rate,delta_pp,sample_count,evidence_snapshot,confidence_status,dedupe_key,data_gap)
 		 VALUES($1::uuid,'production',$2,$3::text,$4::uuid,'cusum-v1',CASE WHEN $3::text LIKE '%cusum' THEN 'cusum' ELSE 'step' END,$5,$6::date,$17::date,$7::uuid,$8,$9,$10,$11,jsonb_build_object('baseline_id',$4::uuid,'baseline_days',$12::int,'baseline_sample_count',$13::int,'baseline_config_unknown',$14::boolean,'current_rate',$9::float8,'observation_revision',$18::int,'observed_local_date',$19::text,'detection_delay_days',$20::int,'cusum_allowance',$22::float8,'cusum_threshold',$23::float8,'severity',CASE WHEN $3 LIKE '%large_shift' THEN 'critical' ELSE 'warning' END),$15,$16,$21)
 		 ON CONFLICT(dedupe_key) DO NOTHING`, userID, seriesKey, metric, baselineID, direction, startDate, p.id, baselineRate, p.rate, delta*100, p.n, baselineDays, baselineSamples, baselineUnknown, confidence, dedupe, dateString(window.LastNormal), p.revision, localDay, lag, window.HasGap, rules.Allowance, rules.Threshold); err != nil {
+			return err
+		}
+		if err := upsertEvalDetectorCheckReceipt(ctx, tx, userID, localDay, "production_fixed", seriesKey, &p.id, p.revision, &baselineID, evalDetectorRuleVersion("cusum-v1", rules.Allowance, rules.Threshold), "success", "", true, checkStarted); err != nil {
 			return err
 		}
 	}

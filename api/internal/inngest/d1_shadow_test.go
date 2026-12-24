@@ -2,6 +2,7 @@ package inngest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -138,6 +139,7 @@ func TestD1ShadowObservationKeepsFailedRequestBeforeSuccess(t *testing.T) {
 		return &service.JevEvaluation{}, nil
 	}}
 	var statuses []string
+	var confirmed []d1ShadowRequestStepReceipt
 	result, err := runD1ShadowChecksObserved(context.Background(), config, "key", func(context.Context, string, time.Duration) {}, func(_ context.Context, attempt int) func(string, int, int, int, ...string) {
 		return func(status string, processed, succeeded, failed int, codes ...string) {
 			statuses = append(statuses, status)
@@ -148,9 +150,38 @@ func TestD1ShadowObservationKeepsFailedRequestBeforeSuccess(t *testing.T) {
 				t.Fatalf("unexpected failure codes: %v", codes)
 			}
 		}
+	}, func(requestNumber int) int { return requestNumber*1000 + 7 }, func(_ context.Context, receipt *d1ShadowRequestStepReceipt) {
+		confirmed = append(confirmed, *receipt)
 	})
-	if err != nil || result.Evaluation == nil || len(statuses) != 2 || statuses[0] != "failed" || statuses[1] != "succeeded" {
-		t.Fatalf("result=%#v err=%v statuses=%v", result, err, statuses)
+	if err != nil || result.Evaluation == nil || len(statuses) != 2 || statuses[0] != "failed" || statuses[1] != "succeeded" || len(confirmed) != 2 {
+		t.Fatalf("result=%#v err=%v statuses=%v confirmed=%+v", result, err, statuses, confirmed)
+	}
+	if confirmed[0].Attempt != 1007 || confirmed[0].Status != "failed" || confirmed[0].FailedTargets != 1 ||
+		confirmed[1].Attempt != 2007 || confirmed[1].Status != "succeeded" || confirmed[1].SucceededTargets != 1 {
+		t.Fatalf("durable confirmations lost original attempt or outcome: %+v", confirmed)
+	}
+}
+
+func TestD1ShadowStepReceiptConfirmsOnlyKnownDurableOutcomes(t *testing.T) {
+	calls := 0
+	confirm := func(_ context.Context, receipt *d1ShadowRequestStepReceipt) {
+		calls++
+		if receipt.Attempt != 1002 || receipt.Status != "failed" || receipt.ProcessedTargets != 1 || receipt.FailedTargets != 1 ||
+			len(receipt.ErrorCodes) != 2 || receipt.ErrorCodes[0] != "shadow_evaluation_failed" || receipt.ErrorCodes[1] != "shadow_timeout" {
+			t.Fatalf("unsafe or incomplete receipt result: %+v", receipt)
+		}
+	}
+	result := &d1ShadowAttemptResult{Receipt: &d1ShadowRequestStepReceipt{Attempt: 1002, Status: "failed", ProcessedTargets: 1, FailedTargets: 1,
+		ErrorCodes: []string{"shadow_evaluation_failed", "shadow_timeout"}}}
+	confirmD1ShadowStepResult(context.Background(), result, confirm)
+	var legacyCached d1ShadowAttemptResult
+	if err := json.Unmarshal([]byte(`{"result":{"skipped":true}}`), &legacyCached); err != nil {
+		t.Fatal(err)
+	}
+	confirmD1ShadowStepResult(context.Background(), &legacyCached, confirm)
+	confirmD1ShadowStepResult(context.Background(), nil, confirm)
+	if calls != 1 {
+		t.Fatalf("confirm called for %d outcomes, want only the outcome that carries a receipt", calls)
 	}
 }
 

@@ -216,6 +216,8 @@ type evalLabAuditReplayEvidence struct {
 	RuleVersion                  string    `json:"rule_version"`
 	From                         string    `json:"from"`
 	To                           string    `json:"to"`
+	BaselineFrom                 string    `json:"baseline_from"`
+	BaselineTo                   string    `json:"baseline_to"`
 	AsOf                         time.Time `json:"report_as_of"`
 	SavedAt                      time.Time `json:"saved_at"`
 	RecordedDays                 *int      `json:"recorded_days"`
@@ -226,21 +228,24 @@ type evalLabAuditReplayEvidence struct {
 	DetectorComparisons          int       `json:"detector_comparisons"`
 	IncidentEvaluableComparisons int       `json:"incident_evaluable_comparisons"`
 	QuietEvaluableComparisons    int       `json:"quiet_evaluable_comparisons"`
+	PerformanceStatus            string    `json:"performance_status"`
+	GoldenObservations           *int      `json:"golden_observations,omitempty"`
 }
 
 func evalLabAuditReplay(ctx context.Context, tx pgx.Tx, user string, w EvalLabAuditWindow) (string, string, any, error) {
 	var e evalLabAuditReplayEvidence
 	err := tx.QueryRow(ctx, `SELECT coalesce(summary->>'source',''),coalesce(summary->>'rule_version',''),period_start::text,
-		period_end::text,as_of,created_at,
+		period_end::text,coalesce(summary->>'baseline_start',''),coalesce(summary->>'baseline_end',''),as_of,created_at,
 		CASE WHEN jsonb_typeof(summary->'recorded_days')='number' THEN (summary->>'recorded_days')::int END,
 		CASE WHEN jsonb_typeof(summary->'reconstructed_days')='number' THEN (summary->>'reconstructed_days')::int END,
 		CASE WHEN jsonb_typeof(summary->'no_observation_days')='number' THEN (summary->>'no_observation_days')::int END,
         coalesce(summary->'study'='true'::jsonb,false),
         (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(summary->'detector_comparisons')='array' THEN summary->'detector_comparisons' ELSE '[]'::jsonb END)),
         (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(summary->'detector_comparisons')='array' THEN summary->'detector_comparisons' ELSE '[]'::jsonb END) cmp WHERE cmp->>'detection_status' IN ('detected','not_detected')),
-        (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(summary->'detector_comparisons')='array' THEN summary->'detector_comparisons' ELSE '[]'::jsonb END) cmp WHERE cmp->>'quiet_status'='evaluated')
+        (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(summary->'detector_comparisons')='array' THEN summary->'detector_comparisons' ELSE '[]'::jsonb END) cmp WHERE cmp->>'quiet_status'='evaluated'),
+		CASE WHEN jsonb_typeof(summary->'golden_observations')='number' THEN (summary->>'golden_observations')::int END
         FROM eval_backtest_reports WHERE user_id=$1 AND created_at<=$2 ORDER BY created_at DESC,id DESC LIMIT 1`, user, w.AsOf).
-		Scan(&e.Source, &e.RuleVersion, &e.From, &e.To, &e.AsOf, &e.SavedAt, &e.RecordedDays, &e.ReconstructedDays, &e.NoObservationDays, &e.DetectorStudy, &e.DetectorComparisons, &e.IncidentEvaluableComparisons, &e.QuietEvaluableComparisons)
+		Scan(&e.Source, &e.RuleVersion, &e.From, &e.To, &e.BaselineFrom, &e.BaselineTo, &e.AsOf, &e.SavedAt, &e.RecordedDays, &e.ReconstructedDays, &e.NoObservationDays, &e.DetectorStudy, &e.DetectorComparisons, &e.IncidentEvaluableComparisons, &e.QuietEvaluableComparisons, &e.GoldenObservations)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "unknown", "no_saved_backtest_report", nil, nil
 	}
@@ -257,6 +262,7 @@ func evalLabAuditReplay(ctx context.Context, tx pgx.Tx, user string, w EvalLabAu
 		observed := *e.RecordedDays + *e.ReconstructedDays
 		e.ObservationCoverage = evaluationFraction(observed, observed+*e.NoObservationDays)
 	}
+	e.PerformanceStatus = "unknown"
 	switch e.Source {
 	case "mock", "unknown", "no_observations":
 		return "unknown", "saved_backtest_without_verifiable_operational_observations", e, nil
@@ -267,6 +273,17 @@ func evalLabAuditReplay(ctx context.Context, tx pgx.Tx, user string, w EvalLabAu
 		if e.DetectorStudy && e.IncidentEvaluableComparisons == 0 {
 			return "unknown", "saved_detector_study_incident_not_evaluable", e, nil
 		}
+		if !e.DetectorStudy {
+			return "unknown", "saved_replay_is_diagnostic_only", e, nil
+		}
+		if e.QuietEvaluableComparisons == 0 {
+			return "unknown", "saved_detector_study_quiet_not_evaluable", e, nil
+		}
+		if e.IncidentEvaluableComparisons < e.DetectorComparisons || e.QuietEvaluableComparisons < e.DetectorComparisons {
+			e.PerformanceStatus = "partially_evaluable"
+			return "unknown", "saved_detector_study_partially_evaluable", e, nil
+		}
+		e.PerformanceStatus = "evaluable"
 		return "healthy", "saved_backtest_evidence_available", e, nil
 	}
 }

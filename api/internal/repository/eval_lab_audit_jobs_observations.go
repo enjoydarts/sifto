@@ -17,6 +17,7 @@ type evalLabJobObservation struct {
 	succeeded, failed          int
 	attempts, retries          int
 	running, expired           int
+	reconciled                 int
 	noops, successes, failures int
 	partials                   int
 	errors                     map[string]int
@@ -84,6 +85,7 @@ func (r evalLabJobObservations) apply(entry *EvalLabAuditJobEntry, asOf time.Tim
 		entry.SucceededTargets, entry.FailedTargets = &o.succeeded, &o.failed
 	}
 	entry.AttemptCount, entry.RetryCount, entry.ExpiredRuns, entry.ExpiredObservations = &o.attempts, &o.retries, &o.expired, &o.expired
+	entry.ReconciledObservations = &o.reconciled
 	entry.ErrorCodeCounts = &o.errors
 }
 
@@ -102,7 +104,7 @@ func loadEvalLabJobObservations(ctx context.Context, tx pgx.Tx, user string, w E
 		var o evalLabJobObservation
 		if err := rows.Scan(&key.day, &key.job, &o.firstStart, &o.lastStart, &o.lastFinish, &o.lastSuccess,
 			&o.runID, &o.planned, &o.processed, &o.succeeded, &o.failed, &o.attempts, &o.retries,
-			&o.running, &o.expired, &o.noops, &o.successes, &o.failures, &o.partials, &o.errors); err != nil {
+			&o.running, &o.expired, &o.reconciled, &o.noops, &o.successes, &o.failures, &o.partials, &o.errors); err != nil {
 			return out, err
 		}
 		out.buckets[key] = o
@@ -142,6 +144,7 @@ WITH observed AS MATERIALIZED (
 		count(*) AS attempts,count(*)-count(DISTINCT run_key) AS retries,
 		count(*) FILTER (WHERE rank=1 AND state='running') AS running,
 		count(*) FILTER (WHERE rank=1 AND state='expired') AS expired,
+		count(*) FILTER (WHERE rank=1 AND finished_at<=$4 AND finish_source='durable_step_result') AS reconciled,
 		count(*) FILTER (WHERE rank=1 AND state='noop') AS noops,
 		count(*) FILTER (WHERE rank=1 AND state='succeeded') AS successes,
 		count(*) FILTER (WHERE rank=1 AND state='failed') AS failures,
@@ -149,7 +152,7 @@ WITH observed AS MATERIALIZED (
 	FROM observed GROUP BY day,job_name
 )
 SELECT summary.day::text,summary.job_name,first_start,last_start,last_finish,last_success,run_id,
-	planned,processed,succeeded,failed,attempts,retries,running,expired,noops,successes,failures,partials,
+	planned,processed,succeeded,failed,attempts,retries,running,expired,reconciled,noops,successes,failures,partials,
 	COALESCE(errors.counts,'{}'::jsonb)
 FROM summary LEFT JOIN errors USING(day,job_name)`
 
@@ -160,6 +163,7 @@ type evalLabJobHealthEvidence struct {
 	PartialOrFailedJobDays  int            `json:"partial_or_failed_job_days"`
 	ExpiredRuns             int            `json:"expired_runs"`
 	ExpiredObservations     int            `json:"expired_observations"`
+	ReconciledObservations  int            `json:"reconciled_observations"`
 	RunningRuns             int            `json:"running_runs"`
 	Attempts                int            `json:"attempts"`
 	Retries                 int            `json:"retries"`
@@ -196,6 +200,7 @@ func evalLabAuditJobExecution(ctx context.Context, tx pgx.Tx, user string, w Eva
 			e.ObservedJobDays++
 			e.ExpiredRuns += o.expired
 			e.ExpiredObservations += o.expired
+			e.ReconciledObservations += o.reconciled
 			e.RunningRuns += o.running
 			e.Attempts += o.attempts
 			e.Retries += o.retries

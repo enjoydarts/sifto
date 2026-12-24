@@ -360,6 +360,24 @@ type EvalProductionBaseline = {
   logs_per_100_articles?: number;
 };
 
+type EvalProductionPairBaseline = {
+  id: string;
+  evaluation_type: string;
+  series_key: string;
+  a_baseline_id: string;
+  b_baseline_id: string;
+  period_start: string;
+  period_end: string;
+  day_count: number;
+  sample_count: number;
+  disagreement_count: number;
+  disagreement_rate: number;
+  status: string;
+  created_at: string;
+  reviewed_at: string | null;
+  review_reason: string | null;
+};
+
 const evalLabDateQuery = (start?: string, end?: string) => {
   const query = new URLSearchParams();
   if (start) query.set("start_date", start);
@@ -1423,6 +1441,8 @@ export const api = {
   getEvalEscalationWorkload: (start?: string) => apiFetch<EvalReviewWorkloadDay[]>(`/admin/eval-lab/escalation-workload${evalLabDateQuery(start)}`),
   resolveEvalAlert: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/alerts/${id}/resolve`, { method: "POST", body: JSON.stringify({ reason }) }),
   getEvalLeadingBaselines: () => apiFetch<EvalProductionBaseline[]>("/admin/eval-lab/leading-baselines"),
+  getEvalProductionPairBaselines: () => apiFetch<EvalProductionPairBaseline[]>("/admin/eval-lab/production-pair-baselines"),
+  reviewEvalProductionPairBaseline: (id: string, action: "approve" | "reject", reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/production-pair-baselines/${id}/${action}`, { method: "POST", body: JSON.stringify({ reason }) }),
   createEvalLeadingBaseline: (start: string, end: string, body: { evaluation_type: string; provider: string; model_id: string; comparison_fingerprint: string }) => apiFetch<{ id: string; status: string }>(`/admin/eval-lab/leading-baselines?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`, { method: "POST", body: JSON.stringify(body) }),
   approveEvalLeadingBaseline: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/leading-baselines/${id}/approve`, { method: "POST", body: JSON.stringify({ reason }) }),
   restoreEvalLeadingBaseline: (id: string, reason: string) => apiFetch<{ ok: boolean }>(`/admin/eval-lab/leading-baselines/${id}/restore`, { method: "POST", body: JSON.stringify({ reason }) }),

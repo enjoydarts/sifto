@@ -3,7 +3,9 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -311,18 +313,186 @@ type productionPairDetection struct {
 	Kind, Series, ABaseline, BBaseline string
 	Current, Prior, Baseline           float64
 	Count                              int
+	PairBaseline                       *string
 }
 
-// Only overlapping, explicitly adopted evaluator baseline periods may supply
-// the paired disagreement reference. No active baseline is manufactured from
-// recent telemetry.
+type ProductionPairBaseline struct {
+	ID                string     `json:"id"`
+	EvaluationType    string     `json:"evaluation_type"`
+	SeriesKey         string     `json:"series_key"`
+	ABaselineID       string     `json:"a_baseline_id"`
+	BBaselineID       string     `json:"b_baseline_id"`
+	PeriodStart       time.Time  `json:"period_start"`
+	PeriodEnd         time.Time  `json:"period_end"`
+	DayCount          int        `json:"day_count"`
+	SampleCount       int        `json:"sample_count"`
+	DisagreementCount int        `json:"disagreement_count"`
+	DisagreementRate  float64    `json:"disagreement_rate"`
+	Status            string     `json:"status"`
+	CreatedAt         time.Time  `json:"created_at"`
+	ReviewedAt        *time.Time `json:"reviewed_at"`
+	ReviewReason      *string    `json:"review_reason"`
+	RetiredAt         *time.Time `json:"retired_at,omitempty"`
+	RetirementReason  *string    `json:"retirement_reason,omitempty"`
+}
+
+var ErrProductionPairBaselineConflict = errors.New("pair baseline fixed references are no longer active")
+
+func (r *EvaluationLabProductionRepo) ListProductionPairBaselines(ctx context.Context, user string) ([]ProductionPairBaseline, error) {
+	rows, err := r.db.Query(ctx, `SELECT id::text,evaluation_type,series_key,a_baseline_id::text,b_baseline_id::text,
+		period_start,period_end,day_count,sample_count,disagreement_count,disagreement_rate,status,created_at,reviewed_at,review_reason,retired_at,retirement_reason
+		FROM eval_production_pair_baselines WHERE user_id=$1::uuid ORDER BY created_at DESC LIMIT 250`, user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]ProductionPairBaseline, 0)
+	for rows.Next() {
+		var b ProductionPairBaseline
+		if err := rows.Scan(&b.ID, &b.EvaluationType, &b.SeriesKey, &b.ABaselineID, &b.BBaselineID,
+			&b.PeriodStart, &b.PeriodEnd, &b.DayCount, &b.SampleCount, &b.DisagreementCount, &b.DisagreementRate,
+			&b.Status, &b.CreatedAt, &b.ReviewedAt, &b.ReviewReason, &b.RetiredAt, &b.RetirementReason); err != nil {
+			return nil, err
+		}
+		result = append(result, b)
+	}
+	return result, rows.Err()
+}
+
+func (r *EvaluationLabProductionRepo) ReviewProductionPairBaseline(ctx context.Context, user, id string, actor *string, approve bool, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if actor == nil || *actor == "" || reason == "" || len(reason) > 2000 {
+		return fmt.Errorf("an administrator and a reason are required to review a pair baseline")
+	}
+	status, action := "rejected", "production_pair_baseline_rejected"
+	if approve {
+		status, action = "active", "production_pair_baseline_approved"
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('sifto-production-eval:' || $1::text,0))`, user); err != nil {
+		return err
+	}
+	var evaluationType, series string
+	if err := tx.QueryRow(ctx, `SELECT evaluation_type,series_key FROM eval_production_pair_baselines
+		WHERE id=$1::uuid AND user_id=$2::uuid AND status='pending_review' FOR UPDATE`, id, user).Scan(&evaluationType, &series); err != nil {
+		return err
+	}
+	if approve {
+		var matching int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM eval_production_pair_baselines p
+			JOIN eval_production_baselines a ON a.id=p.a_baseline_id AND a.user_id=p.user_id AND a.status='active' AND a.approved_by IS NOT NULL
+			JOIN eval_production_baselines b ON b.id=p.b_baseline_id AND b.user_id=p.user_id AND b.status='active' AND b.approved_by IS NOT NULL
+			WHERE p.id=$1::uuid AND p.user_id=$2::uuid AND p.status='pending_review'
+			AND a.provider='d1' AND b.provider='jev' AND a.evaluation_type=p.evaluation_type AND b.evaluation_type=p.evaluation_type`, id, user).Scan(&matching); err != nil {
+			return err
+		}
+		if matching != 1 {
+			return ErrProductionPairBaselineConflict
+		}
+		if _, err := tx.Exec(ctx, `UPDATE eval_production_pair_baselines SET status='retired',retired_at=now(),
+			retirement_reason='superseded by an approved pair baseline'
+			WHERE user_id=$1::uuid AND evaluation_type=$2 AND series_key=$3 AND status='active'`, user, evaluationType, series); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE eval_production_pair_baselines SET status=$3,reviewed_at=now(),reviewed_by=$4::uuid,review_reason=$5
+		WHERE id=$1::uuid AND user_id=$2::uuid AND status='pending_review'`, id, user, status, *actor, reason); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO eval_audit(user_id,action,details) VALUES($1::uuid,$2,
+		jsonb_build_object('pair_baseline_id',$3::uuid,'reason',$4::text,'actor_id',$5::uuid))`, user, action, id, reason, *actor); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// createPairBaselineCandidates learns a separate paired reference from
+// comparable days in the exact active evaluator series. It never updates the
+// fixed evaluator baselines or activates the pair candidate.
+func createPairBaselineCandidates(ctx context.Context, tx pgx.Tx, user, day string, cutoff time.Time) error {
+	// A pair candidate is tied to both exact fixed-baseline IDs. Retire its
+	// review/active state when either reference rotates, but keep its immutable
+	// learning window and review history for audit.
+	if _, err := tx.Exec(ctx, `WITH retired AS (
+		UPDATE eval_production_pair_baselines p SET status='retired',retired_at=now(),
+			retirement_reason='fixed evaluator baseline reference is no longer active'
+		WHERE p.user_id=$1 AND p.status IN ('pending_review','active')
+		AND NOT EXISTS (SELECT 1 FROM eval_production_baselines a WHERE a.id=p.a_baseline_id AND a.user_id=p.user_id
+			AND a.status='active' AND a.approved_by IS NOT NULL AND a.provider='d1' AND a.evaluation_type=p.evaluation_type
+			AND a.metric_key='pass_rate' AND a.baseline_kind='fixed_condition' AND NOT a.config_unknown)
+		OR (p.user_id=$1 AND p.status IN ('pending_review','active') AND NOT EXISTS (
+			SELECT 1 FROM eval_production_baselines b WHERE b.id=p.b_baseline_id AND b.user_id=p.user_id
+			AND b.status='active' AND b.approved_by IS NOT NULL AND b.provider='jev' AND b.evaluation_type=p.evaluation_type
+			AND b.metric_key='pass_rate' AND b.baseline_kind='fixed_condition' AND NOT b.config_unknown))
+		RETURNING user_id,id
+	)
+	INSERT INTO eval_audit(user_id,action,details)
+	SELECT user_id,'production_pair_baseline_retired',jsonb_build_object('pair_baseline_id',id,'reason','fixed evaluator baseline reference is no longer active')
+	FROM retired`, user); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `
+		WITH latest AS (
+		 SELECT local_date,max(as_of) AS as_of FROM eval_pair_day_snapshots WHERE user_id=$1
+		 AND local_date<=$2::date AND as_of<=$3 GROUP BY local_date
+		), active AS (
+		 SELECT a.id AS aid,b.id AS bid,a.evaluation_type,a.model_id AS am,b.model_id AS bm,
+			a.comparison_fingerprint AS ac,b.comparison_fingerprint AS bc,
+			a.period_start AS a_day,b.period_start AS b_day,a.period_end AS a_end,b.period_end AS b_end
+		 FROM eval_production_baselines a JOIN eval_production_baselines b
+		 ON b.user_id=a.user_id AND b.evaluation_type=a.evaluation_type AND b.status='active' AND b.activated_at<=$3 AND b.approved_by IS NOT NULL
+		 AND b.provider='jev' AND b.metric_key='pass_rate' AND b.baseline_kind='fixed_condition' AND NOT b.config_unknown
+		 WHERE a.user_id=$1 AND a.status='active' AND a.activated_at<=$3 AND a.approved_by IS NOT NULL
+		 AND a.provider='d1' AND a.metric_key='pass_rate'
+		 AND a.baseline_kind='fixed_condition' AND NOT a.config_unknown
+		), eligible AS (
+		 SELECT x.*,p.local_date,p.metrics,
+			md5(jsonb_build_array(x.am,x.bm,x.ac,x.bc)::text) AS pair_series
+		 FROM active x JOIN latest l ON true JOIN eval_evaluator_pair_days_v31 p
+		 ON p.user_id=$1 AND p.local_date=l.local_date AND p.as_of=l.as_of
+		 AND p.evaluation_type=x.evaluation_type AND p.series_key=md5(jsonb_build_array(x.am,x.bm,x.ac,x.bc)::text)
+		 WHERE p.local_date>=greatest(x.a_day,x.b_day) AND p.metrics->>'comparison_status'='comparable'
+	 ), grouped AS (
+		 SELECT aid,bid,evaluation_type,pair_series,min(local_date) AS first_day,max(local_date) AS last_day,
+			count(*) AS days,sum((metrics->>'valid_pairs')::int) AS samples,
+			sum((metrics->>'a_only_pass')::int+(metrics->>'b_only_pass')::int) AS disagreements
+		 FROM eligible GROUP BY aid,bid,evaluation_type,pair_series HAVING count(*)>=7 AND sum((metrics->>'valid_pairs')::int)>=700
+	 )
+	 INSERT INTO eval_production_pair_baselines(user_id,evaluation_type,series_key,a_baseline_id,b_baseline_id,
+		period_start,period_end,day_count,sample_count,disagreement_count,disagreement_rate)
+	 SELECT $1,g.evaluation_type,g.pair_series,g.aid,g.bid,g.first_day,g.last_day,g.days,g.samples,g.disagreements,
+		g.disagreements::float8/nullif(g.samples,0) FROM grouped g
+	 WHERE NOT EXISTS (SELECT 1 FROM eval_production_pair_baselines old WHERE old.user_id=$1
+		AND old.evaluation_type=g.evaluation_type AND old.series_key=g.pair_series
+		AND old.a_baseline_id=g.aid AND old.b_baseline_id=g.bid AND old.status IN ('pending_review','active'))
+	 AND NOT EXISTS (SELECT 1 FROM eval_production_pair_baselines rejected WHERE rejected.user_id=$1
+		AND rejected.evaluation_type=g.evaluation_type AND rejected.series_key=g.pair_series
+		AND rejected.a_baseline_id=g.aid AND rejected.b_baseline_id=g.bid
+		AND rejected.period_start=g.first_day AND rejected.period_end=g.last_day AND rejected.status='rejected')
+	 AND NOT EXISTS (SELECT 1 FROM eligible old WHERE old.aid=g.aid AND old.bid=g.bid AND old.evaluation_type=g.evaluation_type
+		AND old.pair_series=g.pair_series AND old.local_date BETWEEN greatest(old.a_day,old.b_day) AND least(old.a_end,old.b_end)
+		GROUP BY old.aid,old.bid,old.evaluation_type,old.pair_series HAVING count(*)>=7)
+	 ON CONFLICT DO NOTHING`, user, day, cutoff)
+	return err
+}
+
+// Preserve the original approved-overlap reference when it has enough paired
+// days. A separate pair candidate supplies the reference only after approval.
 func detectProductionPairChanges(ctx context.Context, tx pgx.Tx, user, day string, cutoff time.Time) error {
+	if err := createPairBaselineCandidates(ctx, tx, user, day, cutoff); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `
         WITH latest AS (SELECT local_date,max(as_of) AS as_of FROM eval_pair_day_snapshots WHERE user_id=$1 AND local_date<=$2::date AND as_of<=$3 GROUP BY local_date),
         pair_days AS (SELECT p.* FROM eval_evaluator_pair_days_v31 p JOIN latest USING(local_date,as_of) WHERE p.user_id=$1)
 		SELECT d.evaluation_type,d.series_key,a.id::text,b.id::text,
-			(d.metrics->>'disagreement_rate')::float8,(y.metrics->>'disagreement_rate')::float8,ref.rate,
-			(d.metrics->>'valid_pairs')::int
+			(d.metrics->>'disagreement_rate')::float8,(y.metrics->>'disagreement_rate')::float8,
+			CASE WHEN ref.days>=7 THEN ref.rate ELSE pb.disagreement_rate END,
+			(d.metrics->>'valid_pairs')::int,pb.id::text
 		FROM pair_days d
 		JOIN pair_days y ON y.user_id=d.user_id AND y.evaluation_type=d.evaluation_type
 			AND y.series_key=d.series_key AND y.local_date=d.local_date-1
@@ -332,6 +502,9 @@ func detectProductionPairChanges(ctx context.Context, tx pgx.Tx, user, day strin
 		JOIN eval_production_baselines b ON b.user_id=d.user_id AND b.status='active' AND b.activated_at<=$3 AND b.approved_by IS NOT NULL AND b.baseline_kind='fixed_condition' AND b.metric_key='pass_rate' AND NOT b.config_unknown
 			AND b.evaluation_type=d.evaluation_type AND b.provider='jev' AND b.model_id=d.metrics->>'b_model'
 			AND b.comparison_fingerprint=d.metrics->>'b_fingerprint'
+		LEFT JOIN eval_production_pair_baselines pb ON pb.user_id=d.user_id AND pb.evaluation_type=d.evaluation_type
+			AND pb.series_key=d.series_key AND pb.a_baseline_id=a.id AND pb.b_baseline_id=b.id
+			AND pb.status='active' AND pb.reviewed_at<=$3
 		CROSS JOIN LATERAL (
 			SELECT count(*) AS days, sum((p.metrics->>'a_only_pass')::int+(p.metrics->>'b_only_pass')::int)::float8 /
 				nullif(sum((p.metrics->>'valid_pairs')::int),0) AS rate
@@ -340,14 +513,16 @@ func detectProductionPairChanges(ctx context.Context, tx pgx.Tx, user, day strin
 			  AND p.local_date BETWEEN greatest(a.period_start,b.period_start) AND least(a.period_end,b.period_end)
 			  AND p.metrics->>'comparison_status'='comparable'
 		) ref
-		WHERE d.user_id=$1 AND d.local_date=$2::date AND d.local_date-1>greatest(a.period_end,b.period_end) AND ref.days>=7
+		WHERE d.user_id=$1 AND d.local_date=$2::date
+		  AND ((ref.days>=7 AND d.local_date-1>greatest(a.period_end,b.period_end))
+		    OR (pb.id IS NOT NULL AND d.local_date-1>pb.period_end))
 		  AND d.metrics->>'comparison_status'='comparable' AND y.metrics->>'comparison_status'='comparable'`, user, day, cutoff)
 	if err != nil {
 		return err
 	}
 	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (productionPairDetection, error) {
 		var p productionPairDetection
-		err := row.Scan(&p.Kind, &p.Series, &p.ABaseline, &p.BBaseline, &p.Current, &p.Prior, &p.Baseline, &p.Count)
+		err := row.Scan(&p.Kind, &p.Series, &p.ABaseline, &p.BBaseline, &p.Current, &p.Prior, &p.Baseline, &p.Count, &p.PairBaseline)
 		return p, err
 	})
 	if err != nil {
@@ -357,6 +532,9 @@ func detectProductionPairChanges(ctx context.Context, tx pgx.Tx, user, day strin
 		delta, prior := p.Current-p.Baseline, p.Prior-p.Baseline
 		series := "production-pair:v3.1:" + p.Kind + ":" + p.Series + ":" + p.ABaseline + ":" + p.BBaseline
 		if !sameProductionDirection(delta, prior, .10) {
+			if err := upsertEvalDetectorCheckReceipt(ctx, tx, user, day, "production_pair", series, nil, 0, p.PairBaseline, "paired-v3.1", "success", "threshold_not_reached", false, cutoff); err != nil {
+				return err
+			}
 			if delta > -.10 && delta < .10 && prior > -.10 && prior < .10 {
 				if _, err := tx.Exec(ctx, `UPDATE eval_change_points SET state='resolved',state_updated_at=now(),
 					state_reason='two comparable pair days within ten percentage points',
@@ -378,6 +556,60 @@ func detectProductionPairChanges(ctx context.Context, tx pgx.Tx, user, day strin
 				'suspected',$2||':'||$4||':'||$5::text
 			WHERE NOT EXISTS (SELECT 1 FROM eval_change_points WHERE user_id=$1 AND series_key=$2 AND direction=$4 AND state<>'resolved')
 			ON CONFLICT(dedupe_key) DO NOTHING`, user, series, p.ABaseline, direction, day, p.Baseline, p.Current, delta*100, p.Count, p.BBaseline); err != nil {
+			return err
+		}
+		if err := upsertEvalDetectorCheckReceipt(ctx, tx, user, day, "production_pair", series, nil, 0, p.PairBaseline, "paired-v3.1", "success", "threshold_reached", true, cutoff); err != nil {
+			return err
+		}
+	}
+	// Record explicit no-op checks while the separate pair window is collecting,
+	// awaiting review, or has not yet reached its follow-up period. Missing rows
+	// otherwise leave the detector state unknown to the daily audit.
+	skippedRows, err := tx.Query(ctx, `
+		WITH latest AS (SELECT local_date,max(as_of) AS as_of FROM eval_pair_day_snapshots
+		 WHERE user_id=$1 AND local_date<=$2::date AND as_of<=$3 GROUP BY local_date),
+		pair_days AS (SELECT p.* FROM eval_evaluator_pair_days_v31 p JOIN latest USING(local_date,as_of) WHERE p.user_id=$1),
+		checks AS (
+		 SELECT d.evaluation_type,d.series_key,a.id::text AS aid,b.id::text AS bid,pb.id::text AS pair_id,
+			CASE WHEN pb.status='pending_review' THEN 'pair_baseline_pending_review'
+			 WHEN pb.status='active' THEN 'pair_baseline_followup_not_started'
+			 ELSE 'pair_learning_window_collecting' END AS reason
+		 FROM pair_days d JOIN pair_days y ON y.user_id=d.user_id AND y.evaluation_type=d.evaluation_type
+			AND y.series_key=d.series_key AND y.local_date=d.local_date-1
+		 JOIN eval_production_baselines a ON a.user_id=d.user_id AND a.status='active' AND a.activated_at<=$3 AND a.approved_by IS NOT NULL
+			AND a.baseline_kind='fixed_condition' AND a.metric_key='pass_rate' AND NOT a.config_unknown
+			AND a.evaluation_type=d.evaluation_type AND a.provider='d1' AND a.model_id=d.metrics->>'a_model' AND a.comparison_fingerprint=d.metrics->>'a_fingerprint'
+		 JOIN eval_production_baselines b ON b.user_id=d.user_id AND b.status='active' AND b.activated_at<=$3 AND b.approved_by IS NOT NULL
+			AND b.baseline_kind='fixed_condition' AND b.metric_key='pass_rate' AND NOT b.config_unknown
+			AND b.evaluation_type=d.evaluation_type AND b.provider='jev' AND b.model_id=d.metrics->>'b_model' AND b.comparison_fingerprint=d.metrics->>'b_fingerprint'
+		 LEFT JOIN eval_production_pair_baselines pb ON pb.user_id=d.user_id AND pb.evaluation_type=d.evaluation_type
+			AND pb.series_key=d.series_key AND pb.a_baseline_id=a.id AND pb.b_baseline_id=b.id AND pb.status IN ('pending_review','active')
+		 WHERE d.user_id=$1 AND d.local_date=$2::date AND d.metrics->>'comparison_status'='comparable'
+			AND y.metrics->>'comparison_status'='comparable'
+			AND (pb.status IS DISTINCT FROM 'active' OR d.local_date-1<=pb.period_end)
+			AND NOT EXISTS (SELECT 1 FROM pair_days ref WHERE ref.user_id=d.user_id AND ref.evaluation_type=d.evaluation_type
+				AND ref.series_key=d.series_key AND ref.local_date BETWEEN greatest(a.period_start,b.period_start) AND least(a.period_end,b.period_end)
+				AND ref.metrics->>'comparison_status'='comparable' GROUP BY ref.user_id,ref.evaluation_type,ref.series_key HAVING count(*)>=7)
+	 ) SELECT evaluation_type,series_key,aid,bid,pair_id,reason FROM checks`, user, day, cutoff)
+	if err != nil {
+		return err
+	}
+	type skippedPairCheck struct {
+		kind, series, aBaseline, bBaseline string
+		pairBaseline                       *string
+		reason                             string
+	}
+	skipped, err := pgx.CollectRows(skippedRows, func(row pgx.CollectableRow) (skippedPairCheck, error) {
+		var p skippedPairCheck
+		err := row.Scan(&p.kind, &p.series, &p.aBaseline, &p.bBaseline, &p.pairBaseline, &p.reason)
+		return p, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, p := range skipped {
+		series := "production-pair:v3.1:" + p.kind + ":" + p.series + ":" + p.aBaseline + ":" + p.bBaseline
+		if err := upsertEvalDetectorCheckReceipt(ctx, tx, user, day, "production_pair", series, nil, 0, p.pairBaseline, "paired-v3.1", "skipped", p.reason, false, cutoff); err != nil {
 			return err
 		}
 	}

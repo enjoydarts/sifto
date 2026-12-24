@@ -11,21 +11,23 @@ import (
 // Persist the shadow result separately so detector evidence never changes the
 // daily signal revision, existing alert state or delivery behavior.
 func recordProductionRollingShadow(ctx context.Context, tx pgx.Tx, user, day string, cutoff time.Time) error {
+	checkStarted := time.Now().UTC()
 	type point struct {
 		id, kind, provider, model, fingerprint string
+		baselineID                             *string
 		cutoff                                 time.Time
 		revision, count, minimum               int
 		rate                                   *float64
 		unknown, complete, fixedReady          bool
 	}
-	rows, err := tx.Query(ctx, `SELECT s.id::text,s.evaluation_type,s.provider,s.model_id,s.comparison_fingerprint,s.aggregated_at,s.revision,s.valid_count,s.pass_rate,s.config_unknown,s.aggregation_complete,coalesce(b.minimum_daily_count,100),coalesce(b.status='active' AND NOT b.config_unknown AND b.period_end<s.local_date,false)
+	rows, err := tx.Query(ctx, `SELECT s.id::text,s.evaluation_type,s.provider,s.model_id,s.comparison_fingerprint,s.aggregated_at,s.revision,s.valid_count,s.pass_rate,s.config_unknown,s.aggregation_complete,coalesce(b.minimum_daily_count,100),coalesce(b.status='active' AND NOT b.config_unknown AND b.period_end<s.local_date,false),b.id::text
 	 FROM eval_daily_signals s LEFT JOIN eval_production_baselines b ON b.id=s.baseline_id AND b.user_id=s.user_id WHERE s.user_id=$1 AND s.local_date=$2::date AND s.signal_source='production' AND s.provider<>'routing' AND s.aggregated_at<=$3`, user, day, cutoff)
 	if err != nil {
 		return err
 	}
 	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (point, error) {
 		var p point
-		err := row.Scan(&p.id, &p.kind, &p.provider, &p.model, &p.fingerprint, &p.cutoff, &p.revision, &p.count, &p.rate, &p.unknown, &p.complete, &p.minimum, &p.fixedReady)
+		err := row.Scan(&p.id, &p.kind, &p.provider, &p.model, &p.fingerprint, &p.cutoff, &p.revision, &p.count, &p.rate, &p.unknown, &p.complete, &p.minimum, &p.fixedReady, &p.baselineID)
 		return p, err
 	})
 	if err != nil {
@@ -90,6 +92,24 @@ func recordProductionRollingShadow(ctx context.Context, tx pgx.Tx, user, day str
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO eval_production_rolling_shadow(signal_day_id,revision,aggregation_cutoff,evidence) VALUES($1,$2,$3,jsonb_build_object('rolling_baseline',$4::jsonb,'fixed_status',$5::text,'hybrid_status',$6::text)) ON CONFLICT(signal_day_id,revision) DO NOTHING`, p.id, p.revision, p.cutoff, e, fixedStatus, hybridStatus)
 		if err != nil {
+			return err
+		}
+		rollingStatus, rollingReason, rollingAlert := "skipped", e.Status, false
+		if e.Status == "in_band" || e.Status == "candidate" {
+			rollingStatus, rollingReason, rollingAlert = "success", "", e.Status == "candidate"
+		}
+		if err := upsertEvalDetectorCheckReceipt(ctx, tx, user, day, "production_rolling", series, &p.id, p.revision, p.baselineID, rollingbaseline.AlgorithmVersion, rollingStatus, rollingReason, rollingAlert, checkStarted); err != nil {
+			return err
+		}
+		hybridStatus, hybridReason, hybridAlert := "skipped", fixedStatus, false
+		if fixedStatus == "comparable" {
+			hybridReason = e.Status
+			if e.Status == "in_band" || e.Status == "candidate" {
+				hybridStatus, hybridReason = "success", ""
+				hybridAlert = e.Status == "candidate"
+			}
+		}
+		if err := upsertEvalDetectorCheckReceipt(ctx, tx, user, day, "production_hybrid", series, &p.id, p.revision, p.baselineID, rollingbaseline.AlgorithmVersion, hybridStatus, hybridReason, hybridAlert, checkStarted); err != nil {
 			return err
 		}
 	}

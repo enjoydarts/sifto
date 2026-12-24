@@ -63,6 +63,8 @@ export default function EvalLabPage() {
   const [importPreview, setImportPreview] = useState<number | null>(null);
   const [workload, setWorkload] = useState<Awaited<ReturnType<typeof api.getEvalEscalationWorkload>>>([]);
   const [productionBaselines, setProductionBaselines] = useState<Awaited<ReturnType<typeof api.getEvalLeadingBaselines>>>([]);
+  const [productionPairBaselines, setProductionPairBaselines] = useState<Awaited<ReturnType<typeof api.getEvalProductionPairBaselines>>>([]);
+  const [pairBaselineLoadError, setPairBaselineLoadError] = useState("");
   const [period, setPeriod] = useState({ start: "", end: "" });
   const [workloadBaselineType, setWorkloadBaselineType] = useState("facts");
   const [baselines, setBaselines] = useState<Awaited<ReturnType<typeof api.getEvalBaselines>>>([]);
@@ -101,12 +103,20 @@ export default function EvalLabPage() {
       setAllowed(capability.can_manage_eval_lab);
       if (!capability.can_manage_eval_lab) return;
       const start = new Date(Date.now() + 9 * 3600000 - lookback * 86400000).toISOString().slice(0, 10);
-      const [datasetRows, targetRows, runRows, alertRows, signalRows, changePointRows, scheduleRow, leadingSettingsRow, baselineRows, upgradeRows, productionBaselineRows, workloadRows, channelSettings, deliveries, shadowReport, budget, delivery] = await Promise.all([
-        api.getEvalDatasets(), api.getEvalTargets(), api.getEvalRuns(), api.getEvalAlerts(), api.getEvalSignals(start), api.getEvalChangePoints(start), api.getEvalSchedule(), api.getEvalLeadingSettings(), api.getEvalBaselines(), api.getEvalUpgradeReviews(), api.getEvalLeadingBaselines(), api.getEvalEscalationWorkload(start), api.getEvalLabAlertChannels().catch(() => null), api.getEvalLabAlertDeliveries().catch(() => []), api.getEvalJevShadow().catch(() => null),
+      const pairBaselinePromise = api.getEvalProductionPairBaselines().then((rows) => {
+        setPairBaselineLoadError("");
+        return rows;
+      }, (error) => {
+        setPairBaselineLoadError(String(error));
+        return [];
+      });
+      const [datasetRows, targetRows, runRows, alertRows, signalRows, changePointRows, scheduleRow, leadingSettingsRow, baselineRows, upgradeRows, productionBaselineRows, pairBaselineRows, workloadRows, channelSettings, deliveries, shadowReport, budget, delivery] = await Promise.all([
+        api.getEvalDatasets(), api.getEvalTargets(), api.getEvalRuns(), api.getEvalAlerts(), api.getEvalSignals(start), api.getEvalChangePoints(start), api.getEvalSchedule(), api.getEvalLeadingSettings(), api.getEvalBaselines(), api.getEvalUpgradeReviews(), api.getEvalLeadingBaselines(), pairBaselinePromise, api.getEvalEscalationWorkload(start), api.getEvalLabAlertChannels().catch(() => null), api.getEvalLabAlertDeliveries().catch(() => []), api.getEvalJevShadow().catch(() => null),
         api.getEvalLabBudget().catch(() => null), api.getEvalLabDeliverySummary().catch(() => null),
       ]);
       setDatasets(datasetRows); setTargets(targetRows); setRuns(runRows); setAlerts(alertRows); setAlertChannels(channelSettings); setAlertDeliveries(deliveries ?? []); setSignals(signalRows ?? []); setChangePoints(changePointRows ?? []); setSchedule(scheduleRow); setLeadingSettings(leadingSettingsRow);
       setBaselines(baselineRows); setUpgradeReviews(upgradeRows); setProductionBaselines(productionBaselineRows ?? []); setWorkload(workloadRows);
+      setProductionPairBaselines(pairBaselineRows ?? []);
       setJevShadow(shadowReport);
       setBudgetReport(budget); setDeliverySummary(delivery);
       setTargetConfigs((current) => ({ ...Object.fromEntries(targetRows.map((target) => [target.id, JSON.stringify(target.config?.target ?? { max_output_tokens: 512, unknown_cost_cap_usd: 0 }, null, 2)])), ...current }));
@@ -413,6 +423,34 @@ export default function EvalLabPage() {
               }}>{t("evalLab.activateBaseline")}</button>}
             </li>;
           })}</ul>
+          <div className="mt-5 border-t border-slate-200 pt-3 dark:border-slate-700">
+            <h3 className="font-medium">{t("evalLab.pairBaselines")}</h3>
+            <p className="mt-1 text-xs text-slate-500">{t("evalLab.pairBaselinesHelp")}</p>
+            <ul className="mt-3 space-y-2">{productionPairBaselines.map((baseline) => {
+              const fixedA = productionBaselines.find((fixed) => fixed.id === baseline.a_baseline_id);
+              const fixedB = productionBaselines.find((fixed) => fixed.id === baseline.b_baseline_id);
+              return <li key={baseline.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700">
+              <strong>{evalLabValueLabel(baseline.evaluation_type, t)}</strong>
+              <span>{baseline.period_start.slice(0, 10)} – {baseline.period_end.slice(0, 10)} · {baseline.day_count} {t("evalLab.pairDays")}</span>
+              <span>D1 {fixedA?.model_id ?? baseline.a_baseline_id.slice(0, 8)} · {fixedA?.comparison_fingerprint.slice(0, 12) ?? baseline.a_baseline_id.slice(0, 8)}</span>
+              <span>Jev {fixedB?.model_id ?? baseline.b_baseline_id.slice(0, 8)} · {fixedB?.comparison_fingerprint.slice(0, 12) ?? baseline.b_baseline_id.slice(0, 8)}</span>
+              <span>{t("evalLab.pairDisagreement")}: {(baseline.disagreement_rate * 100).toFixed(1)}% · n={baseline.sample_count}</span>
+              <span className="chip">{evalValue(baseline.status, t)}</span>
+              {baseline.status === "pending_review" && <>
+                <button disabled={busy} className="button-secondary" onClick={() => {
+                  const reason = window.prompt(t("evalLab.baselineReason"));
+                  if (reason?.trim()) void act(() => api.reviewEvalProductionPairBaseline(baseline.id, "approve", reason), "evalLab.saved");
+                }}>{t("evalLab.approvePairBaseline")}</button>
+                <button disabled={busy} className="button-secondary" onClick={() => {
+                  const reason = window.prompt(t("evalLab.baselineReason"));
+                  if (reason?.trim()) void act(() => api.reviewEvalProductionPairBaseline(baseline.id, "reject", reason), "evalLab.saved");
+                }}>{t("evalLab.rejectPairBaseline")}</button>
+              </>}
+            </li>;
+            })}</ul>
+            {pairBaselineLoadError && <p className="mt-2 text-sm text-red-700 dark:text-red-300">{t("evalLab.pairBaselineLoadError")}: {pairBaselineLoadError}</p>}
+            {!pairBaselineLoadError && !productionPairBaselines.length && <p className="mt-2 text-xs text-slate-500">{t("evalLab.noPairBaselineCandidates")}</p>}
+          </div>
         </Panel>
         <Panel title={t("evalLab.targetSettings")} icon={Beaker}>
           <div className="mb-4 grid gap-2 rounded-xl border border-dashed border-slate-300 p-3 dark:border-slate-700 md:grid-cols-2"><input className="field" placeholder={t("evalLab.targetName")} value={newTarget.name} onChange={(e) => setNewTarget({ ...newTarget, name: e.target.value })} /><select className="field" value={newTarget.provider} onChange={(e) => setNewTarget({ ...newTarget, provider: e.target.value })}><option value="jev">Jev</option><option value="d1">Liquid D1</option></select><input className="field" placeholder={t("evalLab.modelId")} value={newTarget.model_id} onChange={(e) => setNewTarget({ ...newTarget, model_id: e.target.value })} /><textarea className="field min-h-20 font-mono text-xs" value={newTarget.config} onChange={(e) => setNewTarget({ ...newTarget, config: e.target.value })} /><button disabled={busy || !newTarget.name.trim() || !newTarget.model_id.trim()} onClick={() => void createTarget()} className="button-primary md:col-span-2">{t("evalLab.addTarget")}</button></div>

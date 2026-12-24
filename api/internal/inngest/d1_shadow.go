@@ -17,8 +17,20 @@ import (
 )
 
 type d1ShadowAttemptResult struct {
-	Result     *jevPrecheckStepResult `json:"result"`
-	RetryDelay time.Duration          `json:"retry_delay"`
+	Result     *jevPrecheckStepResult      `json:"result"`
+	RetryDelay time.Duration               `json:"retry_delay"`
+	Receipt    *d1ShadowRequestStepReceipt `json:"receipt,omitempty"`
+}
+
+// d1ShadowRequestStepReceipt contains only bounded, non-sensitive terminal
+// metadata needed to repair a receipt after Inngest replays a completed step.
+type d1ShadowRequestStepReceipt struct {
+	Attempt          int      `json:"attempt"`
+	Status           string   `json:"status"`
+	ProcessedTargets int      `json:"processed_targets"`
+	SucceededTargets int      `json:"succeeded_targets"`
+	FailedTargets    int      `json:"failed_targets"`
+	ErrorCodes       []string `json:"error_codes,omitempty"`
 }
 
 var (
@@ -71,42 +83,55 @@ func classifyShadowFailure(err error) string {
 }
 
 func runD1ShadowChecks(ctx context.Context, config jevPrecheckConfig, key string, sleep func(context.Context, string, time.Duration)) (*jevPrecheckStepResult, error) {
-	return runD1ShadowChecksObserved(ctx, config, key, sleep, nil)
+	return runD1ShadowChecksObserved(ctx, config, key, sleep, nil, nil, nil)
 }
 
-func runD1ShadowChecksObserved(ctx context.Context, config jevPrecheckConfig, key string, sleep func(context.Context, string, time.Duration), observe func(context.Context, int) func(string, int, int, int, ...string)) (*jevPrecheckStepResult, error) {
+func runD1ShadowChecksObserved(ctx context.Context, config jevPrecheckConfig, key string, sleep func(context.Context, string, time.Duration), observe func(context.Context, int) func(string, int, int, int, ...string), receiptAttempt func(int) int, confirm func(context.Context, *d1ShadowRequestStepReceipt)) (*jevPrecheckStepResult, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		result, err := step.Run(ctx, fmt.Sprintf("%s-request-%d", config.StepName, attempt+1), func(callCtx context.Context) (*d1ShadowAttemptResult, error) {
 			finish := func(string, int, int, int, ...string) {}
+			originalAttempt := 0
+			if receiptAttempt != nil {
+				originalAttempt = receiptAttempt(attempt + 1)
+			}
 			if observe != nil {
 				finish = observe(callCtx, attempt+1)
 			}
 			evaluation, evalErr := config.Evaluate(callCtx, key)
 			if errors.Is(evalErr, errD1KeyNotConfigured) {
 				finish("noop", 0, 0, 0)
-				return &d1ShadowAttemptResult{Result: &jevPrecheckStepResult{Skipped: true}}, nil
+				return &d1ShadowAttemptResult{Result: &jevPrecheckStepResult{Skipped: true}, Receipt: &d1ShadowRequestStepReceipt{Attempt: originalAttempt, Status: "noop"}}, nil
 			}
 			if evalErr != nil {
 				reason := classifyJevEscalation(evalErr)
 				if errors.Is(evalErr, errD1KeyLookup) {
 					reason = service.JevEscalationConfigurationError
 				}
-				finish("failed", 1, 0, 1, "shadow_evaluation_failed", classifyShadowFailure(evalErr))
-				return &d1ShadowAttemptResult{Result: jevErrorStepResult(reason, evalErr), RetryDelay: d1RetryDelay(evalErr, attempt)}, nil
+				codes := []string{"shadow_evaluation_failed", classifyShadowFailure(evalErr)}
+				finish("failed", 1, 0, 1, codes...)
+				return &d1ShadowAttemptResult{Result: jevErrorStepResult(reason, evalErr), RetryDelay: d1RetryDelay(evalErr, attempt),
+					Receipt: &d1ShadowRequestStepReceipt{Attempt: originalAttempt, Status: "failed", ProcessedTargets: 1, FailedTargets: 1, ErrorCodes: codes}}, nil
 			}
 			if evaluation == nil {
-				finish("failed", 1, 0, 1, "shadow_evaluation_failed", "shadow_schema_invalid")
-				return &d1ShadowAttemptResult{Result: jevErrorStepResult(service.JevEscalationSchemaError, errors.New("D1 returned no evaluation"))}, nil
+				codes := []string{"shadow_evaluation_failed", "shadow_schema_invalid"}
+				finish("failed", 1, 0, 1, codes...)
+				return &d1ShadowAttemptResult{Result: jevErrorStepResult(service.JevEscalationSchemaError, errors.New("D1 returned no evaluation")),
+					Receipt: &d1ShadowRequestStepReceipt{Attempt: originalAttempt, Status: "failed", ProcessedTargets: 1, FailedTargets: 1, ErrorCodes: codes}}, nil
 			}
 			gate := service.EvaluateJevGate(evaluation.Dimensions, evaluation.Signals, config.Critical, config.Catalog.GatePolicy)
 			finish("succeeded", 1, 1, 0)
-			return &d1ShadowAttemptResult{Result: &jevPrecheckStepResult{Evaluation: evaluation, Gate: gate, EscalationReason: string(gate.EscalationReason)}}, nil
+			return &d1ShadowAttemptResult{Result: &jevPrecheckStepResult{Evaluation: evaluation, Gate: gate, EscalationReason: string(gate.EscalationReason)},
+				Receipt: &d1ShadowRequestStepReceipt{Attempt: originalAttempt, Status: "succeeded", ProcessedTargets: 1, SucceededTargets: 1}}, nil
 		})
 		if err != nil {
 			return nil, err
+		}
+		confirmD1ShadowStepResult(ctx, result, confirm)
+		if result == nil {
+			return nil, errors.New("D1 durable request returned no result")
 		}
 		if result.RetryDelay == 0 || attempt == 2 {
 			return result.Result, nil
@@ -115,6 +140,12 @@ func runD1ShadowChecksObserved(ctx context.Context, config jevPrecheckConfig, ke
 		sleep(ctx, fmt.Sprintf("%s-cooldown-%d", config.StepName, attempt+1), result.RetryDelay)
 	}
 	return nil, errors.New("D1 retry limit reached")
+}
+
+func confirmD1ShadowStepResult(ctx context.Context, result *d1ShadowAttemptResult, confirm func(context.Context, *d1ShadowRequestStepReceipt)) {
+	if confirm != nil && result != nil && result.Receipt != nil {
+		confirm(ctx, result.Receipt)
+	}
 }
 
 func d1RetryDelay(err error, attempt int) time.Duration {
@@ -220,6 +251,16 @@ func d1ShadowFn(client inngestgo.Client, db *pgxpool.Pool, keys *service.UserKey
 		result, err := runD1ShadowChecksObserved(ctx, config, "", step.Sleep, func(callCtx context.Context, attempt int) func(string, int, int, int, ...string) {
 			invocation := d1ShadowRequestInvocation(input.InputCtx, attempt)
 			return observations.StartForItem(callCtx, data.UserID, data.ItemID, invocation, 1)
+		}, func(requestNumber int) int {
+			return d1ShadowRequestInvocation(input.InputCtx, requestNumber).Attempt
+		}, func(confirmCtx context.Context, receipt *d1ShadowRequestStepReceipt) {
+			if receipt == nil || receipt.Attempt < 0 {
+				return
+			}
+			invocation := d1ShadowRequestInvocation(input.InputCtx, 1)
+			invocation.Attempt = receipt.Attempt
+			observations.ConfirmShadowRequest(confirmCtx, data.UserID, data.ItemID, invocation,
+				receipt.Status, receipt.ProcessedTargets, receipt.SucceededTargets, receipt.FailedTargets, receipt.ErrorCodes...)
 		})
 		if err != nil {
 			return nil, err

@@ -221,6 +221,11 @@ func TestEvalLabAuditHealthTenantAndScheduleEvidence(t *testing.T) {
 		replayEvidence.DetectorComparisons != 1 || replayEvidence.IncidentEvaluableComparisons != 0 || replayEvidence.QuietEvaluableComparisons != 0 {
 		t.Fatalf("a saved diagnostic study must not imply incident detection readiness: %+v", replayCheck)
 	}
+	exec(`UPDATE eval_backtest_reports SET summary=jsonb_set(summary,'{detector_comparisons}','[{"detection_status":"detected","quiet_status":"unavailable"}]'::jsonb) WHERE user_id=$1 AND report_key='fixture-study'`, user)
+	replayCheck = find(audit(), "replay_readiness")
+	if replayCheck.Status != "unknown" || !slices.Contains(replayCheck.ReasonCodes, "saved_detector_study_quiet_not_evaluable") {
+		t.Fatalf("incident evidence without quiet-window evidence must not imply detector performance readiness: %+v", replayCheck)
+	}
 
 	// Golden usage and Jev upgrade shadow have different reference identities.
 	// A valid shadow sample deliberately has no run ID or case key in its log.

@@ -340,7 +340,7 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 		})
 	}
 	if backtests, ok := deps.Production.(EvalLabMCPBacktestReader); ok {
-		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_backtests", Description: "Read stored historical replay summaries. This tool does not execute or create replays.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPDateRangeInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
+		mcp.AddTool(server, &mcp.Tool{Name: "get_eval_backtests", Description: "Read stored historical replay summaries. Up to 30 reports; truncated results require a narrower date range. This tool does not execute or create replays.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, input evalLabMCPDateRangeInput) (*mcp.CallToolResult, evalLabMCPListResult, error) {
 			userID, err := requireEvalLabMCPAdmin(ctx)
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
@@ -349,12 +349,20 @@ func registerEvaluationLabMCPTools(server *mcp.Server, deps EvalLabMCPDependenci
 			if err != nil {
 				return nil, evalLabMCPListResult{}, err
 			}
-			rows, err := backtests.ListBacktests(ctx, userID, from, until)
+			var rows []repository.EvaluationBacktestSummary
+			var truncated bool
+			if reader, ok := backtests.(interface {
+				ListBacktestsWithTruncation(context.Context, string, time.Time, time.Time) ([]repository.EvaluationBacktestSummary, bool, error)
+			}); ok {
+				rows, truncated, err = reader.ListBacktestsWithTruncation(ctx, userID, from, until)
+			} else {
+				rows, err = backtests.ListBacktests(ctx, userID, from, until)
+			}
 			items := make([]evaluationlab.Document, 0, len(rows))
 			for _, row := range rows {
 				items = append(items, evaluationlab.Document{"baseline_start": row.BaselineStart, "baseline_end": row.BaselineEnd, "period_start": row.PeriodStart, "period_end": row.PeriodEnd, "as_of": row.AsOf, "incident_at": row.IncidentAt, "timezone": row.Timezone, "cutoff_hour": row.CutoffHour, "rule_version": row.RuleVersion, "minimum_daily_count": row.Minimum, "rules": row.Rules, "source": row.Source, "recorded_days": row.RecordedDays, "reconstructed_days": row.ReconstructedDays, "no_observation_days": row.NoObservationDays, "metrics": row.Metrics, "limitations": row.Limitations, "schema_version": row.SchemaVersion, "study_id": row.StudyID, "snapshot_hash": row.SnapshotHash, "git_commit": row.GitCommit, "rolling_algorithm": row.RollingAlgorithm, "rolling_config": row.RollingConfig, "golden_observations": row.GoldenObservations, "quiet_windows": row.QuietWindows, "incident_end": row.IncidentEnd, "detector_comparisons": row.DetectorComparisons})
 			}
-			return nil, evalLabMCPListResult{Items: items}, err
+			return nil, evalLabMCPListResult{Items: items, Truncated: truncated}, err
 		})
 	}
 	if analytics, ok := deps.Production.(EvalLabMCPArticleAnalyticsReader); ok {
@@ -851,12 +859,18 @@ func evalLabDateRange(input evalLabMCPDateRangeInput) (time.Time, time.Time, err
 }
 
 func evalMCPRange(from, to string) (time.Time, time.Time, error) {
+	return evalMCPRangeAt(from, to, time.Now())
+}
+
+func evalMCPRangeAt(from, to string, now time.Time) (time.Time, time.Time, error) {
 	start, err := time.ParseInLocation(time.DateOnly, from, evalJST)
 	if err != nil {
 		return time.Time{}, time.Time{}, errors.New("invalid from date; use YYYY-MM-DD")
 	}
 	end, err := time.ParseInLocation(time.DateOnly, to, evalJST)
-	if err != nil || start.After(end) || end.Sub(start) > 366*24*time.Hour || end.After(time.Now().In(evalJST).Truncate(24*time.Hour)) {
+	now = now.In(evalJST)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, evalJST)
+	if err != nil || start.After(end) || end.Sub(start) > 366*24*time.Hour || end.After(today) {
 		return time.Time{}, time.Time{}, errors.New("invalid date range")
 	}
 	return start, end, nil

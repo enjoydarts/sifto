@@ -519,6 +519,15 @@ func TestStoreRegressionAndPairedComparison(t *testing.T) {
 	if comparisonMetrics["status"] != "comparable" || integer(comparisonMetrics["matched_count"]) != 50 {
 		t.Fatalf("candidate baseline comparison = %#v", comparisonMetrics)
 	}
+	checks := metrics["detector_checks"].(map[string]any)
+	for _, key := range []string{"golden_coverage", "golden_fixed", "golden_criterion"} {
+		if check, ok := checks[key].(map[string]any); !ok || check["status"] != "success" {
+			t.Fatalf("missing completed %s check: %#v", key, checks)
+		}
+	}
+	if check, ok := checks["golden_rolling"].(map[string]any); !ok || check["status"] != "skipped" || check["reason"] != "insufficient_history" {
+		t.Fatalf("rolling preparation must be an explicit skipped check: %#v", checks)
+	}
 	alerts, err := store.Alerts(ctx, userID, 20)
 	if err != nil {
 		t.Fatal(err)

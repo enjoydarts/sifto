@@ -175,6 +175,7 @@ func persistArticleTaskCostSnapshot(ctx context.Context, tx pgx.Tx, user string,
 		"detailed_review_logs": row.DetailedReviewLogs, articleTaskDetailedReviewMetric: row.DetailedReviewLogsPer100,
 		"article_completion_observed_articles": row.ArticleCompletionObservedArticles, "article_completion_coverage": row.ArticleCompletionCoverage,
 		"article_completion_p50_ms": row.ArticleCompletionP50MS, "article_completion_p95_ms": row.ArticleCompletionP95MS, "article_completion_source": row.ArticleCompletionSource,
+		"detector_checks": articleTaskDetectorChecks(row),
 	}
 	signature := pricingSourceSignature(row.PricingSources)
 	var asOf time.Time
@@ -216,6 +217,33 @@ func persistArticleTaskCostSnapshot(ctx context.Context, tx pgx.Tx, user string,
 	_, err = tx.Exec(ctx, `INSERT INTO eval_article_task_cost_daily_snapshots(user_id,purpose,local_date,revision,is_current,as_of,aggregation_cutoff,baseline_id,article_count,reached_article_count,pricing_signature,metric_values,snapshot_hash,last_processed_as_of,last_processed_at)
 	 VALUES($1::uuid,$2,$3::date,$4,true,$5,$5,$6::uuid,$7,$8,$9,$10,$11,$5,now())`, user, row.Purpose, row.LocalDate, revision, asOf, baselineID, row.Articles, row.ReachedArticles, signature, values, hash)
 	return err
+}
+
+// These receipts are committed with the daily snapshot and alert transaction.
+// A non-empty alert reason means the threshold was reached, including a
+// deduplicated repeat. An eligible measurement with no reason is a normal
+// completed check, not an absent detector result.
+func articleTaskDetectorChecks(row ArticleTaskCostDay) map[string]map[string]any {
+	checks := make(map[string]map[string]any, len(articleTaskMetrics))
+	for _, metric := range articleTaskMetrics {
+		reason := row.MetricEligibility[metric]
+		if reason == "" || reason == "eligible" {
+			switch {
+			case row.BaselineID == "":
+				reason = "baseline_not_approved"
+			case row.CostMonitoringState == "baseline_period":
+				reason = "baseline_period"
+			default:
+				reason = "baseline_metric_unavailable"
+			}
+		}
+		checks[metric] = map[string]any{"status": "skipped", "reason": reason, "baseline_id": row.BaselineID}
+	}
+	for _, signal := range row.MetricAlerts {
+		checks[signal.MetricKey] = map[string]any{"status": "success", "reason": signal.ReasonCode,
+			"alert_triggered": signal.ReasonCode != "", "baseline_id": row.BaselineID}
+	}
+	return checks
 }
 
 func (r *EvaluationLabProductionRepo) ListArticleTaskCostSnapshots(ctx context.Context, user string, since, until time.Time, includeHistory bool) ([]ArticleTaskCostSnapshot, error) {

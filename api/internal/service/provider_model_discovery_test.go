@@ -175,6 +175,9 @@ func TestProviderModelDiscoveryFetchFeatherlessSnapshots(t *testing.T) {
 		if r.URL.Path != "/v1/models" {
 			t.Fatalf("path = %s, want %s", r.URL.Path, "/v1/models")
 		}
+		if query := r.URL.RawQuery; query != "" && query != "sort=-created_at&per_page=100&capabilities=chat&available_on_current_plan=true" {
+			t.Fatalf("query = %q, want default or bounded recent catalog query", query)
+		}
 		if got := r.Header.Get("Authorization"); got != "Bearer test-featherless-key" {
 			t.Fatalf("authorization = %q, want %q", got, "Bearer test-featherless-key")
 		}
@@ -228,6 +231,39 @@ func TestProviderModelDiscoveryFetchFeatherlessSnapshots(t *testing.T) {
 	}
 	if models[0].AvailableOnCurrentPlan {
 		t.Fatal("available_on_current_plan = true, want false")
+	}
+}
+
+func TestProviderModelDiscoveryFetchFeatherlessMergesPinnedAndRecentModels(t *testing.T) {
+	requestedQueries := make([]string, 0, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedQueries = append(requestedQueries, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		modelID := "z/pinned-model"
+		available := false
+		if r.URL.Query().Get("sort") == "-created_at" {
+			modelID = "a/recent-model"
+			available = true
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"id": modelID, "available_on_current_plan": available}}})
+	}))
+	defer server.Close()
+
+	t.Setenv("FEATHERLESS_API_BASE_URL", server.URL)
+	svc := NewProviderModelDiscoveryServiceWithKeys(ProviderModelDiscoveryKeys{Featherless: "test-key"})
+	svc.http = server.Client()
+	models, err := svc.fetchFeatherlessSnapshots(context.Background())
+	if err != nil {
+		t.Fatalf("fetchFeatherlessSnapshots() error = %v", err)
+	}
+	if len(requestedQueries) != 2 || requestedQueries[0] != "" || requestedQueries[1] != "sort=-created_at&per_page=100&capabilities=chat&available_on_current_plan=true" {
+		t.Fatalf("requested queries = %v, want default and bounded recent catalog query", requestedQueries)
+	}
+	if len(models) != 2 || models[0].ModelID != "a/recent-model" || models[1].ModelID != "z/pinned-model" {
+		t.Fatalf("models = %+v, want both models sorted", models)
+	}
+	if !models[0].AvailableOnCurrentPlan || models[1].AvailableOnCurrentPlan {
+		t.Fatalf("plan availability not preserved: %+v", models)
 	}
 }
 

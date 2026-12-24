@@ -62,6 +62,7 @@ export default function AudioBriefingSettingsSection({
     geminiDuoCompatibleModel: string;
     fishDuoReady: boolean;
     fishDuoDistinctVoiceCount: number;
+    fishDuoCompatibleModel: string;
     elevenLabsDuoReady: boolean;
     elevenLabsDuoDistinctVoiceCount: number;
   };
@@ -133,6 +134,7 @@ export default function AudioBriefingSettingsSection({
     geminiDuoCompatibleModel,
     fishDuoReady,
     fishDuoDistinctVoiceCount,
+    fishDuoCompatibleModel,
     elevenLabsDuoReady,
     elevenLabsDuoDistinctVoiceCount,
   } = duoReadiness;
@@ -468,7 +470,7 @@ export default function AudioBriefingSettingsSection({
                   {fishDuoReady
                     ? tWithVars(t, "settings.audioBriefing.fishDuoReadyDetail", {
                         count: fishDuoDistinctVoiceCount,
-                        model: "s2-pro",
+                        model: fishDuoCompatibleModel,
                       })
                     : t("settings.audioBriefing.fishDuoNeedsSetupDetail")}
                 </p>

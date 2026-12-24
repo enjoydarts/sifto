@@ -34,6 +34,9 @@ func DeepInfraSnapshotsToCatalogModels(models []repository.DeepInfraModelSnapsho
 	out := make([]LLMModelCatalog, 0, len(models))
 	seen := map[string]struct{}{}
 	for _, item := range models {
+		if !deepInfraSupportsChat(item.TagsJSON) {
+			continue
+		}
 		resolved := strings.TrimSpace(ResolveDeepInfraModelID(item.ModelID))
 		if resolved == "" {
 			continue
@@ -85,6 +88,14 @@ func DeepInfraSnapshotsToCatalogModels(models []repository.DeepInfraModelSnapsho
 		})
 	}
 	return out
+}
+
+func deepInfraSupportsChat(raw json.RawMessage) bool {
+	tags := parseJSONArray(raw)
+	if supportsAnyParam(tags, "chat") {
+		return true
+	}
+	return !supportsAnyParam(tags, "embed", "image-gen", "video-gen", "tts", "stt")
 }
 
 func EnrichDeepInfraDescriptionsJA(ctx context.Context, repo *repository.DeepInfraModelRepo, openAI *OpenAIClient, models []repository.DeepInfraModelSnapshot) []repository.DeepInfraModelSnapshot {

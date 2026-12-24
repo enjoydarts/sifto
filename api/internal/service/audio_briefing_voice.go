@@ -102,10 +102,12 @@ func audioBriefingFishDuoReady(hostVoice, partnerVoice *model.AudioBriefingPerso
 	}
 	hostVoiceModel := strings.TrimSpace(hostVoice.VoiceModel)
 	partnerVoiceModel := strings.TrimSpace(partnerVoice.VoiceModel)
+	hostTTSModel := strings.TrimSpace(hostVoice.TTSModel)
+	partnerTTSModel := strings.TrimSpace(partnerVoice.TTSModel)
 	return strings.EqualFold(strings.TrimSpace(hostVoice.TTSProvider), "fish") &&
 		strings.EqualFold(strings.TrimSpace(partnerVoice.TTSProvider), "fish") &&
-		strings.TrimSpace(hostVoice.TTSModel) == "s2-pro" &&
-		strings.TrimSpace(partnerVoice.TTSModel) == "s2-pro" &&
+		(hostTTSModel == "s2-pro" || hostTTSModel == "s3-pro") &&
+		hostTTSModel == partnerTTSModel &&
 		hostVoiceModel != "" &&
 		partnerVoiceModel != "" &&
 		hostVoiceModel != partnerVoiceModel

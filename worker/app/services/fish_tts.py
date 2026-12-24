@@ -163,8 +163,8 @@ def synthesize_fish_tts(
     if not normalized_voice_name:
         raise RuntimeError("fish voice name is required")
     normalized_model = (model or "").strip()
-    if normalized_model not in {"s1", "s2-pro"}:
-        raise RuntimeError("fish tts model must be s1 or s2-pro")
+    if normalized_model not in {"s1", "s2-pro", "s3-pro"}:
+        raise RuntimeError("fish tts model must be s1, s2-pro, or s3-pro")
     return _synthesize_fish_tts(
         model=normalized_model,
         reference_id=normalized_voice_name,
@@ -199,8 +199,8 @@ def synthesize_fish_multi_speaker_tts(
     timeout_sec: float | None = None,
 ) -> tuple[bytes, str, str, int]:
     normalized_model = (model or "").strip()
-    if normalized_model != "s2-pro":
-        raise RuntimeError("fish duo requires s2-pro")
+    if normalized_model not in {"s2-pro", "s3-pro"}:
+        raise RuntimeError("fish duo requires s2-pro or s3-pro")
     normalized_host_voice_name = (host_voice_name or "").strip()
     if not normalized_host_voice_name:
         raise RuntimeError("fish host voice name is required")

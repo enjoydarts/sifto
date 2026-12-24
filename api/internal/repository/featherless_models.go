@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -70,27 +71,23 @@ func (r *FeatherlessModelRepo) InsertSnapshots(ctx context.Context, syncRunID st
 	if len(models) == 0 {
 		return nil
 	}
-	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
+	var runID pgtype.UUID
+	if err := runID.Scan(syncRunID); err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
-	for _, m := range models {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO featherless_model_snapshots (
-				sync_run_id, fetched_at, model_id, display_name, model_class,
-				context_length, max_completion_tokens, is_gated, available_on_current_plan
-			) VALUES (
-				$1, $2, $3, $4, $5,
-				$6, $7, $8, $9
-			)`,
-			syncRunID, fetchedAt, m.ModelID, m.DisplayName, m.ModelClass,
-			m.ContextLength, m.MaxCompletionTokens, m.IsGated, m.AvailableOnCurrentPlan,
-		); err != nil {
-			return err
+	_, err := r.db.CopyFrom(ctx, pgx.Identifier{"featherless_model_snapshots"}, []string{
+		"sync_run_id", "fetched_at", "model_id", "display_name", "model_class",
+		"context_length", "max_completion_tokens", "is_gated", "available_on_current_plan",
+	}, pgx.CopyFromSlice(len(models), func(i int) ([]any, error) {
+		m := models[i]
+		rowFetchedAt := m.FetchedAt
+		if rowFetchedAt.IsZero() {
+			rowFetchedAt = fetchedAt
 		}
-	}
-	return tx.Commit(ctx)
+		return []any{runID, rowFetchedAt, m.ModelID, m.DisplayName, m.ModelClass,
+			m.ContextLength, m.MaxCompletionTokens, m.IsGated, m.AvailableOnCurrentPlan}, nil
+	}))
+	return err
 }
 
 func (r *FeatherlessModelRepo) ListLatestSnapshots(ctx context.Context) ([]FeatherlessModelSnapshot, *FeatherlessSyncRun, error) {

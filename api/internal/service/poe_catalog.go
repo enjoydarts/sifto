@@ -112,6 +112,9 @@ func PoePreferredTransport(model repository.PoeModelSnapshot) string {
 func PoeSnapshotsToCatalogModels(models []repository.PoeModelSnapshot) []LLMModelCatalog {
 	out := make([]LLMModelCatalog, 0, len(models))
 	for _, item := range models {
+		if !poeSupportsTextOutput(item.ArchitectureJSON) {
+			continue
+		}
 		comment := strings.TrimSpace(derefPoeOptionalString(item.DescriptionJA))
 		if comment == "" {
 			comment = strings.TrimSpace(derefPoeOptionalString(item.DescriptionEN))
@@ -145,6 +148,22 @@ func PoeSnapshotsToCatalogModels(models []repository.PoeModelSnapshot) []LLMMode
 		})
 	}
 	return out
+}
+
+func poeSupportsTextOutput(raw json.RawMessage) bool {
+	var architecture struct {
+		OutputModalities []string `json:"output_modalities"`
+	}
+	if err := json.Unmarshal(raw, &architecture); err != nil || len(architecture.OutputModalities) == 0 {
+		// Older snapshots and compatible endpoints can omit modality metadata.
+		return true
+	}
+	for _, modality := range architecture.OutputModalities {
+		if strings.EqualFold(strings.TrimSpace(modality), "text") {
+			return true
+		}
+	}
+	return false
 }
 
 func derefPoeOptionalString(v *string) string {

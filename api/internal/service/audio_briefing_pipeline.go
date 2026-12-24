@@ -935,7 +935,7 @@ func (o *AudioBriefingOrchestrator) resolveAudioBriefingPartnerVoice(ctx context
 			return "", nil, fmt.Errorf("audio briefing duo partner must use gemini_tts with the same tts model as host")
 		}
 		if hostRequiresFish && !audioBriefingFishDuoReady(hostVoice, voice) {
-			return "", nil, fmt.Errorf("audio briefing duo partner must use fish with s2-pro and a distinct voice from host")
+			return "", nil, fmt.Errorf("audio briefing duo partner must use fish with the same s2-pro or s3-pro model and a distinct voice from host")
 		}
 		return normalizeAudioBriefingPersona(existing), voice, nil
 	}
@@ -959,7 +959,7 @@ func (o *AudioBriefingOrchestrator) resolveAudioBriefingPartnerVoice(ctx context
 				return "", nil, fmt.Errorf("audio briefing duo random partner persona requires another gemini_tts voice with the same tts model")
 			}
 			if hostRequiresFish {
-				return "", nil, fmt.Errorf("audio briefing duo random partner persona requires another fish voice using s2-pro")
+				return "", nil, fmt.Errorf("audio briefing duo random partner persona requires another fish voice using the same s2-pro or s3-pro model")
 			}
 			return "", nil, fmt.Errorf("audio briefing duo random partner persona requires another configured persona voice")
 		}

@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/enjoydarts/sifto/api/internal/repository"
 )
 
 func TestFeatherlessCatalogServiceFetchModels(t *testing.T) {
@@ -54,5 +57,38 @@ func TestFeatherlessCatalogServiceFetchModels(t *testing.T) {
 	}
 	if models[0].AvailableOnCurrentPlan {
 		t.Fatal("available_on_current_plan = true, want false")
+	}
+}
+
+func TestMergeFeatherlessSnapshotsRetainsCoverageAndRefreshesObservedRows(t *testing.T) {
+	oldFetchedAt := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	newFetchedAt := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	previous := []repository.FeatherlessModelSnapshot{
+		{ModelID: "provider/retained", DisplayName: "Retained", FetchedAt: oldFetchedAt, AvailableOnCurrentPlan: true},
+		{ModelID: "provider/updated", DisplayName: "Old name", ModelClass: "old", FetchedAt: oldFetchedAt},
+	}
+	refreshed := []repository.FeatherlessModelSnapshot{
+		{ModelID: "provider/new", DisplayName: "New", FetchedAt: newFetchedAt, AvailableOnCurrentPlan: true},
+		{ModelID: "provider/updated", DisplayName: "Updated name", ModelClass: "new", FetchedAt: newFetchedAt, AvailableOnCurrentPlan: true},
+	}
+
+	merged := MergeFeatherlessSnapshots(previous, refreshed)
+	if len(merged) != 3 {
+		t.Fatalf("len(merged) = %d, want 3", len(merged))
+	}
+	byID := make(map[string]repository.FeatherlessModelSnapshot, len(merged))
+	for _, model := range merged {
+		byID[model.ModelID] = model
+	}
+	retained := byID["provider/retained"]
+	if retained.ModelID == "" || !retained.FetchedAt.Equal(oldFetchedAt) {
+		t.Fatalf("retained model = %+v, want prior fetched_at %s", retained, oldFetchedAt)
+	}
+	updated := byID["provider/updated"]
+	if updated.DisplayName != "Updated name" || updated.ModelClass != "new" || !updated.FetchedAt.Equal(newFetchedAt) {
+		t.Fatalf("updated model = %+v, want refreshed fields and timestamp", updated)
+	}
+	if byID["provider/new"].ModelID == "" {
+		t.Fatal("newly observed model was not merged")
 	}
 }

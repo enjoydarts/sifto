@@ -27,6 +27,7 @@ export function buildAudioBriefingDuoReadiness<T extends {
   geminiDuoCompatibleModel: string;
   fishDuoReady: boolean;
   fishDuoDistinctVoiceCount: number;
+  fishDuoCompatibleModel: string;
   elevenLabsDuoReady: boolean;
   elevenLabsDuoDistinctVoiceCount: number;
 }>(params: T): T {

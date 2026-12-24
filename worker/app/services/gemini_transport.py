@@ -15,10 +15,16 @@ except Exception:  # pragma: no cover
 _GEMINI_CONTEXT_CACHE: dict[str, tuple[str, float]] = {}
 _GEMINI_CONTEXT_CACHE_SKIP: dict[str, float] = {}
 _REDIS_CLIENT = None
+# Thinking shares these synchronous REST output budgets.
+_GEMINI_4_OUTPUT_LIMITS = {
+    "gemini-helium": 65536,
+    "gemini-4-neon": 65536,
+    "gemini-4-carbon": 32768,
+    "gemini-4-argon": 32768,
+    "gemini-4-hydrogen": 65536,
+}
 _MODELS_WITHOUT_SAMPLING_PARAMETERS = (
-    "gemini-4-carbon",
-    "gemini-4-argon",
-    "gemini-4-hydrogen",
+    *_GEMINI_4_OUTPUT_LIMITS,
     "gemini-3.8-flash",
     "gemini-3.7-flash",
     "gemini-3.6-flash",
@@ -26,10 +32,16 @@ _MODELS_WITHOUT_SAMPLING_PARAMETERS = (
 )
 
 
-def is_gemini_4(model: str) -> bool:
+def _gemini_4_output_limit(model: str) -> int | None:
     name = (model or "").strip().removeprefix("models/")
-    return any(name == base or name.startswith(base + "-") for base in
-               ("gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen"))
+    for base, limit in _GEMINI_4_OUTPUT_LIMITS.items():
+        if name == base or name.startswith(f"{base}-"):
+            return limit
+    return None
+
+
+def is_gemini_4(model: str) -> bool:
+    return _gemini_4_output_limit(model) is not None
 
 
 def env_timeout_seconds(name: str, default: float) -> float:
@@ -70,12 +82,8 @@ def build_generation_config(
     temperature: float | None,
     top_p: float | None,
 ) -> dict:
-    if is_gemini_4(model):
-        # Thinking shares the output budget. Direct, non-streaming REST has a
-        # 32K limit on Carbon/Argon and a 64K limit on Hydrogen.
-        max_output_tokens = 65536 if "hydrogen" in model else 32768
     config = {
-        "maxOutputTokens": max_output_tokens,
+        "maxOutputTokens": _gemini_4_output_limit(model) or max_output_tokens,
         "responseMimeType": response_mime_type,
     }
     if not omit_sampling_parameters(model):

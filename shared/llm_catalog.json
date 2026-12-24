@@ -1747,6 +1747,73 @@
       }
     },
     {
+      "id": "gemini-4-neon",
+      "provider": "google",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "strong",
+      "best_for": "summary",
+      "highlights": [
+        "latest",
+        "long-context"
+      ],
+      "comment": "Gemini 4 Neon。複雑な知識作業や長い生成を速く処理する上位モデル。標準価格は入力 $3、出力 $15、暗黙キャッシュ読み取り $0.15 / 100万トークン。明示キャッシュ非対応。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "google_ai_studio_standard_2026_12",
+        "input_per_mtok_usd": 3,
+        "output_per_mtok_usd": 15,
+        "cache_read_per_mtok_usd": 0.15
+      }
+    },
+    {
+      "id": "gemini-helium",
+      "provider": "google",
+      "available_purposes": [
+        "facts",
+        "summary",
+        "digest_cluster_draft",
+        "digest",
+        "ask",
+        "source_suggestion"
+      ],
+      "recommendation": "recommended",
+      "best_for": "facts",
+      "highlights": [
+        "latest",
+        "fast",
+        "long-context"
+      ],
+      "comment": "Gemini Helium。大量処理や日常の複雑な作業向けの高速モデル。標準価格は入力 $1.50、出力 $7.50、暗黙キャッシュ読み取り $0.075 / 100万トークン。明示キャッシュ非対応。",
+      "capabilities": {
+        "supports_structured_output": true,
+        "supports_strict_json_schema": false,
+        "supports_reasoning": true,
+        "supports_tool_calling": true,
+        "supports_cache_read_pricing": true,
+        "supports_cache_write_pricing": false
+      },
+      "pricing": {
+        "pricing_source": "google_ai_studio_standard_2026_12",
+        "input_per_mtok_usd": 1.5,
+        "output_per_mtok_usd": 7.5,
+        "cache_read_per_mtok_usd": 0.075
+      }
+    },
+    {
       "id": "gemini-4-argon",
       "provider": "google",
       "available_purposes": [

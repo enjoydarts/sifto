@@ -65,9 +65,13 @@ def _is_glm_model(model: str) -> bool:
     return normalized.startswith("zai-org/glm-") or normalized.startswith("glm-")
 
 
-def _is_zai_glm_5_3_family(model: str) -> bool:
+def _zai_model_requires_thinking(model: str) -> bool:
     normalized = str(model or "").strip().lower()
-    return normalized in {"glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"}
+    return normalized in {"glm-5.3", "glm-5.3-flash", "glm-5.3-flashx", "glm-5.4"}
+
+
+def _minimax_model_has_tunable_thinking(provider_name: str, model: str) -> bool:
+    return provider_name == "minimax" and model in {"MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M4-Highspeed"}
 
 
 def _is_deepseek_thinking_model(model: str) -> bool:
@@ -121,8 +125,8 @@ def _is_non_retryable_quota_response(response: httpx.Response) -> bool:
 
 
 def _apply_openai_compat_request_overrides(provider_name: str, normalized_model: str, body: dict, *, schema_name: str = "response") -> None:
-    if provider_name == "minimax" and normalized_model == "MiniMax-M3.1-Flash":
-        # Flash counts thinking and final JSON in one budget. Low effort and a
+    if _minimax_model_has_tunable_thinking(provider_name, normalized_model):
+        # These models share one budget for thinking and final JSON. Low effort and a
         # 4K floor leave room for short translation and verification responses.
         body["reasoning_effort"] = "low"
         max_tokens = body.pop("max_tokens", None)
@@ -170,8 +174,8 @@ def _apply_openai_compat_request_overrides(provider_name: str, normalized_model:
         body.pop("top_p", None)
         body["reasoning_effort"] = "max"
         return
-    if provider_name == "zai" and _is_zai_glm_5_3_family(normalized_model):
-        # The GLM-5.3 family rejects requests that disable thinking. Use the
+    if provider_name == "zai" and _zai_model_requires_thinking(normalized_model):
+        # These GLM models require thinking to stay enabled. Use the
         # lowest supported effort for Sifto's structured tasks so reasoning
         # does not consume more of the response budget than necessary.
         body["thinking"] = {"type": "enabled"}
@@ -684,7 +688,7 @@ def run_chat_json(
                 text = text.strip()
                 if choices[0].get("finish_reason") == "length" and (
                     schema_name == "summary"
-                    or (provider_name == "minimax" and normalized_model == "MiniMax-M3.1-Flash")
+                    or _minimax_model_has_tunable_thinking(provider_name, normalized_model)
                 ):
                     token_field = "max_completion_tokens" if "max_completion_tokens" in body else "max_tokens"
                     current_budget = body[token_field]
@@ -904,7 +908,7 @@ async def run_chat_json_async(
                 text = text.strip()
                 if choices[0].get("finish_reason") == "length" and (
                     schema_name == "summary"
-                    or (provider_name == "minimax" and normalized_model == "MiniMax-M3.1-Flash")
+                    or _minimax_model_has_tunable_thinking(provider_name, normalized_model)
                 ):
                     token_field = "max_completion_tokens" if "max_completion_tokens" in body else "max_tokens"
                     current_budget = body[token_field]

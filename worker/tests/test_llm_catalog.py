@@ -76,6 +76,21 @@ ALIASED_PROVIDER_MODELS = (
 
 
 class LlmCatalogSmokeTests(unittest.TestCase):
+    def test_curated_model_ids_route_to_their_published_api_names(self):
+        from app.services.fireworks_service import _p as fireworks
+        from app.services.siliconflow_service import _p as siliconflow
+        from app.services.together_service import _p as together
+
+        for provider, adapter, model, request_model in (
+            ("fireworks", fireworks, "accounts/fireworks/models/minimax-m4", "accounts/fireworks/models/minimax-m4"),
+            ("siliconflow", siliconflow, "siliconflow::deepseek-ai/DeepSeek-V4.1-Flash-1214", "deepseek-ai/DeepSeek-V4.1-Flash-1214"),
+            ("together", together, "together::deepseek-ai/DeepSeek-V4.1-Flash-1214-fast", "deepseek-ai/DeepSeek-V4.1-Flash-1214-fast"),
+        ):
+            with self.subTest(model=model):
+                self.assertEqual(provider_for_model(model), provider)
+                self.assertEqual(adapter._normalize_model_name(model), request_model)
+                self.assertGreater(adapter._pricing_for_model(model, "summary")["input_per_mtok_usd"], 0)
+
     def test_new_model_standard_prices(self):
         for model, cache_read in (("claude-sonnet-5-5", 0.1), ("gpt-6.1-sol", 0.1)):
             with self.subTest(model=model):

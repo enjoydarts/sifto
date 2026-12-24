@@ -526,70 +526,104 @@ func (s *ProviderModelDiscoveryService) fetchFeatherlessSnapshots(ctx context.Co
 		return nil, fmt.Errorf("api key is required")
 	}
 	base := normalizeFeatherlessAPIBaseURL(os.Getenv("FEATHERLESS_API_BASE_URL"))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
+	fetch := func(query string) ([]repository.FeatherlessModelSnapshot, error) {
+		requestURL := base + "/v1/models"
+		if query != "" {
+			requestURL += "?" + query
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		var snapshots []repository.FeatherlessModelSnapshot
+		if err := s.doDiscoveryRequest(ctx, req, func(resp *http.Response) error {
+			defer resp.Body.Close()
+			if resp.StatusCode >= 400 {
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+				if len(body) > 0 {
+					return fmt.Errorf("status %d body=%s", resp.StatusCode, string(body))
+				}
+				return fmt.Errorf("status %d", resp.StatusCode)
+			}
+			var payload struct {
+				Data []struct {
+					ID                     string `json:"id"`
+					Name                   string `json:"name"`
+					ModelClass             string `json:"model_class"`
+					ContextLength          *int   `json:"context_length"`
+					MaxCompletionTokens    *int   `json:"max_completion_tokens"`
+					IsGated                bool   `json:"is_gated"`
+					AvailableOnCurrentPlan bool   `json:"available_on_current_plan"`
+				} `json:"data"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+				return err
+			}
+			if payload.Data == nil {
+				return fmt.Errorf("featherless models response did not contain a model list")
+			}
+			now := time.Now().UTC()
+			snapshots = make([]repository.FeatherlessModelSnapshot, 0, len(payload.Data))
+			for _, item := range payload.Data {
+				modelID := strings.TrimSpace(item.ID)
+				if modelID == "" {
+					continue
+				}
+				displayName := strings.TrimSpace(item.Name)
+				if displayName == "" {
+					displayName = modelID
+				}
+				snapshots = append(snapshots, repository.FeatherlessModelSnapshot{
+					ModelID:                modelID,
+					DisplayName:            displayName,
+					ModelClass:             strings.TrimSpace(item.ModelClass),
+					ContextLength:          item.ContextLength,
+					MaxCompletionTokens:    item.MaxCompletionTokens,
+					IsGated:                item.IsGated,
+					AvailableOnCurrentPlan: item.AvailableOnCurrentPlan,
+					FetchedAt:              now,
+				})
+			}
+			slices.SortFunc(snapshots, func(a, b repository.FeatherlessModelSnapshot) int {
+				return strings.Compare(a.ModelID, b.ModelID)
+			})
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		return snapshots, nil
+	}
+
+	// The no-query response preserves a user's pinned models (or Featherless's
+	// trending defaults). The bounded recent feed supplements that set so newly
+	// published chat models are discoverable without importing the 50k+ catalog.
+	primary, err := fetch("")
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	var snapshots []repository.FeatherlessModelSnapshot
-	if err := s.doDiscoveryRequest(ctx, req, func(resp *http.Response) error {
-		defer resp.Body.Close()
-		if resp.StatusCode >= 400 {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-			if len(body) > 0 {
-				return fmt.Errorf("status %d body=%s", resp.StatusCode, string(body))
-			}
-			return fmt.Errorf("status %d", resp.StatusCode)
-		}
-		var payload struct {
-			Data []struct {
-				ID                     string `json:"id"`
-				Name                   string `json:"name"`
-				ModelClass             string `json:"model_class"`
-				ContextLength          *int   `json:"context_length"`
-				MaxCompletionTokens    *int   `json:"max_completion_tokens"`
-				IsGated                bool   `json:"is_gated"`
-				AvailableOnCurrentPlan bool   `json:"available_on_current_plan"`
-			} `json:"data"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		snapshots = make([]repository.FeatherlessModelSnapshot, 0, len(payload.Data))
-		seen := make(map[string]struct{}, len(payload.Data))
-		for _, item := range payload.Data {
-			modelID := strings.TrimSpace(item.ID)
-			if modelID == "" {
-				continue
-			}
-			if _, ok := seen[modelID]; ok {
-				continue
-			}
-			seen[modelID] = struct{}{}
-			displayName := strings.TrimSpace(item.Name)
-			if displayName == "" {
-				displayName = modelID
-			}
-			snapshots = append(snapshots, repository.FeatherlessModelSnapshot{
-				ModelID:                modelID,
-				DisplayName:            displayName,
-				ModelClass:             strings.TrimSpace(item.ModelClass),
-				ContextLength:          item.ContextLength,
-				MaxCompletionTokens:    item.MaxCompletionTokens,
-				IsGated:                item.IsGated,
-				AvailableOnCurrentPlan: item.AvailableOnCurrentPlan,
-				FetchedAt:              now,
-			})
-		}
-		slices.SortFunc(snapshots, func(a, b repository.FeatherlessModelSnapshot) int {
-			return strings.Compare(a.ModelID, b.ModelID)
-		})
-		return nil
-	}); err != nil {
+	recent, err := fetch("sort=-created_at&per_page=100&capabilities=chat&available_on_current_plan=true")
+	if err != nil {
 		return nil, err
 	}
-	return snapshots, nil
+	merged := make([]repository.FeatherlessModelSnapshot, 0, len(primary)+len(recent))
+	seen := make(map[string]struct{}, len(primary)+len(recent))
+	for _, group := range [][]repository.FeatherlessModelSnapshot{primary, recent} {
+		for _, model := range group {
+			if _, ok := seen[model.ModelID]; ok {
+				continue
+			}
+			seen[model.ModelID] = struct{}{}
+			merged = append(merged, model)
+		}
+	}
+	if len(merged) == 0 {
+		return nil, fmt.Errorf("featherless models response contained no models")
+	}
+	slices.SortFunc(merged, func(a, b repository.FeatherlessModelSnapshot) int {
+		return strings.Compare(a.ModelID, b.ModelID)
+	})
+	return merged, nil
 }
 
 func (s *ProviderModelDiscoveryService) fetchDeepInfraModels(ctx context.Context) ([]string, error) {

@@ -204,6 +204,25 @@ func TestResolveRandomAudioBriefingPartnerCandidate(t *testing.T) {
 	}
 }
 
+func TestAudioBriefingFishDuoReadyRequiresSameSupportedModel(t *testing.T) {
+	voice := func(modelName, voiceName string) *model.AudioBriefingPersonaVoice {
+		return &model.AudioBriefingPersonaVoice{TTSProvider: "fish", TTSModel: modelName, VoiceModel: voiceName}
+	}
+
+	if !audioBriefingFishDuoReady(voice("s2-pro", "host"), voice("s2-pro", "partner")) {
+		t.Fatal("s2-pro pair should remain duo-compatible")
+	}
+	if !audioBriefingFishDuoReady(voice("s3-pro", "host"), voice("s3-pro", "partner")) {
+		t.Fatal("s3-pro pair should be duo-compatible")
+	}
+	if audioBriefingFishDuoReady(voice("s2-pro", "host"), voice("s3-pro", "partner")) {
+		t.Fatal("mixed Fish models must not be duo-compatible")
+	}
+	if audioBriefingFishDuoReady(voice("s1", "host"), voice("s1", "partner")) {
+		t.Fatal("s1 does not support multi-speaker duo")
+	}
+}
+
 func TestResolveRandomAudioBriefingPartnerCandidateSkipsHostAndGeminiMismatch(t *testing.T) {
 	voices := []model.AudioBriefingPersonaVoice{
 		{Persona: "editor", TTSProvider: "gemini_tts", TTSModel: "gemini-2.5-flash-tts", VoiceModel: "Kore"},

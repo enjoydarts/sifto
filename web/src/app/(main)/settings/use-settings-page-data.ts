@@ -1427,10 +1427,17 @@ export function useSettingsPageData() {
   const geminiDuoCompatiblePersonaCount = geminiDuoBestModelEntry?.[1] ?? 0;
   const geminiDuoCompatibleModel = geminiDuoBestModelEntry?.[0] ?? "";
   const geminiDuoReady = geminiTTSEnabled && geminiDuoCompatiblePersonaCount >= 2;
-  const fishDuoCompatibleVoices = audioBriefingVoices.filter((voice) =>
-    voice.tts_provider === "fish" && voice.tts_model === "s2-pro" && voice.voice_model.trim().length > 0
-  );
-  const fishDuoDistinctVoiceCount = new Set(fishDuoCompatibleVoices.map((voice) => voice.voice_model.trim())).size;
+  const fishDuoVoicesByModel = new Map<string, Set<string>>();
+  for (const voice of audioBriefingVoices) {
+    if (voice.tts_provider !== "fish" || !["s2-pro", "s3-pro"].includes(voice.tts_model) || !voice.voice_model.trim()) continue;
+    const voices = fishDuoVoicesByModel.get(voice.tts_model) ?? new Set<string>();
+    voices.add(voice.voice_model.trim());
+    fishDuoVoicesByModel.set(voice.tts_model, voices);
+  }
+  const fishDuoBestModelEntry = Array.from(fishDuoVoicesByModel.entries())
+    .sort((a, b) => b[1].size - a[1].size || (a[0] === "s2-pro" ? -1 : 1))[0] ?? null;
+  const fishDuoCompatibleModel = fishDuoBestModelEntry?.[0] ?? "s2-pro";
+  const fishDuoDistinctVoiceCount = fishDuoBestModelEntry?.[1].size ?? 0;
   const fishDuoReady = hasUserFishAPIKey && fishDuoDistinctVoiceCount >= 2;
   const elevenLabsDuoCompatibleVoices = audioBriefingVoices.filter((voice) =>
     voice.tts_provider === "elevenlabs" && voice.tts_model === "eleven_v3" && voice.voice_model.trim().length > 0
@@ -1513,6 +1520,7 @@ export function useSettingsPageData() {
     geminiDuoCompatibleModel,
     fishDuoReady,
     fishDuoDistinctVoiceCount,
+    fishDuoCompatibleModel,
     elevenLabsDuoReady,
     elevenLabsDuoDistinctVoiceCount,
   });

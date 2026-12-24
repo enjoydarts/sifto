@@ -83,6 +83,12 @@ const GEMINI_TTS_MODEL_OPTIONS: ModelOption[] = [
 
 const FISH_TTS_MODEL_OPTIONS: ModelOption[] = [
   {
+    value: "s3-pro",
+    label: "s3-pro",
+    selectedLabel: "Fish Audio / s3-pro",
+    provider: "Fish Audio",
+  },
+  {
     value: "s2-pro",
     label: "s2-pro",
     selectedLabel: "Fish Audio / s2-pro",

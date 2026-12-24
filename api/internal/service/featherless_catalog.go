@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -25,6 +26,36 @@ func (s *FeatherlessCatalogService) FetchModels(ctx context.Context, apiKey stri
 	})
 	discovery.http = s.http
 	return discovery.fetchFeatherlessSnapshots(ctx)
+}
+
+// MergeFeatherlessSnapshots refreshes matching models and retains prior rows
+// that were outside a bounded provider response. Retained rows keep their
+// original FetchedAt so callers can distinguish fresh observations from
+// inherited snapshots.
+func MergeFeatherlessSnapshots(previous, refreshed []repository.FeatherlessModelSnapshot) []repository.FeatherlessModelSnapshot {
+	byID := make(map[string]repository.FeatherlessModelSnapshot, len(previous)+len(refreshed))
+	for _, model := range previous {
+		modelID := strings.TrimSpace(model.ModelID)
+		if modelID == "" {
+			continue
+		}
+		model.ModelID = modelID
+		byID[modelID] = model
+	}
+	for _, model := range refreshed {
+		modelID := strings.TrimSpace(model.ModelID)
+		if modelID == "" {
+			continue
+		}
+		model.ModelID = modelID
+		byID[modelID] = model
+	}
+	merged := make([]repository.FeatherlessModelSnapshot, 0, len(byID))
+	for _, model := range byID {
+		merged = append(merged, model)
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].ModelID < merged[j].ModelID })
+	return merged
 }
 
 func FeatherlessSnapshotsToCatalogModels(models []repository.FeatherlessModelSnapshot) []LLMModelCatalog {

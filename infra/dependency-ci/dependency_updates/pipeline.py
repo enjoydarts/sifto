@@ -187,6 +187,43 @@ def registered_native(api, run, repo_id, workflow_id):
     return number, head, base
 
 
+def unconsumed_human_history(api, run, repo_id, workflow_id):
+    """Recognize only a fully proven, non-authorizing human prepare failure.
+
+    A human-dispatched run cannot authorize a native mutation. It may be
+    ignored by the supersession inventory only when GitHub identity is
+    internally consistent and the existing first-attempt prepare-failure
+    proof establishes that no approval or privileged job was reached.
+    """
+    from . import followup
+    if type(run) is not dict:
+        return False
+    try:
+        number, head, base = followup.parse_title(run)
+        path = '.github/workflows/' + WORKFLOW
+        owner = {'id': 19749005, 'login': 'enjoydarts', 'type': 'User'}
+        if (run.get('workflow_id') != workflow_id
+                or run.get('path') not in (path, path + '@main')
+                or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'
+                or run.get('head_sha') != base or type(run.get('run_attempt')) is not int
+                or run['run_attempt'] != 1
+                or not followup.positive(run.get('id'))
+                or not followup.positive(run.get('run_number'))):
+            return False
+        followup.repository(run.get('repository'), api.repo, repo_id)
+        followup.repository(run.get('head_repository'), api.repo, repo_id)
+        actor, trigger = run.get('actor'), run.get('triggering_actor')
+        if (type(actor) is not dict or type(trigger) is not dict
+                or any(type(value.get(key)) is not type(owner[key]) or value.get(key) != owner[key]
+                       for value in (actor, trigger) for key in owner)):
+            return False
+        plan = {'pr': number, 'head': head, 'base': base, 'source': base}
+        proof = {'immutable': followup.immutable_run(run), 'run_number': run['run_number']}
+        return unconsumed_preparation(api, run, plan, authority=proof)
+    except (Refused, AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def unstarted_job(job):
     return (job.get('steps') == [] and 'runner_id' in job
             and (job['runner_id'] is None or type(job['runner_id']) is int and job['runner_id'] == 0)
@@ -321,7 +358,15 @@ def require_unsuperseded(api, run, plan):
                      'workflow_runs', require_total=True)
     identifiers, sequences, found = set(), set(), False
     for other in runs:
-        number, _, _ = registered_native(api, other, repository['id'], workflow_id)
+        try:
+            number, _, _ = registered_native(api, other, repository['id'], workflow_id)
+        except Refused:
+            # Keep Bot authority strict. The sole historical exception is a
+            # human run whose complete audit trail proves prepare failed
+            # before approvals or privileged work could begin.
+            require(unconsumed_human_history(api, other, repository['id'], workflow_id),
+                    'Untrusted native dependency history')
+            number, _, _ = followup.parse_title(other)
         require(other['id'] not in identifiers and other['run_number'] not in sequences,
                 'Duplicate native workflow run identity or sequence')
         identifiers.add(other['id'])
@@ -343,7 +388,7 @@ def deduplicated(api, plan):
     return False
 
 
-def unconsumed_preparation(api, listed, plan):
+def unconsumed_preparation(api, listed, plan, authority=None):
     """A fresh run is possible only after a provably unapproved prepare failure.
 
     Completed runs can contain consumed or rejected approvals, cancelled merge
@@ -355,10 +400,25 @@ def unconsumed_preparation(api, listed, plan):
         return False
     run_id = listed['id']
     expected = {'id': run_id, 'display_title': run_name(plan), 'status': 'completed', 'conclusion': listed['conclusion'], 'event': 'workflow_dispatch', 'head_sha': plan['source'], 'head_branch': 'main', 'path': '.github/workflows/' + WORKFLOW, 'run_attempt': 1}
-    if any(listed.get(key) != value for key, value in expected.items()):
+    def matches(value):
+        return (all(value.get(key) == expected_value for key, expected_value in expected.items()
+                    if key != 'path')
+                and value.get('path') in (expected['path'], expected['path'] + '@main'))
+    if not matches(listed):
+        return False
+    from . import followup
+    def same_authority(value):
+        try:
+            return (followup.immutable_run(value) == authority['immutable']
+                    and value.get('run_number') == authority['run_number'])
+        except (AttributeError, KeyError, TypeError):
+            return False
+    if authority is not None and not same_authority(listed):
         return False
     current = api.get('/actions/runs/' + str(run_id))
-    if any(current.get(key) != value for key, value in expected.items()):
+    if not matches(current):
+        return False
+    if authority is not None and not same_authority(current):
         return False
     reviews = api.get('/actions/runs/%d/approvals' % run_id)
     # No automatic reproposal after denial, owner approval, or ambiguous review
@@ -387,7 +447,9 @@ def unconsumed_preparation(api, listed, plan):
     # A reviewer or manual rerun can race the inventory queries. Read back both
     # authorities before permitting a separate fresh run with its own gate.
     final = api.get('/actions/runs/' + str(run_id))
-    return all(final.get(key) == value for key, value in expected.items()) and api.get('/actions/runs/%d/approvals' % run_id) == []
+    return (matches(final)
+            and (authority is None or same_authority(final))
+            and api.get('/actions/runs/%d/approvals' % run_id) == [])
 
 
 def active_approval(api, stale_proofs=None):

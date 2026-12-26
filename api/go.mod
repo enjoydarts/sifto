@@ -11,6 +11,7 @@ require (
 	github.com/inngest/inngestgo v0.16.6-0.20261211130855-592a683a4c55
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/mmcdole/gofeed v1.7.0
+	github.com/mmcdole/gofeed/v2 v2.0.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/redis/go-redis/v9 v9.24.1
 )

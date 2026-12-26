@@ -421,6 +421,65 @@ class SupersessionTests(unittest.TestCase):
         self.assertEqual(sum(m[0] == 'PUT' for m in self.fixture.mutations), 1)
         self.assertEqual(self.reads, 2)
 
+    def human_prepare_failure(self, approvals=None, started=False, authority_change=False):
+        human = {'id': 20, 'workflow_id': 20, 'run_number': 16,
+                 'display_title': 'Dependency PR 1 ' + OLD + ' ' + BASE,
+                 'status': 'completed', 'conclusion': 'failure', 'event': 'workflow_dispatch',
+                 'head_sha': BASE, 'head_branch': 'main', 'run_attempt': 1,
+                 'path': '.github/workflows/dependency-update.yml',
+                 'actor': {'id': 19749005, 'login': 'enjoydarts', 'type': 'User',
+                           'node_id': 'MDQ6VXNlcjE5NzQ5MDA1', 'avatar_url': 'https://example.invalid/a'},
+                 'triggering_actor': {'id': 19749005, 'login': 'enjoydarts', 'type': 'User',
+                                      'site_admin': False},
+                 'repository': REPO, 'head_repository': REPO}
+        jobs = [
+            {'id': 201, 'run_id': 20, 'run_attempt': 1, 'head_sha': BASE, 'name': 'prepare',
+             'status': 'completed', 'conclusion': 'failure', 'steps': [{'name': 'prepare'}]},
+            {'id': 202, 'run_id': 20, 'run_attempt': 1, 'head_sha': BASE, 'name': 'owner-approval',
+             'status': 'completed', 'conclusion': 'skipped', 'steps': [], 'runner_id': None,
+             'runner_name': None},
+            {'id': 203, 'run_id': 20, 'run_attempt': 1, 'head_sha': BASE,
+             'name': 'approve-merge-deploy', 'status': 'completed', 'conclusion': 'skipped',
+             'steps': [], 'runner_id': None, 'runner_name': None}]
+        if started:
+            jobs[-1].update(runner_id=901, runner_name='GitHub Actions 1')
+        original = self.fixture.api.transport
+        run_reads = []
+        def transport(method, path, body):
+            endpoint = path.split('?')[0]
+            if method == 'GET' and endpoint == '/actions/runs/20':
+                run_reads.append(path)
+                result = dict(human)
+                if authority_change and len(run_reads) > 1:
+                    result['triggering_actor'] = BOT
+                return result
+            if method == 'GET' and endpoint == '/actions/runs/20/approvals': return approvals or []
+            if method == 'GET' and endpoint == '/actions/runs/20/jobs':
+                return {'jobs': jobs, 'total_count': len(jobs)}
+            return original(method, path, body)
+        self.fixture.api.transport = transport
+        self.extra = [human]
+
+    def test_proven_human_prepare_failure_does_not_block_canonical_bot_run(self):
+        self.human_prepare_failure()
+        self.fixture.execute(self.fixture.plan())
+        self.assertEqual(sum(m[0] == 'PUT' for m in self.fixture.mutations), 1)
+
+    def test_human_history_exception_fails_closed_on_privilege_or_identity(self):
+        for condition in ['started', 'approval', 'actor_mismatch', 'authority_change']:
+            with self.subTest(condition=condition):
+                self.setUp()
+                self.human_prepare_failure(approvals=[{'state': 'approved'}]
+                                           if condition == 'approval' else None,
+                                           started=condition == 'started',
+                                           authority_change=condition == 'authority_change')
+                if condition == 'actor_mismatch':
+                    self.extra[0]['triggering_actor'] = {
+                        'id': 19749005, 'login': 'other-user', 'type': 'User'}
+                with self.assertRaises(policy.Refused):
+                    self.fixture.execute(self.fixture.plan())
+                self.assertEqual(self.fixture.mutations, [])
+
     def test_untrusted_duplicate_missing_or_malformed_native_sequence_never_merges(self):
         for condition in ['workflow', 'actor', 'repo', 'duplicate_number', 'duplicate_id', 'missing', 'bool', 'rerun', 'title']:
             with self.subTest(condition=condition):

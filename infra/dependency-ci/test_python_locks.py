@@ -172,9 +172,13 @@ bgutil-ytdlp-pot-provider==1.3.2
         for failure in ['hash', 'transitive']:
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temporary:
                 target = Path(temporary)
-                for file in ['requirements.in', 'requirements.txt']:
-                    shutil.copyfile(ROOT / 'infra/audio-concat' / file, target / file)
+                # Keep a known dependency edge for six in this fixture. The
+                # audio-concat lock follows boto3's current transitive graph,
+                # which can stop including six when resolver metadata moves.
+                (target / 'requirements.in').write_text('python-dateutil==2.8.2\n')
+                compile_lock(target)
                 lock = target / 'requirements.txt'
+                self.assertIn('six', python_lock(lock.read_text()))
                 text = lock.read_text()
                 if failure == 'hash':
                     text = re.sub(r'sha256:[0-9a-f]{64}', 'sha256:' + '0' * 64, text, count=1)
@@ -187,7 +191,11 @@ bgutil-ytdlp-pot-provider==1.3.2
                     check_directory(target)
 
     def test_pip_require_hashes_rejects_a_tampered_artifact(self):
-        lock = (ROOT / 'infra/audio-concat/requirements.txt').read_text()
+        with tempfile.TemporaryDirectory() as fixture:
+            target = Path(fixture)
+            (target / 'requirements.in').write_text('python-dateutil==2.8.2\n')
+            compile_lock(target)
+            lock = (target / 'requirements.txt').read_text()
         pin = re.search(r'(?m)^six==[^\n]+\n(?:    --hash[^\n]+\n)+', lock).group()
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'requirements.txt'

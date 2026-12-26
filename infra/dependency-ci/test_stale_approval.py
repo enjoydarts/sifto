@@ -421,7 +421,8 @@ class SupersessionTests(unittest.TestCase):
         self.assertEqual(sum(m[0] == 'PUT' for m in self.fixture.mutations), 1)
         self.assertEqual(self.reads, 2)
 
-    def human_prepare_failure(self, approvals=None, started=False, authority_change=False):
+    def human_prepare_failure(self, approvals=None, started=False, authority_change=False,
+                              listed_path=None, readback_path=None):
         human = {'id': 20, 'workflow_id': 20, 'run_number': 16,
                  'display_title': 'Dependency PR 1 ' + OLD + ' ' + BASE,
                  'status': 'completed', 'conclusion': 'failure', 'event': 'workflow_dispatch',
@@ -443,6 +444,8 @@ class SupersessionTests(unittest.TestCase):
              'steps': [], 'runner_id': None, 'runner_name': None}]
         if started:
             jobs[-1].update(runner_id=901, runner_name='GitHub Actions 1')
+        if listed_path is not None:
+            human['path'] = listed_path
         original = self.fixture.api.transport
         run_reads = []
         def transport(method, path, body):
@@ -450,6 +453,8 @@ class SupersessionTests(unittest.TestCase):
             if method == 'GET' and endpoint == '/actions/runs/20':
                 run_reads.append(path)
                 result = dict(human)
+                if readback_path is not None:
+                    result['path'] = readback_path
                 if authority_change and len(run_reads) > 1:
                     result['triggering_actor'] = BOT
                 return result
@@ -465,8 +470,18 @@ class SupersessionTests(unittest.TestCase):
         self.fixture.execute(self.fixture.plan())
         self.assertEqual(sum(m[0] == 'PUT' for m in self.fixture.mutations), 1)
 
+    def test_human_history_accepts_documented_path_suffix_across_readbacks(self):
+        path = '.github/workflows/dependency-update.yml'
+        for listed_path, readback_path in [(path + '@main', path), (path, path + '@main')]:
+            with self.subTest(listed_path=listed_path, readback_path=readback_path):
+                self.setUp()
+                self.human_prepare_failure(listed_path=listed_path,
+                                           readback_path=readback_path)
+                self.fixture.execute(self.fixture.plan())
+                self.assertEqual(sum(m[0] == 'PUT' for m in self.fixture.mutations), 1)
+
     def test_human_history_exception_fails_closed_on_privilege_or_identity(self):
-        for condition in ['started', 'approval', 'actor_mismatch', 'authority_change']:
+        for condition in ['started', 'approval', 'actor_mismatch', 'authority_change', 'bad_path']:
             with self.subTest(condition=condition):
                 self.setUp()
                 self.human_prepare_failure(approvals=[{'state': 'approved'}]
@@ -476,6 +491,8 @@ class SupersessionTests(unittest.TestCase):
                 if condition == 'actor_mismatch':
                     self.extra[0]['triggering_actor'] = {
                         'id': 19749005, 'login': 'other-user', 'type': 'User'}
+                if condition == 'bad_path':
+                    self.extra[0]['path'] += '@other'
                 with self.assertRaises(policy.Refused):
                     self.fixture.execute(self.fixture.plan())
                 self.assertEqual(self.fixture.mutations, [])

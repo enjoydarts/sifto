@@ -400,7 +400,11 @@ def unconsumed_preparation(api, listed, plan, authority=None):
         return False
     run_id = listed['id']
     expected = {'id': run_id, 'display_title': run_name(plan), 'status': 'completed', 'conclusion': listed['conclusion'], 'event': 'workflow_dispatch', 'head_sha': plan['source'], 'head_branch': 'main', 'path': '.github/workflows/' + WORKFLOW, 'run_attempt': 1}
-    if any(listed.get(key) != value for key, value in expected.items()):
+    def matches(value):
+        return (all(value.get(key) == expected_value for key, expected_value in expected.items()
+                    if key != 'path')
+                and value.get('path') in (expected['path'], expected['path'] + '@main'))
+    if not matches(listed):
         return False
     from . import followup
     def same_authority(value):
@@ -412,7 +416,7 @@ def unconsumed_preparation(api, listed, plan, authority=None):
     if authority is not None and not same_authority(listed):
         return False
     current = api.get('/actions/runs/' + str(run_id))
-    if any(current.get(key) != value for key, value in expected.items()):
+    if not matches(current):
         return False
     if authority is not None and not same_authority(current):
         return False
@@ -443,7 +447,7 @@ def unconsumed_preparation(api, listed, plan, authority=None):
     # A reviewer or manual rerun can race the inventory queries. Read back both
     # authorities before permitting a separate fresh run with its own gate.
     final = api.get('/actions/runs/' + str(run_id))
-    return (all(final.get(key) == value for key, value in expected.items())
+    return (matches(final)
             and (authority is None or same_authority(final))
             and api.get('/actions/runs/%d/approvals' % run_id) == [])
 

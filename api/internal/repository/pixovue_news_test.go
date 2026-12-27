@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"github.com/google/uuid"
 	"strings"
 	"testing"
@@ -49,18 +50,64 @@ func TestPixovueNewsRepoOwnerScopeAndAge(t *testing.T) {
 	if items[0].PublishedAt == nil || !items[0].PublishedAt.Equal(articleTime) || !items[0].IngestedAt.Equal(now.Add(-time.Minute)) || items[1].PublishedAt != nil {
 		t.Fatalf("published and intake timestamps were not preserved: %#v", items)
 	}
-	// The opt-in mode returns all of a bounded summary, never a prefix.
-	long := strings.Repeat("あ", 4096)
+	// Keep all scalars, including whitespace and supplementary-plane characters.
+	long := strings.Repeat("あ😀 ", 1700) + "\n末尾"
 	exec("UPDATE item_summaries SET summary=$2 WHERE item_id=$1", newest, long)
-	tooLong := add(source, &articleTime, now.Add(-30*time.Second), false)
-	exec("UPDATE item_summaries SET summary=$2 WHERE item_id=$1", tooLong, long+"終")
-	full, err := repo.LatestNews(ctx, owner, now, true)
-	if err != nil || len(full) != 3 || full[0].ID != newest || full[0].Summary != long || !full[0].SummaryComplete {
-		t.Fatalf("unexpected full summary result: count=%d err=%v", len(full), err)
+	pages, err := repo.LatestNews(ctx, owner, now, true)
+	if err != nil || len(pages) != 3 || pages[0].ID != newest || pages[0].SummaryPart == nil || *pages[0].SummaryPart != 0 || *pages[0].SummaryParts != 3 {
+		t.Fatalf("paged list failed: %v", err)
+	}
+	sum := sha256.Sum256([]byte(long))
+	revision := fmt.Sprintf("%x", sum)
+	if pages[0].SummaryRevision != revision || len([]rune(pages[0].Summary)) != 2048 {
+		t.Fatal("bad first page or revision")
+	}
+	joined := pages[0].Summary
+	for part := 1; part < 3; part++ {
+		rows, err := repo.NewsPart(ctx, owner, now, newest, part, revision)
+		if err != nil || len(rows) != 1 || *rows[0].SummaryPart != part || *rows[0].SummaryParts != 3 {
+			t.Fatalf("part %d: %v", part, err)
+		}
+		joined += rows[0].Summary
+	}
+	if joined != long {
+		t.Fatal("reassembled summary differs")
+	}
+	for _, bad := range []struct {
+		user, id, rev string
+		part          int
+		at            time.Time
+	}{
+		{other, newest, revision, 0, now}, {owner, newest, strings.Repeat("0", 64), 0, now},
+		{owner, newest, revision, 3, now}, {owner, newest, revision, 0, now.Add(25 * time.Hour)},
+	} {
+		rows, err := repo.NewsPart(ctx, bad.user, bad.at, bad.id, bad.part, bad.rev)
+		if err != nil || len(rows) != 0 {
+			t.Fatal("invalid part accessible", err)
+		}
+	}
+	for _, part := range []int{-1, 1048576} {
+		rows, err := repo.NewsPart(ctx, owner, now, newest, part, revision)
+		if err != nil || len(rows) != 0 {
+			t.Fatal("invalid offset accepted", err)
+		}
+	}
+	// A matching article remains retrievable even after it falls outside the top ten.
+	for i := 0; i < 10; i++ {
+		add(source, &articleTime, now.Add(-time.Second), false)
+	}
+	rows, err := repo.NewsPart(ctx, owner, now, newest, 2, revision)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("older eligible item not accessible", err)
+	}
+	exec("UPDATE item_summaries SET summary=$2 WHERE item_id=$1", newest, long+"変更")
+	rows, err = repo.NewsPart(ctx, owner, now, newest, 1, revision)
+	if err != nil || len(rows) != 0 {
+		t.Fatal("old revision accessible", err)
 	}
 	legacy, err := repo.LatestNews(ctx, owner, now, false)
-	if err != nil || len(legacy) != 4 || legacy[0].ID != tooLong || len([]rune(legacy[0].Summary)) != 512 || legacy[0].SummaryComplete {
-		t.Fatalf("unexpected legacy summary result: count=%d err=%v", len(legacy), err)
+	if err != nil || len(legacy) != 10 || legacy[0].SummaryPart != nil || legacy[0].SummaryRevision != "" {
+		t.Fatal("legacy response changed", err)
 	}
 	newsHash := sha256.Sum256([]byte("synthetic-news-" + owner))
 	costHash := sha256.Sum256([]byte("synthetic-cost-" + owner))

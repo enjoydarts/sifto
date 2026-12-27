@@ -12,25 +12,27 @@ type PixovueNewsRepo struct{ db *pgxpool.Pool }
 func NewPixovueNewsRepo(db *pgxpool.Pool) *PixovueNewsRepo { return &PixovueNewsRepo{db: db} }
 
 type PixovueNewsItem struct {
-	ID          string     `json:"id"`
-	Title       string     `json:"title"`
-	Summary     string     `json:"summary"`
-	Publisher   string     `json:"publisher"`
-	PublishedAt *time.Time `json:"published_at"`
-	IngestedAt  time.Time  `json:"ingested_at"`
+	ID              string     `json:"id"`
+	Title           string     `json:"title"`
+	Summary         string     `json:"summary"`
+	SummaryComplete bool       `json:"summary_complete,omitempty"`
+	Publisher       string     `json:"publisher"`
+	PublishedAt     *time.Time `json:"published_at"`
+	IngestedAt      time.Time  `json:"ingested_at"`
 }
 
-func (r *PixovueNewsRepo) LatestNews(ctx context.Context, userID string, now time.Time) ([]PixovueNewsItem, error) {
+func (r *PixovueNewsRepo) LatestNews(ctx context.Context, userID string, now time.Time, fullSummary bool) ([]PixovueNewsItem, error) {
 	rows, err := r.db.Query(ctx, `SELECT i.id::text,
         left(COALESCE(NULLIF(sm.translated_title, ''), i.title), 192),
-        left(sm.summary, 512), left(s.title, 96), i.published_at, i.created_at
+        CASE WHEN $4 THEN sm.summary ELSE left(sm.summary, 512) END, left(s.title, 96), i.published_at, i.created_at
         FROM items i JOIN sources s ON s.id = i.source_id
         JOIN item_summaries sm ON sm.item_id = i.id
         WHERE s.user_id=$1 AND i.deleted_at IS NULL AND i.status='summarized'
           AND i.created_at >= $2 AND i.created_at <= $3
           AND NULLIF(BTRIM(COALESCE(NULLIF(sm.translated_title, ''), i.title)), '') IS NOT NULL
           AND NULLIF(BTRIM(sm.summary), '') IS NOT NULL AND NULLIF(BTRIM(s.title), '') IS NOT NULL
-        ORDER BY i.created_at DESC, i.id DESC LIMIT 10`, userID, now.Add(-24*time.Hour), now)
+          AND (NOT $4 OR char_length(sm.summary) <= 4096)
+        ORDER BY i.created_at DESC, i.id DESC LIMIT 10`, userID, now.Add(-24*time.Hour), now, fullSummary)
 	if err != nil {
 		return nil, err
 	}
@@ -41,6 +43,7 @@ func (r *PixovueNewsRepo) LatestNews(ctx context.Context, userID string, now tim
 		if err := rows.Scan(&item.ID, &item.Title, &item.Summary, &item.Publisher, &item.PublishedAt, &item.IngestedAt); err != nil {
 			return nil, err
 		}
+		item.SummaryComplete = fullSummary
 		items = append(items, item)
 	}
 	return items, rows.Err()

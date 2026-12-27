@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"github.com/google/uuid"
+	"strings"
 	"testing"
 	"time"
 )
@@ -41,12 +42,25 @@ func TestPixovueNewsRepoOwnerScopeAndAge(t *testing.T) {
 	add(otherSource, &articleTime, now.Add(-time.Minute), false)
 	noArticleDate := add(source, nil, now.Add(-2*time.Minute), false)
 	repo := NewPixovueNewsRepo(db)
-	items, err := repo.LatestNews(ctx, owner, now)
+	items, err := repo.LatestNews(ctx, owner, now, false)
 	if err != nil || len(items) != 3 || items[0].ID != newest || items[1].ID != noArticleDate || items[2].ID != older || items[0].Publisher != "Publisher" {
 		t.Fatalf("unexpected scoped result: %d, %v", len(items), err)
 	}
 	if items[0].PublishedAt == nil || !items[0].PublishedAt.Equal(articleTime) || !items[0].IngestedAt.Equal(now.Add(-time.Minute)) || items[1].PublishedAt != nil {
 		t.Fatalf("published and intake timestamps were not preserved: %#v", items)
+	}
+	// The opt-in mode returns all of a bounded summary, never a prefix.
+	long := strings.Repeat("あ", 4096)
+	exec("UPDATE item_summaries SET summary=$2 WHERE item_id=$1", newest, long)
+	tooLong := add(source, &articleTime, now.Add(-30*time.Second), false)
+	exec("UPDATE item_summaries SET summary=$2 WHERE item_id=$1", tooLong, long+"終")
+	full, err := repo.LatestNews(ctx, owner, now, true)
+	if err != nil || len(full) != 3 || full[0].ID != newest || full[0].Summary != long || !full[0].SummaryComplete {
+		t.Fatalf("unexpected full summary result: count=%d err=%v", len(full), err)
+	}
+	legacy, err := repo.LatestNews(ctx, owner, now, false)
+	if err != nil || len(legacy) != 4 || legacy[0].ID != tooLong || len([]rune(legacy[0].Summary)) != 512 || legacy[0].SummaryComplete {
+		t.Fatalf("unexpected legacy summary result: count=%d err=%v", len(legacy), err)
 	}
 	newsHash := sha256.Sum256([]byte("synthetic-news-" + owner))
 	costHash := sha256.Sum256([]byte("synthetic-cost-" + owner))

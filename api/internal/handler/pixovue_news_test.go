@@ -11,11 +11,15 @@ import (
 	"time"
 )
 
-type newsReaderStub struct{ owner string }
+type newsReaderStub struct {
+	owner string
+	full  bool
+}
 
-func (s *newsReaderStub) LatestNews(_ context.Context, owner string, now time.Time) ([]repository.PixovueNewsItem, error) {
+func (s *newsReaderStub) LatestNews(_ context.Context, owner string, now time.Time, full bool) ([]repository.PixovueNewsItem, error) {
 	s.owner = owner
-	return []repository.PixovueNewsItem{{ID: "synthetic", Title: "Title", Summary: "Summary", Publisher: "Publisher", PublishedAt: &now, IngestedAt: now}}, nil
+	s.full = full
+	return []repository.PixovueNewsItem{{ID: "synthetic", Title: "Title", Summary: "Summary", SummaryComplete: full, Publisher: "Publisher", PublishedAt: &now, IngestedAt: now}}, nil
 }
 func TestPixovueNewsResponseIsOwnerScoped(t *testing.T) {
 	reader := &newsReaderStub{}
@@ -32,5 +36,27 @@ func TestPixovueNewsResponseIsOwnerScoped(t *testing.T) {
 	h.News(result, httptest.NewRequest(http.MethodGet, "/api/integrations/pixovue/news", nil))
 	if result.Code != 401 {
 		t.Fatalf("unauthenticated status %d", result.Code)
+	}
+}
+
+func TestPixovueNewsFullSummaryOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		full   bool
+	}{{"", false}, {"full", true}, {"FULL", false}, {"other", false}} {
+		reader := &newsReaderStub{}
+		req := httptest.NewRequest(http.MethodGet, "/api/integrations/pixovue/news", nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, "owner"))
+		if tc.header != "" {
+			req.Header.Set("X-Pixovue-Summary", tc.header)
+		}
+		result := httptest.NewRecorder()
+		NewPixovueNewsHandler(reader).News(result, req)
+		if result.Code != http.StatusOK || reader.owner != "owner" || reader.full != tc.full {
+			t.Fatalf("header %q status %d full %v", tc.header, result.Code, reader.full)
+		}
+		if strings.Contains(result.Body.String(), `"summary_complete":true`) != tc.full {
+			t.Fatalf("unexpected marker for header %q: %s", tc.header, result.Body.String())
+		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 )
 
 type pixovueNewsReader interface {
-	LatestNews(context.Context, string, time.Time) ([]repository.PixovueNewsItem, error)
+	LatestNews(context.Context, string, time.Time, bool) ([]repository.PixovueNewsItem, error)
 }
 
 type PixovueNewsHandler struct{ news pixovueNewsReader }
@@ -30,7 +30,7 @@ func (h *PixovueNewsHandler) News(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	items, err := h.news.LatestNews(ctx, userID, time.Now().UTC())
+	items, err := h.news.LatestNews(ctx, userID, time.Now().UTC(), r.Header.Get("X-Pixovue-Summary") == "full")
 	if err != nil {
 		writeRepoError(w, err)
 		return

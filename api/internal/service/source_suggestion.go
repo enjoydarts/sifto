@@ -17,7 +17,7 @@ import (
 
 	"github.com/enjoydarts/sifto/api/internal/model"
 	"github.com/enjoydarts/sifto/api/internal/repository"
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 )
 
 type FeedCandidate struct {
@@ -66,7 +66,7 @@ func DiscoverRSSFeeds(ctx context.Context, rawURL string) ([]FeedCandidate, erro
 	if len(body) > 1<<20 {
 		return nil, errors.New("feed exceeds 1MB")
 	}
-	if feed, err := gofeed.NewParser().Parse(bytes.NewReader(body)); err == nil {
+	if feed, err := gofeed.Parse(bytes.NewReader(body)); err == nil {
 		var title *string
 		if feed.Title != "" {
 			title = &feed.Title

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/enjoydarts/sifto/api/internal/model"
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 )
 
 func TestFetchRSSFeedUsesConditionalHeaders(t *testing.T) {
@@ -61,7 +61,7 @@ func TestFetchRSSFeedParsesFeedAndCapturesMetadata(t *testing.T) {
 }
 
 func TestFeedItemURLsDeduplicatesAndSkipsEmptyLinks(t *testing.T) {
-	feed := &gofeed.Feed{Items: []*gofeed.Item{
+	feed := &gofeed.Feed{Items: []gofeed.Item{
 		{Link: "https://example.com/1"},
 		{Link: "https://example.com/1"},
 		{Link: " "},

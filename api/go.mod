@@ -10,7 +10,6 @@ require (
 	github.com/inngest/inngest v1.60.0
 	github.com/inngest/inngestgo v0.16.6-0.20261211130855-592a683a4c55
 	github.com/jackc/pgx/v5 v5.14.0
-	github.com/mmcdole/gofeed v1.7.0
 	github.com/mmcdole/gofeed/v2 v2.0.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/redis/go-redis/v9 v9.24.1
@@ -30,7 +29,6 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/lmittmann/tint v1.1.0 // indirect
-	github.com/mmcdole/goxpp/v2 v2.0.0 // indirect
 	github.com/oklog/ulid/v2 v2.1.1 // indirect
 	github.com/pbnjay/memory v0.0.0-20210728143218-7b4eea64cf58 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect

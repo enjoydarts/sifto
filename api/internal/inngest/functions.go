@@ -22,7 +22,7 @@ import (
 	"github.com/inngest/inngestgo"
 	"github.com/inngest/inngestgo/step"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/mmcdole/gofeed"
+	"github.com/mmcdole/gofeed/v2"
 )
 
 func generateAudioBriefingsFn(client inngestgo.Client, db *pgxpool.Pool, worker *service.WorkerClient, cache service.JSONCache) (inngestgo.ServableFunction, error) {
@@ -945,9 +945,6 @@ func fetchRSSFn(client inngestgo.Client, db *pgxpool.Pool) (inngestgo.ServableFu
 				}
 
 				for _, entry := range feed.Items {
-					if entry == nil {
-						continue
-					}
 					entryURL := strings.TrimSpace(entry.Link)
 					if entryURL == "" {
 						continue
@@ -1022,7 +1019,7 @@ func fetchRSSFeed(ctx context.Context, httpClient *http.Client, source model.Sou
 	if len(body) > maxRSSBytes {
 		return nil, false, etag, lastModified, fmt.Errorf("RSS response exceeds %d bytes", maxRSSBytes)
 	}
-	feed, err := gofeed.NewParser().Parse(bytes.NewReader(body))
+	feed, err := gofeed.Parse(bytes.NewReader(body))
 	if err != nil {
 		return nil, false, etag, lastModified, err
 	}
@@ -1050,9 +1047,6 @@ func feedItemURLs(feed *gofeed.Feed) []string {
 	seen := make(map[string]struct{}, len(feed.Items))
 	urls := make([]string, 0, len(feed.Items))
 	for _, entry := range feed.Items {
-		if entry == nil {
-			continue
-		}
 		url := strings.TrimSpace(entry.Link)
 		if url == "" {
 			continue

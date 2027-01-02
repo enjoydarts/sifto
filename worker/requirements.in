@@ -1,5 +1,5 @@
 pip==26.3.1
-fastapi==0.168.4
+fastapi==0.168.5
 uvicorn[standard]==0.58.0
 websockets==17.4
 trafilatura==2.4.0
@@ -12,7 +12,7 @@ pydantic==2.14.4
 redis==8.2.1
 sentry-sdk[fastapi]==3.1.0
 langfuse==5.3.0
-json-repair==0.64.10
+json-repair==0.64.11
 # Plain PDF extraction must fit the isolated parser's 512 MiB address-space limit.
 # Lite provides the same pymupdf API without Layout / NumPy / ONNX initialization.
 PyMuPDF-Lite==2.3
